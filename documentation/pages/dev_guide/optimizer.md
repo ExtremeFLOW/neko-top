@@ -42,6 +42,13 @@ procedures:
   The base run loop reads both immediately after `step` returns — to decide
   the `stop_design_change` criterion and to log them — so an iteration that
   does not set them stalls that criterion or logs stale values.
+  `norm2_design_change` is the volume-normalised, mass-weighted L2 norm of
+  the change, \f$ \sqrt{\sum_i B_i \Delta x_i^2 / \sum_i B_i} \f$, computed
+  by `design%rms_norm`. The weights \f$ B_i \f$ come from the design: the
+  mass matrix for a `brinkman_design_t`, uniform weights otherwise. The value
+  is the root mean square of the change, so the same physical change gives
+  the same value on any mesh, and it is comparable with
+  `max_design_change`.
 - `validate(problem, design)` — checked once, after the loop ends, against
   the final design.
 - `write(iter, problem)` — appends the optimizer's convergence log entry

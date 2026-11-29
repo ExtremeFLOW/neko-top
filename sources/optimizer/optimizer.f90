@@ -73,7 +73,9 @@ module optimizer
      real(kind=rp), private :: stop_design_change = NEKO_EPS
      !> The maximum observed design change.
      real(kind=rp), public :: max_design_change = 0.0_rp
-     !> The L2 norm of the design change.
+     !> The volume-normalised, mass-weighted L2 norm (root mean square) of
+     !! the design change, `design%rms_norm`. It does not depend on the
+     !! discretisation, and is logged as `norm2_design_change`.
      real(kind=rp), public :: norm2_design_change = 0.0_rp
 
      ! ----------------------------------------------------------------------- !

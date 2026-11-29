@@ -38,6 +38,7 @@ module design
   use simulation_m, only: simulation_t
   use num_types, only: rp
   use vector, only: vector_t
+  use vector_math, only: vector_glsc2
   use utils, only: neko_error, filename_suffix
   use comm, only: neko_comm
   use mpi_f08, only: MPI_Allreduce, MPI_INTEGER, MPI_SUM
@@ -127,6 +128,8 @@ module design
      procedure, public, pass(this) :: size => design_size
      !> Return the number of global design variables
      procedure, public, pass(this) :: size_global => design_size_global
+     !> Volume-normalised, mass-weighted L2 norm of a design-sized vector.
+     procedure, public, pass(this) :: rms_norm => design_rms_norm
 
      !> Getter of x vector
      procedure, pass(this) :: design_get_x
@@ -370,6 +373,29 @@ contains
     integer :: n
     n = this%n_global
   end function design_size_global
+
+  !> Volume-normalised, mass-weighted L2 norm of a design-sized vector.
+  !! @details Returns \f$ \sqrt{\sum_i B_i v_i^2 / \sum_i B_i} \f$, summed
+  !! over all ranks, where \f$ B_i \f$ is the weight of design variable
+  !! \f$ i \f$. The value is the root mean square of the function the vector
+  !! represents, so it does not depend on the discretisation, and a constant
+  !! vector \f$ v_i = c \f$ has the norm \f$ |c| \f$. This default weighs
+  !! every design variable equally; a design whose variables live on a mesh
+  !! overrides it with its quadrature weights.
+  !! @param this The design object.
+  !! @param v The vector, of the size of the design.
+  !! @return The norm of v.
+  function design_rms_norm(this, v) result(norm)
+    class(design_t), intent(in) :: this
+    type(vector_t), intent(in) :: v
+    real(kind=rp) :: norm
+
+    if (this%n .ne. v%size()) then
+       call neko_error('design_rms_norm: size mismatch')
+    end if
+
+    norm = sqrt(vector_glsc2(v, v) / real(this%n_global, kind=rp))
+  end function design_rms_norm
 
   subroutine design_get_x(this, x)
     class(design_t), intent(in) :: this

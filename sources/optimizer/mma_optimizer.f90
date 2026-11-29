@@ -53,7 +53,7 @@ module mma_optimizer
   use profiler, only: profiler_start_region, profiler_end_region
   use logger, only: neko_log
   use vector_math, only: vector_cmult, vector_absval, vector_sub2, &
-       vector_glmax, vector_glsubnorm
+       vector_glmax
   use matrix_math, only: matrix_cmult
   use device, only: device_memcpy, DEVICE_TO_HOST
   use scratch_registry, only: neko_scratch_registry
@@ -380,11 +380,10 @@ contains
 
     converged = this%mma%get_residumax() .lt. this%tolerance
 
-    ! Compute L2 norm of design change
-    this%norm2_design_change = vector_glsubnorm(x, x_old)
-
-    ! Compute maximum absolute change
+    ! Compute the mass-weighted norm and the maximum absolute value of the
+    ! design change
     call vector_sub2(x_old, x)
+    this%norm2_design_change = design%rms_norm(x_old)
     call vector_absval(x_old)
     this%max_design_change = vector_glmax(x_old)
 

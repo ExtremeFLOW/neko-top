@@ -52,8 +52,8 @@ module brinkman_design
   use matrix, only: matrix_t
   use vector_math, only: vector_cmult
   use matrix_math, only: matrix_cmult
-  use math, only: copy, col2
-  use device_math, only: device_copy, device_col2
+  use math, only: copy, col2, glsc3
+  use device_math, only: device_copy, device_col2, device_glsc3
   use registry, only: neko_registry
   use neko_ext, only: field_to_vector, vector_to_field
   use optimization_ic, only: set_optimization_ic
@@ -236,6 +236,10 @@ module brinkman_design
           brinkman_design_project_sensitivity_matrix
      generic, public :: project_sensitivity => &
           project_sensitivity_vector, project_sensitivity_matrix
+
+     !> Volume-normalised L2 norm, weighted by the mass matrix.
+     procedure, pass(this) :: rms_norm => brinkman_design_rms_norm
+
      ! TODO
      ! maybe it would have been smarter to have a "coeficient" type,
      ! which is just a scalar field and set of mappings going from
@@ -570,6 +574,37 @@ contains
 
     call matrix_cmult(sensitivity, this%avg_B)
   end subroutine brinkman_design_project_sensitivity_matrix
+
+  !> Volume-normalised L2 norm of a design-sized vector, weighted by the mass
+  !! matrix.
+  !! @details Returns \f$ \sqrt{\sum_i B_i v_i^2 / V} \f$, summed over all
+  !! ranks, with \f$ B \f$ the lumped mass matrix of the design points and
+  !! \f$ V = \sum_i B_i \f$ the volume of the domain. Each element holds its
+  !! own copy of a shared point, weighted by that element's quadrature
+  !! weight, so this is the root mean square of the function the vector
+  !! represents, integrated by GLL quadrature, whatever the mesh and order.
+  !! @param this The design object.
+  !! @param v The vector, of the size of the design.
+  !! @return The norm of v.
+  function brinkman_design_rms_norm(this, v) result(norm)
+    class(brinkman_design_t), intent(in) :: this
+    type(vector_t), intent(in) :: v
+    real(kind=rp) :: norm
+    integer :: n
+
+    n = this%size()
+    if (n .ne. v%size()) then
+       call neko_error('brinkman_design_rms_norm: size mismatch')
+    end if
+
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       norm = device_glsc3(v%x_d, v%x_d, this%coef%B_d, n)
+    else
+       norm = glsc3(v%x, v%x, this%coef%B, n)
+    end if
+    norm = sqrt(norm / this%coef%volume)
+
+  end function brinkman_design_rms_norm
 
   subroutine brinkman_design_get_x(this, x)
     class(brinkman_design_t), intent(in) :: this
