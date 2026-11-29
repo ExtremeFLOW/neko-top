@@ -65,6 +65,13 @@
                 "x_bounds": [ 0.2, 0.8 ],
                 "y_bounds": [ 0.2, 0.8 ],
                 "z_bounds": [ -1.0, 1.0 ]
+            },
+            {
+                "name": "empty_zone",
+                "geometry": "box",
+                "x_bounds": [ 2.0, 3.0 ],
+                "y_bounds": [ 2.0, 3.0 ],
+                "z_bounds": [ -1.0, 1.0 ]
             }
         ]
     },

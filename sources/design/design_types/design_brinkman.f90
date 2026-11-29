@@ -448,6 +448,11 @@ contains
     if (this%has_mask) then
        this%design_volume = compute_masked_volume(this%optimization_domain, &
             this%coef)
+       if (this%design_volume .le. 0.0_rp) then
+          call neko_error('Brinkman design: the optimization domain "' // &
+               trim(this%optimization_domain%name) // &
+               '" contains no design points')
+       end if
     else
        this%design_volume = this%coef%volume
     end if

@@ -267,9 +267,11 @@ contains
   end subroutine design_init_from_json_sim
 
   !> Initialize the base design
+  !! @details A rank may hold no design variables, but a design with none on
+  !! any rank leaves nothing to optimise, and is an error.
   !! @param this The design object.
   !! @param name The name of the design.
-  !! @param n The number of design variables.
+  !! @param n The number of design variables on this rank.
   subroutine design_init_base(this, name, n)
     class(design_t), intent(inout) :: this
     character(len=*), intent(in) :: name
@@ -280,6 +282,11 @@ contains
     this%n = n
     call MPI_Allreduce(n, this%n_global, 1, MPI_INTEGER, MPI_SUM, &
          neko_comm, ierr)
+
+    if (this%n_global .eq. 0) then
+       call neko_error('Design "' // trim(name) // '" has no design ' // &
+            'variables on any rank')
+    end if
   end subroutine design_init_base
 
   !> Free the base design

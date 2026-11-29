@@ -19,6 +19,11 @@
 # normalises it by the volume of its point zone when it has one; the base
 # design weighs every value equally. It runs on two ranks on every
 # backend, so that the norms are global reductions.
+#
+# design_setup_errors: a design with no variables on any rank, and a
+# Brinkman design restricted to a point zone with no points, must raise an
+# error at initialisation; an empty rank and a non-empty zone must not. It
+# shares the case file and mesh of design_rms_norm, on two ranks.
 
 set(CMAKE_FOLDER "Tests/Unit/Design")
 
@@ -154,10 +159,29 @@ set_tests_properties(design_rms_norm PROPERTIES
     TIMEOUT 120
 )
 
+# ============================================================================ #
+# design_setup_errors
+
+add_pfunit_ctest(design_setup_errors
+    TEST_SOURCES design_setup_errors.pf
+    WORKING_DIRECTORY ${RMS_NORM_DIR}
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 2
+)
+
+add_dependencies(design_setup_errors design_rms_norm_prepare)
+add_dependencies(Unit design_setup_errors)
+
+set_tests_properties(design_setup_errors PROPERTIES
+    LABELS "unit;design"
+    ENVIRONMENT "NEKO_LOG_FILE=design_setup_errors.log"
+    TIMEOUT 120
+)
+
 # Disable treating unused-variable as error for pfunit tests
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     foreach(test design_3dto1d_write brinkman_design_no_mapping
-            design_rms_norm)
+            design_rms_norm design_setup_errors)
         target_compile_options(${test} PRIVATE
             $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
         )
