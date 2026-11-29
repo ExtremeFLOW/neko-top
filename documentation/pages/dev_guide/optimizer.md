@@ -45,10 +45,12 @@ procedures:
   `norm2_design_change` is the volume-normalised, mass-weighted L2 norm of
   the change, \f$ \sqrt{\sum_i B_i \Delta x_i^2 / \sum_i B_i} \f$, computed
   by `design%rms_norm`. The weights \f$ B_i \f$ come from the design: the
-  mass matrix for a `brinkman_design_t`, uniform weights otherwise. The value
-  is the root mean square of the change, so the same physical change gives
-  the same value on any mesh, and it is comparable with
-  `max_design_change`.
+  mass matrix for a `brinkman_design_t`, uniform weights otherwise. For a
+  `brinkman_design_t` the sum of the weights is the volume of the
+  optimization domain, the point zone of its `domain` if it has one, since
+  the design does not change outside it. The value is the root mean square
+  of the change over that domain, so the same physical change gives the
+  same value on any mesh, and it is comparable with `max_design_change`.
 - `validate(problem, design)` — checked once, after the loop ends, against
   the final design.
 - `write(iter, problem)` — appends the optimizer's convergence log entry

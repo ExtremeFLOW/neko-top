@@ -43,7 +43,7 @@ module brinkman_design
   use scratch_registry, only: neko_scratch_registry
   use point_zone_registry, only: neko_point_zone_registry
   use point_zone, only: point_zone_t
-  use mask_ops, only: mask_exterior_const
+  use mask_ops, only: mask_exterior_const, compute_masked_volume
   use neko_config, only: NEKO_BCKND_DEVICE
   use design, only: design_t
   use simulation_m, only: simulation_t
@@ -176,6 +176,8 @@ module brinkman_design
      class(coef_t), pointer :: coef
      !> Average mass matrix
      real(kind=rp) :: avg_B = 0.0_rp
+     !> Volume of the optimization domain, the whole domain without a mask
+     real(kind=rp) :: design_volume = 0.0_rp
 
      ! TODO
      ! you also had logicals for convergence etc,
@@ -359,6 +361,7 @@ contains
     nullify(this%coef)
     this%has_mask = .false.
     this%avg_B = 0.0_rp
+    this%design_volume = 0.0_rp
 
   end subroutine brinkman_design_free
 
@@ -440,6 +443,14 @@ contains
     ! compute the average mass matrix
     this%avg_B = this%coef%volume / &
          real(simulation%fluid%glb_unique_points, kind=rp)
+
+    ! The design only changes in the optimization domain
+    if (this%has_mask) then
+       this%design_volume = compute_masked_volume(this%optimization_domain, &
+            this%coef)
+    else
+       this%design_volume = this%coef%volume
+    end if
 
     ! The over-integration stack is only needed if the Brinkman terms dealias
     if (dealias) then
@@ -579,9 +590,11 @@ contains
   !! matrix.
   !! @details Returns \f$ \sqrt{\sum_i B_i v_i^2 / V} \f$, summed over all
   !! ranks, with \f$ B \f$ the lumped mass matrix of the design points and
-  !! \f$ V = \sum_i B_i \f$ the volume of the domain. Each element holds its
-  !! own copy of a shared point, weighted by that element's quadrature
-  !! weight, so this is the root mean square of the function the vector
+  !! \f$ V \f$ the volume of the optimization domain: the whole domain, or
+  !! the point zone the design is restricted to, outside which a design
+  !! change is zero. Each element holds its own copy of a shared point,
+  !! weighted by that element's quadrature weight, so this is the root mean
+  !! square over the optimization domain of the function the vector
   !! represents, integrated by GLL quadrature, whatever the mesh and order.
   !! @param this The design object.
   !! @param v The vector, of the size of the design.
@@ -602,7 +615,7 @@ contains
     else
        norm = glsc3(v%x, v%x, this%coef%B, n)
     end if
-    norm = sqrt(norm / this%coef%volume)
+    norm = sqrt(norm / this%design_volume)
 
   end function brinkman_design_rms_norm
 

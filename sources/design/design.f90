@@ -380,8 +380,8 @@ contains
   !! \f$ i \f$. The value is the root mean square of the function the vector
   !! represents, so it does not depend on the discretisation, and a constant
   !! vector \f$ v_i = c \f$ has the norm \f$ |c| \f$. This default weighs
-  !! every design variable equally; a design whose variables live on a mesh
-  !! overrides it with its quadrature weights.
+  !! every design variable equally; a design that has quadrature weights
+  !! should override it.
   !! @param this The design object.
   !! @param v The vector, of the size of the design.
   !! @return The norm of v.

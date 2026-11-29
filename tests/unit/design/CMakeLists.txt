@@ -15,8 +15,9 @@
 #
 # design_rms_norm: the norm of a design change, logged as
 # norm2_design_change, must not depend on the discretisation. A Brinkman
-# design weighs it with the mass matrix on two meshes at two orders, the
-# base design weighs every value equally. It runs on two ranks on every
+# design weighs it with the mass matrix on two meshes at two orders, and
+# normalises it by the volume of its point zone when it has one; the base
+# design weighs every value equally. It runs on two ranks on every
 # backend, so that the norms are global reductions.
 
 set(CMAKE_FOLDER "Tests/Unit/Design")

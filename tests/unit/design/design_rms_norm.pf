@@ -13,7 +13,11 @@
 !   2. The same x^2 change has a root mean square over the GLL points that
 !      differs from sqrt(1/5) on both meshes, so the mass weighting is what
 !      makes case 1 pass.
-!   3. The default of the base design, here a design_3dto1d_t with a
+!   3. A Brinkman design restricted to a point zone only changes inside
+!      it, and the norm is normalised by the volume of the zone, so a
+!      constant change c inside the zone must give |c|, not
+!      |c| sqrt(V_zone / V).
+!   4. The default of the base design, here a design_3dto1d_t with a
 !      different number of values on each rank, weighs every value equally
 !      and gives the root mean square over all ranks.
 !
@@ -135,6 +139,45 @@ contains
 
   end subroutine brinkman_norms
 
+  !> Set up a Brinkman design restricted to the point zone of the case, and
+  !! measure the norm of a constant change inside the zone.
+  !! @param norm_zone The norm of the change.
+  !! @param n_outside The number of points outside the zone, where the
+  !! change is zero.
+  subroutine masked_norm(norm_zone, n_outside)
+    real(kind=rp), intent(out) :: norm_zone
+    integer, intent(out) :: n_outside
+    type(json_file) :: parameters, design_parameters
+    type(simulation_t), target :: sim
+    type(brinkman_design_t) :: des
+    type(vector_t) :: change
+    logical :: found
+
+    parameters = json_read_file(case_file)
+    call json_get(parameters, 'optimization.design', design_parameters)
+    call design_parameters%update('domain.type', 'point_zone', found)
+    call design_parameters%update('domain.zone_name', 'optimization_domain', &
+         found)
+
+    call sim%init(parameters)
+    call des%init(design_parameters, sim)
+    call change%init(des%size())
+
+    ! Updating the design masks the change, as an optimizer step does.
+    change%x = c
+    call change%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call des%update_design(change)
+    norm_zone = des%rms_norm(change)
+    call change%copy_from(DEVICE_TO_HOST, sync = .true.)
+    n_outside = count(change%x .eq. 0.0_rp)
+
+    call change%free()
+    call des%free()
+    call sim%free()
+    call reset_registries()
+
+  end subroutine masked_norm
+
   ! ========================================================================== !
   ! Test entry points.
 
@@ -159,6 +202,21 @@ contains
     @assertGreaterThan(abs(coarse_plain - rms_x2), min_effect, "coarse mesh")
 
   end subroutine brinkman_mesh_invariance
+
+  !> A Brinkman design restricted to a point zone normalises by the volume
+  !! of the zone.
+  @test(npes=[2])
+  subroutine brinkman_masked_volume(this)
+    class(test_design_rms_norm), intent(inout) :: this
+    real(kind=rp) :: norm_zone
+    integer :: n_outside
+
+    call masked_norm(norm_zone, n_outside)
+
+    @assertTrue(n_outside .gt. 0, "the point zone masks nothing")
+    @assertEqual(abs(c), norm_zone, tol, "constant inside the zone")
+
+  end subroutine brinkman_masked_volume
 
   !> The default of the base design is the root mean square over all ranks.
   @test(npes=[2])
