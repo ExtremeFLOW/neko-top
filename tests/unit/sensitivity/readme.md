@@ -22,13 +22,16 @@ The test is done through a few common files:
   single target when the case names none. It does not need to change when a
   new case is added.
 - `*.case`: One Neko case file per test, each exercising a single
-  objective/constraint type. **All four run the strict criterion**
-  (`"fd_test_strict": true`), so `fd_test_tolerance` means "the largest
-  acceptable extrapolated eps->0 bias", not "the relative error at the
-  smallest perturbation" — the two are different quantities and a value
-  derived for one must never be carried over to the other. Each case's
-  tolerance is derived from its *measured* bias, see "Tolerances of the four
-  unit cases" below. In a case without it, the `fd_test_tolerance` key under
+  objective/constraint type. `volume.case` and `volume_filtered.case` run
+  the strict criterion (`"fd_test_strict": true`), so their
+  `fd_test_tolerance` means "the largest acceptable extrapolated eps->0
+  bias", not "the relative error at the smallest perturbation" — the two
+  are different quantities and a value derived for one must never be
+  carried over to the other. Their tolerances are derived from the measured
+  bias, see "Tolerances of the strict unit cases" below.
+  `viscous_dissipation.case` and `brinkman_dissipation.case` use the
+  historical assertion. In a case without the strict criterion, the
+  `fd_test_tolerance` key under
   `optimization` (optional, JSON) overrides the default tolerance on the
   error at the smallest perturbation — linear/state-independent functionals
   (e.g. the volume constraint) can use a tight round-off tolerance;
@@ -83,8 +86,8 @@ The historical assertion is made on the error at the **smallest**
 perturbation of the sweep: for a one-sided forward difference the error at
 large perturbations is dominated by truncation and must not be asserted
 against. It is still the default for a case that does not ask for the strict
-criterion, but **none of the four cases in this directory use it any more** —
-they all set `fd_test_strict`, described below.
+criterion: `viscous_dissipation` and `brinkman_dissipation` use it, while
+`volume` and `volume_filtered` set `fd_test_strict`, described below.
 
 Separately, and for information only, the harness *reports* the minimum
 `|error|` over the sweep and whether that minimum is interior to it
@@ -215,7 +218,7 @@ the two dissipation cases: 1e-5 gives `status = TOLERANCE_UNREACHABLE` and
 exit 1, saying explicitly that this is not evidence of a wrong gradient.
 **Never fall back on that default.**
 
-### Tolerances of the four unit cases
+### Tolerances of the strict unit cases
 
 Each tolerance below was derived from the case's own measured bias, not
 carried over from the pre-strict assertion. The margin is deliberately
@@ -227,31 +230,25 @@ the failure mode this whole criterion exists to remove.
 | --- | --- | --- | --- | --- | --- |
 | `volume` | BOUNDED | +1.627e-10 | 4.192e-9 | 1.0e-8 | 2.4x `tol_min` |
 | `volume_filtered` | BOUNDED | +8.732e-9 | 1.848e-7 | 5.0e-7 | 2.7x `tol_min` |
-| `viscous_dissipation` | FIT | -2.603e-3 | 1.439e-4 | 5.0e-3 | 1.9x `C_hat` |
-| `brinkman_dissipation` | FIT | +2.204e-3 | 1.144e-4 | 4.5e-3 | 2.0x `C_hat` |
 
 `C_hat` is a *bound* on the BOUNDED branch and an *estimate* on the FIT one
 — see `C_hat_kind` in the verdict CSV, which carries the full-precision
 numbers these are rounded from.
 
-The two branches are priced differently on purpose:
+Both cases are on the BOUNDED branch. They are exactly linear in the design
+variable, so their bias bound sits two orders of magnitude *below*
+`tol_min`. A 2x margin over the bound would therefore be an unreachable
+tolerance, and the binding constraint is `tol_min` instead. The margin over
+`tol_min` is not slack either: `tol_min` is itself a measured
+`sqrt(40*N*|A|)` estimate, and the BOUNDED branch additionally needs the
+plateau spread to fit inside `fd_test_plateau_fraction * tolerance`.
 
-- the **BOUNDED** cases are exactly linear in the design variable, so their
-  bias bound sits two orders of magnitude *below* `tol_min`. A 2x margin over
-  the bound would therefore be an unreachable tolerance, and the binding
-  constraint is `tol_min` instead. The margin over `tol_min` is not slack
-  either: `tol_min` is itself a measured `sqrt(40*N*|A|)` estimate, and the
-  BOUNDED branch additionally needs the plateau spread to fit inside
-  `fd_test_plateau_fraction * tolerance`.
-- the **FIT** cases carry a genuine, reproducible bias of ~2.2-2.6e-3 — a
-  real property of these two gradients, not a sweep artefact, and 1-2 orders
-  of magnitude above their `tol_min`. Their tolerances look loose in absolute
-  terms *because the bias is that large*; they are ~2x it, which is as tight
-  as this criterion can be set. Tightening either to 1e-3 fails with
-  `FLOOR_EXCEEDED`, which is the correct reading of the measurement and is
-  what these tolerances would have to be reduced to once that bias is fixed.
-  Do not read `5e-3` as "this gradient is accurate to 0.5%" — read it as
-  "this gradient has a measured 0.26% bias that nobody has explained yet".
+`viscous_dissipation` and `brinkman_dissipation` do not use the strict
+criterion. Strict tolerances of 5.0e-3 and 4.5e-3 were once derived for
+them, from `end_time = 0.1` runs on the adjoint from before its curl-curl
+term was made the exact transpose. Those values accept gradient biases the
+historical assertion rejects, so the two cases keep the historical
+assertion, with the tolerances and derivations given in their case files.
 
 Whether the sweep brackets the round-off upturn is **reported and never gated
 on**. Requiring an upturn rejects the `unsteady_brinkman_dissipation` sweep
@@ -280,7 +277,7 @@ non-geometric one (the unit tier's `[5e-1, 1e-1, 5e-2, ...]` alternates 5, 2,
 5, 2) is still handled correctly, because the order is recovered by bisection
 on `R(p) = (m0^p - m1^p)/(m1^p - m2^p)` rather than read off a single ratio.
 
-All four cases here therefore **pin the historical eight-point sweep
+Both strict cases here therefore **pin the historical eight-point sweep
 explicitly** in `fd_test_perturbations` rather than inheriting the strict
 nine-point default. It certifies every one of them as it stands, and keeping
 it means the `FD_check_<case>.csv` rows stay byte-identical to the pre-strict
@@ -585,7 +582,7 @@ Currently, we have added tests for the following components:
   had the wrong sign); with the gradient of the value it is `+4.5e-4` and
   `-2.8e-5`, the latter first-order truncation. The tolerances, `1e-2` (the
   smallest-perturbation tolerance `viscous_dissipation.case` had before its
-  `end_time` was raised to 5.0 and it moved to the strict criterion) and
+  `end_time` was raised to 5.0) and
   `1e-3`, lie between the two. Whenever
   the cases or the driver's probe selection change, confirm again that both
   fail with the masked full weak Laplacian as the forcing.
