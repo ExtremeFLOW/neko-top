@@ -149,10 +149,11 @@ module sensitivity
 
   !> Fraction of the largest sensitivity in the field below which an
   !! individual analytic sensitivity is treated as degenerate. The historical
-  !! `max(|b|, NEKO_EPS)` guard is far too permissive: a sensitivity of 1e-12
-  !! passes it and the quotient is then reported as a relative error, which
-  !! it is not. Anything below this floor is asserted on as an absolute
-  !! difference instead.
+  !! `max(|b|, NEKO_EPS)` guard only rules out an exact zero: a sensitivity
+  !! of 1e-12 passes it and the quotient is then reported as a relative
+  !! error, which it is not. A probe below this floor is reported as
+  !! degenerate, with its absolute difference, and still asserted on with
+  !! the historical relative error.
   real(kind=rp), parameter :: fd_sensitivity_floor = 1e-10_rp
 
   !> Bounds assumed for a design variable. These match the clamping heuristic
@@ -1369,7 +1370,7 @@ contains
   !! @param directional True when the whole design is perturbed along
   !!        `direction`; false for the historical single-dof probe.
   !! @param eps_sens Floor below which the analytic derivative is degenerate
-  !!        and the assertion is made on the absolute difference instead.
+  !!        and the historical assertion is made whatever `strict` says.
   !! @param strict Settings of the strict criterion. Disabled leaves the
   !!        historical assertion on the smallest perturbation in place.
   !! @param constraint_index 1-based index of the constraint to read when
@@ -1628,9 +1629,9 @@ contains
        end if
 
        ! Record the whole sweep so that `report_sweep` can describe it. The
-       ! unnormalised difference is kept beside the relative error because a
-       ! degenerate analytic derivative is asserted on in absolute terms,
-       ! where the relative error means nothing.
+       ! unnormalised difference is kept beside the relative error because,
+       ! for a degenerate analytic derivative, the relative error is
+       ! normalised by a guard and the difference is reported beside it.
        sweep_perturbs(ip) = perturb
        sweep_errors(ip) = fd_error
        sweep_differences(ip) = fd_estimate - target_derivative
@@ -1727,9 +1728,10 @@ contains
 
        if (degenerate) then
           ! The relative error is normalised by a guard rather than by the
-          ! sensitivity, so it is not a relative error and must not be
-          ! asserted on as one. The absolute difference still means
-          ! something, so that is what is gated on instead.
+          ! sensitivity, so it is not a relative error. The absolute
+          ! difference is reported beside it, but the assertion stays the
+          ! historical one: an absolute bound would let an all-zero analytic
+          ! sensitivity pass whenever the functional barely responds.
           if (pe_rank .eq. 0) then
              write(*, '(A,E15.6E3,A,E15.6E3)') &
                   ' FD sweep: DEGENERATE SENSITIVITY -- the analytic ' // &
@@ -1737,15 +1739,13 @@ contains
                   'field floor', eps_sens
              write(*, '(A)') ' FD sweep: so the logged relative error is ' &
                   // 'normalised by that floor and is not a relative'
-             write(*, '(A,E15.6E3)') ' FD sweep: error. Asserting on the ' &
-                  // 'absolute difference instead:', &
+             write(*, '(A,E15.6E3)') ' FD sweep: error. Absolute ' &
+                  // 'difference at the smallest perturbation:', &
                   sweep_differences(floor_index)
           end if
-          if (abs(sweep_differences(floor_index)) .gt. tolerance) then
+          if (abs(floor_error) .gt. tolerance) then
              call neko_error('Finite difference estimate does not match ' // &
-                  'sensitivity: the analytic sensitivity is degenerate, ' // &
-                  'and the absolute difference at the smallest ' // &
-                  'perturbation exceeds the tolerance')
+                  'sensitivity: the analytic sensitivity is degenerate')
           end if
 
        else if (strict%enabled) then

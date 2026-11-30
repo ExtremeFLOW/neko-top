@@ -241,7 +241,7 @@ contains
   !!        the field-relative floor, so the relative errors are not relative
   !!        errors at all. The diagnostics are still filled in, but no branch
   !!        is evaluated and the status is `FD_STATUS_DEGENERATE`; the caller
-  !!        asserts on the absolute difference instead.
+  !!        makes the historical assertion instead.
   subroutine fd_evaluate(perturbations, errors, tolerance, opts, verdict, &
        degenerate)
     real(kind=rp), intent(in) :: perturbations(:)
@@ -292,8 +292,8 @@ contains
             // 'sensitivity is below the field-relative')
        call fd_add_message(verdict, 'floor, so the logged error is ' // &
             'normalised by a guard rather than by the')
-       call fd_add_message(verdict, 'sensitivity. The assertion is made ' // &
-            'on the absolute difference instead.')
+       call fd_add_message(verdict, 'sensitivity. The historical ' // &
+            'assertion is made instead.')
        return
     end if
 

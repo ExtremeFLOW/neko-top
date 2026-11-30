@@ -301,10 +301,13 @@ a window at zero spread and certify a bound from a single point.
 ## Two guards that apply whether or not the criterion is on
 
 - **Degenerate sensitivities.** An analytic sensitivity below `1e-10` of the
-  largest in the field is treated as degenerate and asserted on as an
-  **absolute** difference. `max(|b|, NEKO_EPS)` only rules out an exact zero,
-  so a sensitivity of 1e-12 in an O(1) field passed it and the quotient was
-  then reported, and gated on, as though it were a relative error.
+  largest in the field is reported as degenerate, together with the
+  **absolute** difference at the smallest perturbation.
+  `max(|b|, NEKO_EPS)` only rules out an exact zero, so for such a
+  sensitivity the logged quotient is not a relative error. The assertion is
+  still the historical one on that quotient, with or without the strict
+  criterion: an absolute bound would let an all-zero analytic sensitivity
+  pass whenever the functional's response is below the tolerance.
 - **Single precision.** A `--enable-real=sp` build skips the assertion,
   loudly. There the functional is reproducible to only ~1e-7 relative, which
   puts the smallest perturbation that resolves anything above 0.3 — larger
