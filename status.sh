@@ -156,6 +156,13 @@ fi
 printf "\n\e[4mTest status.\e[m\n"
 
 for test in ${tests[@]}; do
+
+    # If the last entry of the output file is a requeue report that.
+    if $(tail -n 1 $LPATH/$test/output.log | xargs | grep -qe "Job"); then
+        printf '\t%-12s %s %-s\n' "Requeued:" "$test"
+        continue
+    fi
+
     # Check if there were errors. Print them if there were.
     if [ -s $LPATH/$test/error.log ]; then
 
@@ -174,7 +181,7 @@ for test in ${tests[@]}; do
         fi
 
         if [ "$(head -n 1 $LPATH/$test/output.log)" = "Ready" ]; then
-            printf '\t\e[1;33m%-12s\e[m %s %-s\n' "Pending:" "$test"
+            printf '\t%-12s %s %-s\n' "Pending:" "$test"
         elif [ ${#file} -gt 0 ]; then
             for f in ${file[@]}; do
                 logfile=${f%.*}.log
