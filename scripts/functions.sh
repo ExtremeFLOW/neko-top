@@ -100,12 +100,10 @@ function run {
         done
 
         if [ "$RECOVERABLE" == true ]; then
-            printf "ERROR: Recoverable error found\n"
-            if [[ "$SCHEDULER" == "slurm" && \
-                  ${SLURM_RESTART_COUNT:-0} -lt ${MAX_JOB_REQUEUE:-0} ]]; then
+            printf "\nRecoverable error found\n"
+            if [[ "$SCHEDULER" == "slurm" ]]; then
                 scontrol requeue "$SLURM_JOB_ID"
-                echo "Job have been requeued: ${SLURM_RESTART_COUNT:-0}" \
-                     "/ ${MAX_JOB_REQUEUE:-0}"
+                echo "Job have been requeued: ${SLURM_RESTART_COUNT:-0}"
             fi
             exit 37
         else

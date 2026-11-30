@@ -32,7 +32,6 @@ function help() {
     printf "  -%-1s, --%-10s %-60s\n" "r" "re-run" "Re-run the examples."
     printf "  -%-1s, --%-10s %-60s\n" "p" "procs" "Number of processors to use."
     printf "  -%-1s, --%-10s %-60s\n" " " "sequential" "Submit the examples sequentially."
-    printf "  -%-1s, --%-10s %-60s\n" " " "nrestart" "Number of restarts for each job."
 
     printf "\n\e[4mEnvironment:\e[0m\n"
     printf "  -%-1s %-60s\n" "NEKO_DIR" "Path to the Neko installation."
@@ -88,7 +87,6 @@ while true; do
     # Long option with no short option
     "--dry-run") DRY=true && shift ;;                       # Dry run
     "--sequential") SEQUENTIAL=true && shift ;;             # Submit sequentially
-    "--nrestart") export MAX_JOB_REQUEUE="$2" && shift 2 ;; # Number of job restart
 
     # End of options
     "--") shift && break ;;
