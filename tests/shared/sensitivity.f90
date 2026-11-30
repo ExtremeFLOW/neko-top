@@ -75,7 +75,7 @@ module sensitivity
   use simulation_m, only: simulation_t
   use design, only: design_t
   use utils, only: neko_error
-  use num_types, only: rp, sp, i8
+  use num_types, only: rp, i8
   use math, only: abscmp, NEKO_EPS, glsum, glmin, glmax, glimax
   use vector, only: vector_t
   use neko_config, only: NEKO_BCKND_DEVICE
@@ -100,7 +100,7 @@ module sensitivity
   private :: count_tokens, fd_lowercase, fd_sync_to_host, fd_project, &
        fd_step_headroom, fd_report_probe, fd_run_sweep, fd_global_offset, &
        fd_write_verdict, fd_sensitivity_floor, fd_sensitivity_scale, &
-       fd_assert_verdict, fd_skipped_assertion, fd_env_truncated, &
+       fd_assert_verdict, fd_env_truncated, &
        fd_name_targets, &
        fd_default_perturbations, fd_strict_perturbations, fd_design_lower, &
        fd_design_upper, fd_no_limit, fd_direction_floor
@@ -177,19 +177,6 @@ module sensitivity
   !! larger than any perturbation a sweep could sensibly request, so `min`
   !! against it is a no-op.
   real(kind=rp), parameter :: fd_no_limit = huge(1.0_rp)
-
-  !> Exit code a driver returns when the finite-difference assertion was
-  !! *skipped* rather than made. Deliberately not 77, which the regression
-  !! lane's opt-in gate already uses, so that the two reasons a sweep did not
-  !! run stay distinguishable in the CTest output. Wired to `SKIP_RETURN_CODE`
-  !! in `tests/unit/sensitivity/CMakeLists.txt`.
-  integer, parameter :: FD_SKIP_EXIT_CODE = 78
-
-  !> True once a sweep has declined to make its assertion. A skipped
-  !! assertion that still exits zero is reported by CTest as a pass, which is
-  !! the one outcome a gradient check must never produce, so the drivers read
-  !! this and exit with `FD_SKIP_EXIT_CODE` instead.
-  logical :: fd_skipped_assertion = .false.
 
   interface compute_sensitivity
      module procedure compute_sensitivity_list, &
@@ -1683,78 +1670,54 @@ contains
     floor_error = sweep_errors(floor_index)
     degenerate = abs(target_derivative) .le. eps_sens
 
-    if (rp .eq. sp) then
-       ! Recorded before the banner and outside the rank guard: every rank
-       ! takes this branch (the precision is a compile-time property), and
-       ! the driver turns it into a non-zero exit code so that CTest reports
-       ! a skip rather than a pass.
-       fd_skipped_assertion = .true.
-
-       ! In single precision the functional itself is only reproducible to
-       ! about 1e-7 relative, so the smallest perturbation at which a
-       ! one-sided difference resolves anything is of order sqrt(1e-7) ~ 0.34
-       ! -- larger than the whole sweep. Any verdict here would be a verdict
-       ! about round-off, so refuse to pretend otherwise.
+    if (strict%enabled) then
+       call fd_evaluate(sweep_perturbs, sweep_errors, tolerance, strict, &
+            verdict, degenerate)
+       write_status(1) = 0
        if (pe_rank .eq. 0) then
-          write(*, '(A)') ' FD sweep: SKIPPED -- this is a single-precision' &
-               // ' build. The functional is reproducible to only'
-          write(*, '(A)') ' FD sweep: ~1e-7 relative, which puts the' &
-               // ' smallest usable perturbation above 0.3, beyond any'
-          write(*, '(A)') ' FD sweep: sweep. The finite-difference' &
-               // ' assertion is not enforceable and is NOT being made.'
-          write(*, '(A)') ' FD sweep: Configure Neko with --enable-real' &
-               // ' set to dp and rebuild to gate on this test.'
-       end if
-    else
-       if (strict%enabled) then
-          call fd_evaluate(sweep_perturbs, sweep_errors, tolerance, strict, &
-               verdict, degenerate)
-          write_status(1) = 0
-          if (pe_rank .eq. 0) then
-             call fd_verdict_print(verdict, tolerance)
-             call fd_write_verdict(file_name, suffix, verdict, &
-                  write_status(1))
-          end if
-
-          ! Raised outside the rank guard, on a globally reduced status:
-          ! `neko_error` is an `error stop`, so raising it inside the guard
-          ! would abort rank 0 while every other rank walked into the next
-          ! collective -- a hang rather than a failure.
-          if (glimax(write_status, 1) .ne. 0) then
-             call neko_error('Could not open the strict-verdict CSV ' // &
-                  'for this case for writing')
-          end if
+          call fd_verdict_print(verdict, tolerance)
+          call fd_write_verdict(file_name, suffix, verdict, &
+               write_status(1))
        end if
 
-       if (degenerate) then
-          ! The relative error is normalised by a guard rather than by the
-          ! sensitivity, so it is not a relative error. The absolute
-          ! difference is reported beside it, but the assertion stays the
-          ! historical one: an absolute bound would let an all-zero analytic
-          ! sensitivity pass whenever the functional barely responds.
-          if (pe_rank .eq. 0) then
-             write(*, '(A,E15.6E3,A,E15.6E3)') &
-                  ' FD sweep: DEGENERATE SENSITIVITY -- the analytic ' // &
-                  'derivative', target_derivative, ' is at or below the ' // &
-                  'field floor', eps_sens
-             write(*, '(A)') ' FD sweep: so the logged relative error is ' &
-                  // 'normalised by that floor and is not a relative'
-             write(*, '(A,E15.6E3)') ' FD sweep: error. Absolute ' &
-                  // 'difference at the smallest perturbation:', &
-                  sweep_differences(floor_index)
-          end if
-          if (abs(floor_error) .gt. tolerance) then
-             call neko_error('Finite difference estimate does not match ' // &
-                  'sensitivity: the analytic sensitivity is degenerate')
-          end if
+       ! Raised outside the rank guard, on a globally reduced status:
+       ! `neko_error` is an `error stop`, so raising it inside the guard
+       ! would abort rank 0 while every other rank walked into the next
+       ! collective -- a hang rather than a failure.
+       if (glimax(write_status, 1) .ne. 0) then
+          call neko_error('Could not open the strict-verdict CSV ' // &
+               'for this case for writing')
+       end if
+    end if
 
-       else if (strict%enabled) then
-          call fd_assert_verdict(verdict)
-
-       else if (abs(floor_error) .gt. tolerance) then
+    if (degenerate) then
+       ! The relative error is normalised by a guard rather than by the
+       ! sensitivity, so it is not a relative error. The absolute
+       ! difference is reported beside it, but the assertion stays the
+       ! historical one: an absolute bound would let an all-zero analytic
+       ! sensitivity pass whenever the functional barely responds.
+       if (pe_rank .eq. 0) then
+          write(*, '(A,E15.6E3,A,E15.6E3)') &
+               ' FD sweep: DEGENERATE SENSITIVITY -- the analytic ' // &
+               'derivative', target_derivative, ' is at or below the ' // &
+               'field floor', eps_sens
+          write(*, '(A)') ' FD sweep: so the logged relative error is ' &
+               // 'normalised by that floor and is not a relative'
+          write(*, '(A,E15.6E3)') ' FD sweep: error. Absolute ' &
+               // 'difference at the smallest perturbation:', &
+               sweep_differences(floor_index)
+       end if
+       if (abs(floor_error) .gt. tolerance) then
           call neko_error('Finite difference estimate does not match ' // &
-               'sensitivity')
+               'sensitivity: the analytic sensitivity is degenerate')
        end if
+
+    else if (strict%enabled) then
+       call fd_assert_verdict(verdict)
+
+    else if (abs(floor_error) .gt. tolerance) then
+       call neko_error('Finite difference estimate does not match ' // &
+            'sensitivity')
     end if
 
     ! Free the internal vectors
@@ -2088,20 +2051,6 @@ contains
 
   !> Computes the relative difference between two numbers
   !! \f$ \frac{a - b}{|b|} \f$
-  !> Whether any sweep in this run declined to make its assertion.
-  !!
-  !! Read by the drivers, which exit with `FD_SKIP_EXIT_CODE` when it is
-  !! true: a gradient check that silently performed no check must not be
-  !! reported as a pass.
-  !!
-  !! @return True if an assertion was skipped rather than made.
-  function fd_assertion_skipped() result(skipped)
-    logical :: skipped
-
-    skipped = fd_skipped_assertion
-
-  end function fd_assertion_skipped
-
   function relative_error(a, b) result(err)
     real(kind=rp), intent(in) :: a, b
     real(kind=rp) :: err

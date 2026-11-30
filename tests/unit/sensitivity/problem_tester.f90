@@ -21,8 +21,7 @@ program problem_tester
   use matrix, only: matrix_t
   use math, only: abscmp
   use sensitivity, only: compute_sensitivity, fd_read_strict_options, &
-       fd_read_perturbations, fd_assertion_skipped, FD_SKIP_EXIT_CODE, &
-       fd_read_targets, fd_target_t
+       fd_read_perturbations, fd_read_targets, fd_target_t
   use fd_criterion, only: fd_strict_options_t
   use logger, only: neko_log, LOG_SIZE
   use continuation_scheduler, only: nekotop_continuation
@@ -239,11 +238,5 @@ program problem_tester
 
   ! Finalize the Neko environment
   call neko_finalize()
-
-  ! A build that skipped the assertion made no gradient check at all, and a
-  ! zero exit would be reported by CTest as a pass. Exit with the skip code
-  ! instead -- `SKIP_RETURN_CODE` in this test's CMakeLists turns it into a
-  ! reported SKIP.
-  if (fd_assertion_skipped()) stop FD_SKIP_EXIT_CODE
 
 end program problem_tester

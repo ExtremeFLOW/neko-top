@@ -298,7 +298,7 @@ repeated magnitude. A repeat is one measurement recorded twice, and because
 a plateau is priced by the *spread* of its errors, duplicates would lengthen
 a window at zero spread and certify a bound from a single point.
 
-## Two guards that apply whether or not the criterion is on
+## A guard that applies whether or not the criterion is on
 
 - **Degenerate sensitivities.** An analytic sensitivity below `1e-10` of the
   largest in the field is reported as degenerate, together with the
@@ -308,12 +308,6 @@ a window at zero spread and certify a bound from a single point.
   still the historical one on that quotient, with or without the strict
   criterion: an absolute bound would let an all-zero analytic sensitivity
   pass whenever the functional's response is below the tolerance.
-- **Single precision.** A `--enable-real=sp` build skips the assertion,
-  loudly. There the functional is reproducible to only ~1e-7 relative, which
-  puts the smallest perturbation that resolves anything above 0.3 — larger
-  than any sweep — so the assertion was gating on round-off. The driver
-  then exits with code 78, which both lanes report to CTest as a **SKIP**:
-  a check that made no check must not read as a pass.
 
 ## Which direction the sweep differentiates along
 
