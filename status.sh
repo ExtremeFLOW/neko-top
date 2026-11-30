@@ -155,6 +155,7 @@ fi
 
 printf "\n\e[4mTest status.\e[m\n"
 
+FAILED_TESTS=()
 for test in ${tests[@]}; do
 
     # If the last entry of the output file is a requeue report that.
@@ -171,6 +172,7 @@ for test in ${tests[@]}; do
         else
             printf '\t\e[1;31m%-12s\e[m %-s\n' "Error:" "$test"
             EXIT_STATUS=1
+            FAILED_TESTS+=$test
         fi
     elif [[ -s $LPATH/$test/output.log && ! -s $LPATH/$test/error.log ]]; then
         file=($(find $LPATH/$test -type f -name "*.case"))
@@ -226,7 +228,7 @@ done
 # ============================================================================ #
 # Print errors for all unfinished tests
 
-for test in ${tests[@]}; do
+for test in ${FAILED_TESTS[@]}; do
     # Check if there were errors. Print them if there were.
     if [ -s $LPATH/$test/error.log ]; then
 
