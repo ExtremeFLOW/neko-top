@@ -380,10 +380,9 @@ contains
 
     converged = this%mma%get_residumax() .lt. this%tolerance
 
-    ! Compute the mass-weighted norm and the maximum absolute value of the
-    ! design change
+    ! Compute the norm and the maximum absolute value of the design change
     call vector_sub2(x_old, x)
-    this%norm2_design_change = design%rms_norm(x_old)
+    this%norm_design_change = design%norm(x_old)
     call vector_absval(x_old)
     this%max_design_change = vector_glmax(x_old)
 

@@ -13,17 +13,16 @@
 # discontinuous design the empty cascade must be a projection whose backward
 # map is its transpose.
 #
-# design_rms_norm: the norm of a design change, logged as
-# norm2_design_change, must not depend on the discretisation. A Brinkman
-# design weighs it with the mass matrix on two meshes at two orders, and
-# normalises it by the volume of its point zone when it has one; the base
-# design weighs every value equally. It runs on two ranks on every
-# backend, so that the norms are global reductions.
+# design_norm: design%norm, the norm of a design change logged as
+# norm_design_change. A Brinkman design must give the mass-weighted norm
+# sqrt(sum_i B_i v_i^2), with B the lumped mass matrix, on two meshes at two
+# orders and restricted to a point zone; the base design must give the
+# Euclidean norm. It runs on two ranks on every backend.
 #
 # design_setup_errors: a design with no variables on any rank, and a
 # Brinkman design restricted to a point zone with no points, must raise an
 # error at initialisation; an empty rank and a non-empty zone must not. It
-# shares the case file and mesh of design_rms_norm, on two ranks.
+# shares the case file and mesh of design_norm, on two ranks.
 
 set(CMAKE_FOLDER "Tests/Unit/Design")
 
@@ -102,60 +101,60 @@ set_tests_properties(brinkman_design_no_mapping PROPERTIES
 )
 
 # ============================================================================ #
-# design_rms_norm: prepare the case file and the two meshes
+# design_norm: prepare the case file and the two meshes
 
-set(RMS_NORM_DIR ${CMAKE_CURRENT_BINARY_DIR}/run/design_rms_norm)
-file(MAKE_DIRECTORY ${RMS_NORM_DIR})
+set(NORM_DIR ${CMAKE_CURRENT_BINARY_DIR}/run/design_norm)
+file(MAKE_DIRECTORY ${NORM_DIR})
 
 add_custom_command(
-    OUTPUT ${RMS_NORM_DIR}/design_rms_norm.case
+    OUTPUT ${NORM_DIR}/design_norm.case
     COMMENT "Copying case file to the test directory"
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/design_rms_norm.case
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/design_norm.case
     COMMAND
         ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/design_rms_norm.case
-        ${RMS_NORM_DIR}/design_rms_norm.case
+        ${CMAKE_CURRENT_SOURCE_DIR}/design_norm.case
+        ${NORM_DIR}/design_norm.case
 )
 
 add_custom_command(
-    OUTPUT ${RMS_NORM_DIR}/box.nmsh ${RMS_NORM_DIR}/box_coarse.nmsh
-    COMMENT "Generating the meshes for design_rms_norm"
+    OUTPUT ${NORM_DIR}/box.nmsh ${NORM_DIR}/box_coarse.nmsh
+    COMMENT "Generating the meshes for design_norm"
     COMMAND ${CMAKE_COMMAND} -E env
         LD_LIBRARY_PATH="${neko_LD_LIBRARY_PATH}" PATH="${neko_PATH}"
         genmeshbox 0 1 0 1 0 0.125 3 3 1 .false. .true. .true.
-        > ${RMS_NORM_DIR}/genmeshbox.log
+        > ${NORM_DIR}/genmeshbox.log
     COMMAND ${CMAKE_COMMAND} -E rename
-        ${RMS_NORM_DIR}/box.nmsh ${RMS_NORM_DIR}/box_coarse.nmsh
+        ${NORM_DIR}/box.nmsh ${NORM_DIR}/box_coarse.nmsh
     COMMAND ${CMAKE_COMMAND} -E env
         LD_LIBRARY_PATH="${neko_LD_LIBRARY_PATH}" PATH="${neko_PATH}"
         genmeshbox 0 1 0 1 0 0.125 8 8 1 .false. .true. .true.
-        >> ${RMS_NORM_DIR}/genmeshbox.log
-    WORKING_DIRECTORY ${RMS_NORM_DIR}
+        >> ${NORM_DIR}/genmeshbox.log
+    WORKING_DIRECTORY ${NORM_DIR}
 )
 
-add_custom_target(design_rms_norm_prepare
+add_custom_target(design_norm_prepare
     DEPENDS
-        ${RMS_NORM_DIR}/design_rms_norm.case
-        ${RMS_NORM_DIR}/box.nmsh
-        ${RMS_NORM_DIR}/box_coarse.nmsh
+        ${NORM_DIR}/design_norm.case
+        ${NORM_DIR}/box.nmsh
+        ${NORM_DIR}/box_coarse.nmsh
 )
 
 # ============================================================================ #
-# design_rms_norm: define the test itself
+# design_norm: define the test itself
 
-add_pfunit_ctest(design_rms_norm
-    TEST_SOURCES design_rms_norm.pf
-    WORKING_DIRECTORY ${RMS_NORM_DIR}
+add_pfunit_ctest(design_norm
+    TEST_SOURCES design_norm.pf
+    WORKING_DIRECTORY ${NORM_DIR}
     LINK_LIBRARIES Neko-TOP::neko-top
     MAX_PES 2
 )
 
-add_dependencies(design_rms_norm design_rms_norm_prepare)
-add_dependencies(Unit design_rms_norm)
+add_dependencies(design_norm design_norm_prepare)
+add_dependencies(Unit design_norm)
 
-set_tests_properties(design_rms_norm PROPERTIES
+set_tests_properties(design_norm PROPERTIES
     LABELS "unit;design"
-    ENVIRONMENT "NEKO_LOG_FILE=design_rms_norm.log"
+    ENVIRONMENT "NEKO_LOG_FILE=design_norm.log"
     TIMEOUT 120
 )
 
@@ -164,12 +163,12 @@ set_tests_properties(design_rms_norm PROPERTIES
 
 add_pfunit_ctest(design_setup_errors
     TEST_SOURCES design_setup_errors.pf
-    WORKING_DIRECTORY ${RMS_NORM_DIR}
+    WORKING_DIRECTORY ${NORM_DIR}
     LINK_LIBRARIES Neko-TOP::neko-top
     MAX_PES 2
 )
 
-add_dependencies(design_setup_errors design_rms_norm_prepare)
+add_dependencies(design_setup_errors design_norm_prepare)
 add_dependencies(Unit design_setup_errors)
 
 set_tests_properties(design_setup_errors PROPERTIES
@@ -181,7 +180,7 @@ set_tests_properties(design_setup_errors PROPERTIES
 # Disable treating unused-variable as error for pfunit tests
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     foreach(test design_3dto1d_write brinkman_design_no_mapping
-            design_rms_norm design_setup_errors)
+            design_norm design_setup_errors)
         target_compile_options(${test} PRIVATE
             $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
         )

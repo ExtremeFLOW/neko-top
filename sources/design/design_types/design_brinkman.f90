@@ -43,7 +43,7 @@ module brinkman_design
   use scratch_registry, only: neko_scratch_registry
   use point_zone_registry, only: neko_point_zone_registry
   use point_zone, only: point_zone_t
-  use mask_ops, only: mask_exterior_const, compute_masked_volume
+  use mask_ops, only: mask_exterior_const
   use neko_config, only: NEKO_BCKND_DEVICE
   use design, only: design_t
   use simulation_m, only: simulation_t
@@ -60,6 +60,8 @@ module brinkman_design
   use field_math, only: field_rzero
   use json_utils, only: json_get, json_get_or_default
   use utils, only: neko_error
+  use comm, only: neko_comm
+  use mpi_f08, only: MPI_Allreduce, MPI_INTEGER, MPI_SUM
   implicit none
   private
 
@@ -176,8 +178,6 @@ module brinkman_design
      class(coef_t), pointer :: coef
      !> Average mass matrix
      real(kind=rp) :: avg_B = 0.0_rp
-     !> Volume of the optimization domain, the whole domain without a mask
-     real(kind=rp) :: design_volume = 0.0_rp
 
      ! TODO
      ! you also had logicals for convergence etc,
@@ -239,8 +239,8 @@ module brinkman_design
      generic, public :: project_sensitivity => &
           project_sensitivity_vector, project_sensitivity_matrix
 
-     !> Volume-normalised L2 norm, weighted by the mass matrix.
-     procedure, pass(this) :: rms_norm => brinkman_design_rms_norm
+     !> Mass-weighted norm of a design-sized vector.
+     procedure, pass(this) :: norm => brinkman_design_norm
 
      ! TODO
      ! maybe it would have been smarter to have a "coeficient" type,
@@ -361,7 +361,6 @@ contains
     nullify(this%coef)
     this%has_mask = .false.
     this%avg_B = 0.0_rp
-    this%design_volume = 0.0_rp
 
   end subroutine brinkman_design_free
 
@@ -378,7 +377,7 @@ contains
     character(len=*), intent(in) :: name
     type(simulation_t), intent(inout) :: simulation
     logical, intent(in) :: dealias
-    integer :: n
+    integer :: n, n_zone, ierr
     type(simple_brinkman_source_term_t) :: forward_brinkman, adjoint_brinkman
 
     associate(dof => simulation%neko_case%fluid%dm_Xh)
@@ -444,17 +443,15 @@ contains
     this%avg_B = this%coef%volume / &
          real(simulation%fluid%glb_unique_points, kind=rp)
 
-    ! The design only changes in the optimization domain
+    ! Count the points of the optimization domain over all ranks
     if (this%has_mask) then
-       this%design_volume = compute_masked_volume(this%optimization_domain, &
-            this%coef)
-       if (this%design_volume .le. 0.0_rp) then
+       call MPI_Allreduce(this%optimization_domain%size, n_zone, 1, &
+            MPI_INTEGER, MPI_SUM, neko_comm, ierr)
+       if (n_zone .eq. 0) then
           call neko_error('Brinkman design: the optimization domain "' // &
                trim(this%optimization_domain%name) // &
                '" contains no design points')
        end if
-    else
-       this%design_volume = this%coef%volume
     end if
 
     ! The over-integration stack is only needed if the Brinkman terms dealias
@@ -591,20 +588,12 @@ contains
     call matrix_cmult(sensitivity, this%avg_B)
   end subroutine brinkman_design_project_sensitivity_matrix
 
-  !> Volume-normalised L2 norm of a design-sized vector, weighted by the mass
-  !! matrix.
-  !! @details Returns \f$ \sqrt{\sum_i B_i v_i^2 / V} \f$, summed over all
-  !! ranks, with \f$ B \f$ the lumped mass matrix of the design points and
-  !! \f$ V \f$ the volume of the optimization domain: the whole domain, or
-  !! the point zone the design is restricted to, outside which a design
-  !! change is zero. Each element holds its own copy of a shared point,
-  !! weighted by that element's quadrature weight, so this is the root mean
-  !! square over the optimization domain of the function the vector
-  !! represents, integrated by GLL quadrature, whatever the mesh and order.
+  !> Mass-weighted norm, \f$ \sqrt{\sum_i B_i v_i^2} \f$, summed over all
+  !! ranks, with \f$ B \f$ the lumped mass matrix.
   !! @param this The design object.
   !! @param v The vector, of the size of the design.
   !! @return The norm of v.
-  function brinkman_design_rms_norm(this, v) result(norm)
+  function brinkman_design_norm(this, v) result(norm)
     class(brinkman_design_t), intent(in) :: this
     type(vector_t), intent(in) :: v
     real(kind=rp) :: norm
@@ -612,17 +601,16 @@ contains
 
     n = this%size()
     if (n .ne. v%size()) then
-       call neko_error('brinkman_design_rms_norm: size mismatch')
+       call neko_error('brinkman_design_norm: size mismatch')
     end if
 
     if (NEKO_BCKND_DEVICE .eq. 1) then
-       norm = device_glsc3(v%x_d, v%x_d, this%coef%B_d, n)
+       norm = sqrt(device_glsc3(v%x_d, v%x_d, this%coef%B_d, n))
     else
-       norm = glsc3(v%x, v%x, this%coef%B, n)
+       norm = sqrt(glsc3(v%x, v%x, this%coef%B, n))
     end if
-    norm = sqrt(norm / this%design_volume)
 
-  end function brinkman_design_rms_norm
+  end function brinkman_design_norm
 
   subroutine brinkman_design_get_x(this, x)
     class(brinkman_design_t), intent(in) :: this

@@ -38,19 +38,13 @@ procedures:
   meaning of "converged" is specific to the method); returning `.false.`
   leaves convergence to the base run loop's own criteria.
   \warning `step` **must** set `this%max_design_change` and
-  `this%norm2_design_change` on every call, including any early-return path.
+  `this%norm_design_change` on every call, including any early-return path.
   The base run loop reads both immediately after `step` returns — to decide
   the `stop_design_change` criterion and to log them — so an iteration that
   does not set them stalls that criterion or logs stale values.
-  `norm2_design_change` is the volume-normalised, mass-weighted L2 norm of
-  the change, \f$ \sqrt{\sum_i B_i \Delta x_i^2 / \sum_i B_i} \f$, computed
-  by `design%rms_norm`. The weights \f$ B_i \f$ come from the design: the
-  mass matrix for a `brinkman_design_t`, uniform weights otherwise. For a
-  `brinkman_design_t` the sum of the weights is the volume of the
-  optimization domain, the point zone of its `domain` if it has one, since
-  the design does not change outside it. The value is the root mean square
-  of the change over that domain, so the same physical change gives the
-  same value on any mesh, and it is comparable with `max_design_change`.
+  `norm_design_change` is `design%norm` of the change: the Euclidean norm,
+  or the mass-weighted norm \f$ \sqrt{\sum_i B_i \Delta x_i^2} \f$ for a
+  `brinkman_design_t`.
 - `validate(problem, design)` — checked once, after the loop ends, against
   the final design.
 - `write(iter, problem)` — appends the optimizer's convergence log entry

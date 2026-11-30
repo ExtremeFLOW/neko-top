@@ -1,28 +1,24 @@
-! Verification that the norm of a design change does not depend on the
-! discretisation.
+! Verification of design%norm, the norm of a design change that the
+! optimizers log as `norm_design_change`.
 !
-! The optimizers log `design%rms_norm` of the design change as
-! `norm2_design_change`. It is the volume-normalised, mass-weighted L2 norm
-! sqrt(sum_i B_i v_i^2 / sum_i B_i), so the same function must give the same
-! norm on any mesh. Three cases are checked:
-!   1. A Brinkman design, whose weights are the mass matrix, on an 8x8x1 mesh
-!      at order 5 and on a 3x3x1 mesh at order 3. A constant change c must
-!      give exactly |c|, and the change x^2 the root mean square of x^2 over
-!      the domain, sqrt(1/5), on both. GLL quadrature integrates x^4 exactly
-!      from order 3, and the elements are boxes, so both are exact.
-!   2. The same x^2 change has a root mean square over the GLL points that
-!      differs from sqrt(1/5) on both meshes, so the mass weighting is what
-!      makes case 1 pass.
-!   3. A Brinkman design restricted to a point zone only changes inside
-!      it, and the norm is normalised by the volume of the zone, so a
-!      constant change c inside the zone must give |c|, not
-!      |c| sqrt(V_zone / V).
+! The Brinkman designs are set up on the box [0, 1] x [0, 1] x [0, 0.125],
+! of volume V = 0.125. Four cases are checked:
+!   1. A Brinkman design, whose norm is the mass-weighted norm
+!      sqrt(sum_i B_i v_i^2) with B the lumped mass matrix, on an 8x8x1 mesh
+!      at order 5 and on a 3x3x1 mesh at order 3. A constant change c gives
+!      |c| sqrt(V), and the change x^2 gives sqrt(V / 5), the L2 norm of x^2
+!      over the box, on both meshes.
+!   2. The Euclidean norm of the same x^2 change differs from sqrt(V / 5) on
+!      both meshes.
+!   3. A Brinkman design restricted to a point zone keeps a constant change
+!      c inside the zone only, and gives |c| sqrt(V_zone), with V_zone the
+!      sum of B over the points inside the zone.
 !   4. The default of the base design, here a design_3dto1d_t with a
-!      different number of values on each rank, weighs every value equally
-!      and gives the root mean square over all ranks.
+!      different number of values on each rank, gives the Euclidean norm
+!      over all ranks, sqrt(sum_i v_i^2).
 !
-! Every test runs on two ranks, so the norms are global reductions.
-module design_rms_norm
+! Every test runs on two ranks.
+module design_norm
   use pfunit
   use json_module, only: json_file
   use json_utils_ext, only: json_read_file
@@ -33,6 +29,7 @@ module design_rms_norm
   use neko_top, only: neko_top_register_types
   use vector, only: vector_t
   use vector_math, only: vector_glsc2
+  use math, only: glsc2
   use num_types, only: rp
   use comm, only: pe_rank
   use registry, only: neko_registry
@@ -42,34 +39,40 @@ module design_rms_norm
   implicit none
 
   !> Case file with the simulation and the Brinkman design.
-  character(len=*), parameter :: case_file = "design_rms_norm.case"
+  character(len=*), parameter :: case_file = "design_norm.case"
 
-  !> The norms are sums over every point, rounding once per term.
+  !> Tolerance of the norm checks.
   real(kind=rp), parameter :: tol = 1.0e3_rp * epsilon(1.0_rp)
+
+  !> The volume of the box.
+  real(kind=rp), parameter :: volume = 0.125_rp
 
   !> The constant change.
   real(kind=rp), parameter :: c = -0.37_rp
 
-  !> The root mean square of x^2 over the unit interval.
-  real(kind=rp), parameter :: rms_x2 = sqrt(0.2_rp)
+  !> The L2 norm of c over the box, |c| sqrt(V).
+  real(kind=rp), parameter :: exact_const = abs(c) * sqrt(volume)
 
-  !> The plain mean over the GLL points must miss rms_x2 by at least this,
-  !! or the x^2 check cannot tell the weighted norm from the plain one.
+  !> The L2 norm of x^2 over the box, sqrt(V / 5).
+  real(kind=rp), parameter :: exact_x2 = sqrt(0.025_rp)
+
+  !> The Euclidean norm of the change x^2 must differ from exact_x2 by more
+  !! than this.
   real(kind=rp), parameter :: min_effect = 1.0e-3_rp
 
   @TestCase
-  type, extends(MPITestCase) :: test_design_rms_norm
+  type, extends(MPITestCase) :: test_design_norm
    contains
      procedure :: setUp
      procedure :: tearDown
-  end type test_design_rms_norm
+  end type test_design_norm
 
   logical :: initialized_lock = .false.
 
 contains
 
   subroutine setUp(this)
-    class(test_design_rms_norm), intent(inout) :: this
+    class(test_design_norm), intent(inout) :: this
 
     if (initialized_lock) return
     initialized_lock = .true.
@@ -80,7 +83,7 @@ contains
   end subroutine setUp
 
   subroutine tearDown(this)
-    class(test_design_rms_norm), intent(inout) :: this
+    class(test_design_norm), intent(inout) :: this
 
   end subroutine tearDown
 
@@ -100,11 +103,11 @@ contains
   !! @param order The polynomial order.
   !! @param norm_const The norm of the constant change c.
   !! @param norm_x2 The norm of the change x^2.
-  !! @param plain_x2 The root mean square of x^2 over the GLL points.
-  subroutine brinkman_norms(mesh_file, order, norm_const, norm_x2, plain_x2)
+  !! @param euclid_x2 The Euclidean norm of the change x^2.
+  subroutine brinkman_norms(mesh_file, order, norm_const, norm_x2, euclid_x2)
     character(len=*), intent(in) :: mesh_file
     integer, intent(in) :: order
-    real(kind=rp), intent(out) :: norm_const, norm_x2, plain_x2
+    real(kind=rp), intent(out) :: norm_const, norm_x2, euclid_x2
     type(json_file) :: parameters, design_parameters
     type(simulation_t), target :: sim
     type(brinkman_design_t) :: des
@@ -122,15 +125,14 @@ contains
 
     change%x = c
     call change%copy_from(HOST_TO_DEVICE, sync = .true.)
-    norm_const = des%rms_norm(change)
+    norm_const = des%norm(change)
 
     call des%get_x(change)
     call change%copy_from(DEVICE_TO_HOST, sync = .true.)
     change%x = change%x**2
     call change%copy_from(HOST_TO_DEVICE, sync = .true.)
-    norm_x2 = des%rms_norm(change)
-    plain_x2 = sqrt(vector_glsc2(change, change) / &
-         real(des%size_global(), kind=rp))
+    norm_x2 = des%norm(change)
+    euclid_x2 = sqrt(vector_glsc2(change, change))
 
     call change%free()
     call des%free()
@@ -142,15 +144,18 @@ contains
   !> Set up a Brinkman design restricted to the point zone of the case, and
   !! measure the norm of a constant change inside the zone.
   !! @param norm_zone The norm of the change.
+  !! @param volume_zone The sum of the mass matrix over the points inside the
+  !! zone, over all ranks.
   !! @param n_outside The number of points outside the zone, where the
   !! change is zero.
-  subroutine masked_norm(norm_zone, n_outside)
-    real(kind=rp), intent(out) :: norm_zone
+  subroutine masked_norm(norm_zone, volume_zone, n_outside)
+    real(kind=rp), intent(out) :: norm_zone, volume_zone
     integer, intent(out) :: n_outside
     type(json_file) :: parameters, design_parameters
     type(simulation_t), target :: sim
     type(brinkman_design_t) :: des
     type(vector_t) :: change
+    real(kind=rp), allocatable :: inside(:)
     logical :: found
 
     parameters = json_read_file(case_file)
@@ -163,13 +168,18 @@ contains
     call des%init(design_parameters, sim)
     call change%init(des%size())
 
-    ! Updating the design masks the change, as an optimizer step does.
+    ! Updating the design sets the change to zero outside the zone.
     change%x = c
     call change%copy_from(HOST_TO_DEVICE, sync = .true.)
     call des%update_design(change)
-    norm_zone = des%rms_norm(change)
+    norm_zone = des%norm(change)
     call change%copy_from(DEVICE_TO_HOST, sync = .true.)
     n_outside = count(change%x .eq. 0.0_rp)
+
+    allocate(inside(change%size()))
+    inside = merge(1.0_rp, 0.0_rp, change%x .ne. 0.0_rp)
+    volume_zone = glsc2(inside, sim%fluid%c_Xh%B, change%size())
+    deallocate(inside)
 
     call change%free()
     call des%free()
@@ -185,43 +195,44 @@ contains
   !! meshes at two orders.
   @test(npes=[2])
   subroutine brinkman_mesh_invariance(this)
-    class(test_design_rms_norm), intent(inout) :: this
-    real(kind=rp) :: fine_const, fine_x2, fine_plain
-    real(kind=rp) :: coarse_const, coarse_x2, coarse_plain
+    class(test_design_norm), intent(inout) :: this
+    real(kind=rp) :: fine_const, fine_x2, fine_euclid
+    real(kind=rp) :: coarse_const, coarse_x2, coarse_euclid
 
-    call brinkman_norms("box.nmsh", 5, fine_const, fine_x2, fine_plain)
+    call brinkman_norms("box.nmsh", 5, fine_const, fine_x2, fine_euclid)
     call brinkman_norms("box_coarse.nmsh", 3, coarse_const, coarse_x2, &
-         coarse_plain)
+         coarse_euclid)
 
-    @assertEqual(abs(c), fine_const, tol, "constant, fine mesh")
-    @assertEqual(abs(c), coarse_const, tol, "constant, coarse mesh")
-    @assertEqual(rms_x2, fine_x2, tol, "x^2, fine mesh")
-    @assertEqual(rms_x2, coarse_x2, tol, "x^2, coarse mesh")
+    @assertEqual(exact_const, fine_const, tol, "constant, fine mesh")
+    @assertEqual(exact_const, coarse_const, tol, "constant, coarse mesh")
+    @assertEqual(exact_x2, fine_x2, tol, "x^2, fine mesh")
+    @assertEqual(exact_x2, coarse_x2, tol, "x^2, coarse mesh")
 
-    @assertGreaterThan(abs(fine_plain - rms_x2), min_effect, "fine mesh")
-    @assertGreaterThan(abs(coarse_plain - rms_x2), min_effect, "coarse mesh")
+    @assertGreaterThan(abs(fine_euclid - exact_x2), min_effect, "fine mesh")
+    @assertGreaterThan(abs(coarse_euclid - exact_x2), min_effect, "coarse mesh")
 
   end subroutine brinkman_mesh_invariance
 
-  !> A Brinkman design restricted to a point zone normalises by the volume
-  !! of the zone.
+  !> A Brinkman design restricted to a point zone gives |c| sqrt(V_zone) for
+  !! a constant change c.
   @test(npes=[2])
   subroutine brinkman_masked_volume(this)
-    class(test_design_rms_norm), intent(inout) :: this
-    real(kind=rp) :: norm_zone
+    class(test_design_norm), intent(inout) :: this
+    real(kind=rp) :: norm_zone, volume_zone, exact_zone
     integer :: n_outside
 
-    call masked_norm(norm_zone, n_outside)
+    call masked_norm(norm_zone, volume_zone, n_outside)
+    exact_zone = abs(c) * sqrt(volume_zone)
 
     @assertTrue(n_outside .gt. 0, "the point zone masks nothing")
-    @assertEqual(abs(c), norm_zone, tol, "constant inside the zone")
+    @assertEqual(exact_zone, norm_zone, tol, "constant inside the zone")
 
   end subroutine brinkman_masked_volume
 
-  !> The default of the base design is the root mean square over all ranks.
+  !> The default of the base design is the Euclidean norm over all ranks.
   @test(npes=[2])
-  subroutine uniform_default_is_rms(this)
-    class(test_design_rms_norm), intent(inout) :: this
+  subroutine uniform_default_is_2norm(this)
+    class(test_design_norm), intent(inout) :: this
     type(design_3dto1d_t) :: des
     type(vector_t) :: change
     real(kind=rp) :: norm
@@ -233,15 +244,15 @@ contains
     change%x = c * real(1 + pe_rank, kind=rp)
     call change%copy_from(HOST_TO_DEVICE, sync = .true.)
 
-    norm = des%rms_norm(change)
+    norm = des%norm(change)
     n_global = des%size_global()
 
     call change%free()
     call des%free()
 
     @assertEqual(4, n_global, "global size")
-    @assertEqual(abs(c) * sqrt(13.0_rp / 4.0_rp), norm, tol, "uniform rms")
+    @assertEqual(abs(c) * sqrt(13.0_rp), norm, tol, "plain 2-norm")
 
-  end subroutine uniform_default_is_rms
+  end subroutine uniform_default_is_2norm
 
-end module design_rms_norm
+end module design_norm

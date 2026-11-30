@@ -364,7 +364,7 @@ contains
     ! problem, so there is no step to take
     if (smax .le. tiny(1.0_rp)) then
        this%max_design_change = 0.0_rp
-       this%norm2_design_change = 0.0_rp
+       this%norm_design_change = 0.0_rp
        this%last_max_gradient = 0.0_rp
        converged = .true.
        nullify(x, x_new, s)
@@ -395,10 +395,10 @@ contains
        call simulation%write_adjoint(iter)
     end if
 
-    ! Compute the mass-weighted norm and the maximum absolute value of the
-    ! design change, reusing s as workspace
+    ! Compute the norm and the maximum absolute value of the design change,
+    ! reusing s as workspace
     call vector_sub3(s, x_new, x)
-    this%norm2_design_change = design%rms_norm(s)
+    this%norm_design_change = design%norm(s)
     call vector_absval(s)
     this%max_design_change = vector_glmax(s)
 

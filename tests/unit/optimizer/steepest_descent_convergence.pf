@@ -415,8 +415,8 @@ contains
     @assertEqual(0.0_rp, global_diff, 0.0_rp, msg)
     write(msg, '(A)') 'the max design change must be exactly 0 at a KKT point'
     @assertEqual(0.0_rp, this%opt%max_design_change, 0.0_rp, msg)
-    write(msg, '(A)') 'the L2 design change must be exactly 0 at a KKT point'
-    @assertEqual(0.0_rp, this%opt%norm2_design_change, 0.0_rp, msg)
+    write(msg, '(A)') 'the design-change norm must be exactly 0 at a KKT point'
+    @assertEqual(0.0_rp, this%opt%norm_design_change, 0.0_rp, msg)
   end subroutine zero_gradient_is_a_kkt_point
 
   ! ========================================================================== !

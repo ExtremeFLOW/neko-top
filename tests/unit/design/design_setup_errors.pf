@@ -28,7 +28,7 @@ module design_setup_errors
   implicit none
 
   !> Case file with the simulation, the point zones and the design.
-  character(len=*), parameter :: case_file = "design_rms_norm.case"
+  character(len=*), parameter :: case_file = "design_norm.case"
 
   !> Number of errors raised since the last reset.
   integer :: n_errors = 0
