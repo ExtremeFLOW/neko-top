@@ -69,8 +69,12 @@ defaults for pointers still null. No `makeneko` is involved.
 
 The split uses a logistic profile in `z`, as the example did, but with a
 steepness of 20 rather than 200. The example ran 32x8x8 at polynomial order 5;
-these tests run 8x4x4 at order 3, thirteen points across the split, where 200
-would be a step function in all but name and would ring.
+these tests run 12x6x6 at order 3, nineteen points across the split, where 200
+would still be close to a step function and would ring. (The mesh was raised
+from 8x4x4/thirteen points when the time-window cases moved to the regime of
+`examples/unsteady_mixer`, `Re = 200` and `Pe = 1000` with `dt = 0.005` and
+`f_max = 100`, for the sharper advected front `Pe = 1000` produces — a
+reasoned margin, not a swept minimum.)
 
 For that profile a completely unmixed scalar gives a `scalar_mixing` objective
 of `0.1000`, and a uniformly mixed one gives `0`. The time-window cases
