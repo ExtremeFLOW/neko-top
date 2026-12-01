@@ -201,16 +201,16 @@
                 "type": "scalar_mixing",
                 "mask_name": "objective_domain",
                 "phi_ref": 0.5,
-                "weight": 11.3503685776,
-                "start_time": 8.0
+                "start_time": 8.0,
+                "weight": 10.0
             },
             {
                 "type": "viscous_dissipation",
-                "weight": 0.9369508196
+                "weight": 1.0
             },
             {
                 "type": "brinkman_dissipation",
-                "weight": 12.5216571753
+                "weight": 1.0
             }
         ]
     }

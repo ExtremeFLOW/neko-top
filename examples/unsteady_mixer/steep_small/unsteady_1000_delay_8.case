@@ -202,15 +202,15 @@
                 "mask_name": "objective_domain",
                 "phi_ref": 0.5,
                 "start_time": 8.0,
-                "weight": 34.0703259805
+                "weight": 10.0
             },
             {
                 "type": "viscous_dissipation",
-                "weight": 1.0475493490
+                "weight": 1.0
             },
             {
                 "type": "brinkman_dissipation",
-                "weight": 4.0941956472
+                "weight": 1.0
             }
         ]
     }
