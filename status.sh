@@ -172,7 +172,7 @@ for test in ${tests[@]}; do
         else
             printf '\t\e[1;31m%-12s\e[m %-s\n' "Error:" "$test"
             EXIT_STATUS=1
-            FAILED_TESTS+=$test
+            FAILED_TESTS+="$test"
         fi
     elif [[ -s $LPATH/$test/output.log && ! -s $LPATH/$test/error.log ]]; then
         file=($(find $LPATH/$test -type f -name "*.case"))
