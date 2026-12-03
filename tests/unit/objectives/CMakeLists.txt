@@ -54,7 +54,7 @@ add_custom_target(
         ${CMAKE_CURRENT_BINARY_DIR}/prepare.sh
     COMMAND ${CMAKE_COMMAND} -E env
         LD_LIBRARY_PATH="${neko_LD_LIBRARY_PATH}" PATH="${neko_PATH}"
-        ./prepare.sh -N4 > ${CMAKE_CURRENT_BINARY_DIR}/prepare.log
+        ./prepare.sh -N6 > ${CMAKE_CURRENT_BINARY_DIR}/prepare.log
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 add_dependencies(objectives_test_prepare objectives_prepare_script)
