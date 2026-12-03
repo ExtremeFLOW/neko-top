@@ -59,12 +59,11 @@
     // of the choice: the rejection is about representability, not
     // stability.
     //
-    // phi_ref of 0 and 1 are maximally off-centre, so this case leans hard
-    // on the fix that made "phi_ref" readable at all -- on any commit
-    // before that fix every one of these three objectives would have
-    // silently run at the phi_ref=0.5 default, making objectives 1 and 2
-    // identical to 3. This case is the only committed regression test for
-    // that fix.
+    // The three objectives set phi_ref explicitly to 0.0, 1.0 and 0.5, the
+    // first two maximally off-centre. Objectives 1 and 2 stay near zero
+    // only when each objective is measured against its own phi_ref, so
+    // this case shows that every scalar_mixing objective uses its own
+    // phi_ref.
     //
     // Mesh: non-periodic in y (unlike the other nine cases in this
     // directory, which share a periodic-y box) so the outlet actually has
