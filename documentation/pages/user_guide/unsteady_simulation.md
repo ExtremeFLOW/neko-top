@@ -117,18 +117,6 @@ The recompute does not guarantee the forward simulation in the following:
   recomputed states match those of the forward simulation only to within the
   tolerances of the solvers.
 
-Lagrangian particle tracking, the `lagrangian_particles` component, is
-passive: the particles do not act on the flow, so they do not change the
-objectives or their sensitivities. Their state and their output are not part
-of the adjoint, and they are not reset between design iterations. The
-component moves the particles in its `preprocess`, which the recompute runs,
-by the time since it last ran. Each restart sets the time back, so the
-component first integrates the particles back in time, in the restarted flow,
-and then advances them again over the recomputed time steps. The forward
-simulation of every later design iteration sets the time back in the same
-way. Only the forward simulation writes their output. The state of the
-particles after an adjoint simulation is therefore not meaningful.
-
 The time-step controllers of the forward, the adjoint and the recomputed
 simulations of an unsteady problem are initialised from the root of the case
 file rather than from `case.time`, so they never vary the time step. This

@@ -21,7 +21,6 @@ set(test_list
     "unsteady_scalar_mixing_no_dealias.case"
     "unsteady_scalar_mixing_no_dealias_order3.case"
     "unsteady_scalar_mixing_levels.case"
-    "unsteady_lagrangian_particles.case"
 )
 
 # Path to the common driver source

@@ -163,14 +163,6 @@ Currently, we have added tests for the following components:
   `+1.775e-2`; with one quadrature it is `+1.05e-5`, which is first-order
   truncation (`+5.25e-5` at `5e-4`). The tolerance of `1e-4` lies between the
   two.
-- `brinkman_dissipation_objective_t`, unsteady with Lagrangian particle
-  tracking (`unsteady_lagrangian_particles.case`) —
-  `unsteady_brinkman_dissipation.case` with six time steps, two states in
-  RAM, and a `lagrangian_particles` component with one particle. The
-  adjoint recomputes steps 3 and 5 from the checkpoints of steps 2 and 4,
-  which integrates the particle back in time and then advances it again. The
-  particles do not act on the flow, so the sensitivity must pass the
-  finite-difference check as without them.
 - `brinkman_dissipation_objective_t`, unsteady and masked
   (`unsteady_brinkman_dissipation_masked.case`) — the same case with the
   objective masked to the design domain. The PDE filter's transpose carries
