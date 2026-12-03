@@ -232,8 +232,6 @@ done
 # ============================================================================ #
 # Print errors for all unfinished tests
 
-echo $FAILED_TESTS
-
 for test in ${FAILED_TESTS[@]}; do
     # Check if there were errors. Print them if there were.
     if [ -s $LPATH/$test/error.log ]; then
