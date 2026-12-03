@@ -174,10 +174,10 @@ contains
     call des%update_design(change)
     norm_zone = des%norm(change)
     call change%copy_from(DEVICE_TO_HOST, sync = .true.)
-    n_outside = count(change%x .eq. 0.0_rp)
+    n_outside = count(.not. (abs(change%x) .gt. 0.0_rp))
 
     allocate(inside(change%size()))
-    inside = merge(1.0_rp, 0.0_rp, change%x .ne. 0.0_rp)
+    inside = merge(1.0_rp, 0.0_rp, abs(change%x) .gt. 0.0_rp)
     volume_zone = glsc2(inside, sim%fluid%c_Xh%B, change%size())
     deallocate(inside)
 
