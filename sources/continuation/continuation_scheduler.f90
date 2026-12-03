@@ -91,11 +91,14 @@ contains
 
     this%default_iterations = n_default
 
-    ! Initialize empty parameter array
-    if (allocated(this%params)) deallocate(this%params)
+    ! Start from an empty parameter array
+    call this%free()
   end subroutine init_scheduler
 
-  !> free continuation scheduler
+  !> Free the continuation scheduler. The owner of every registered variable
+  !! must deregister it first, see `deregister`; a parameter that is still
+  !! registered is an error, since the scheduler cannot tell whether its
+  !! target is still valid.
   subroutine free_scheduler(this)
     class(continuation_scheduler_t), intent(inout) :: this
     integer :: i
@@ -103,7 +106,11 @@ contains
     if (.not. allocated(this%params)) return
 
     do i = 1, size(this%params)
-       call this%params(i)%free()
+       if (associated(this%params(i)%target)) then
+          call neko_error("Continuation parameter '" // &
+               trim(this%params(i)%name) // "' was not deregistered " // &
+               "before the continuation scheduler was freed")
+       end if
     end do
 
     deallocate(this%params)
@@ -141,7 +148,7 @@ contains
        if (present(default_value)) then
           value = default_value
        else
-          call neko_error(trim(name)//" not found and no default provided")
+          call neko_error(trim(name) // " not found and no default provided")
        end if
     else if (var_type == 6) then ! scalar
        if (present(default_value)) then
@@ -159,7 +166,7 @@ contains
        ! Register the parameter for continuation
        call this%register_parameter(name, target, values, iter)
     else
-       call neko_error(trim(name)//" can only be real variable or real array!")
+       call neko_error(trim(name) // " can only be real variable or real array")
     end if
 
   end subroutine json_get_or_register
@@ -215,34 +222,23 @@ contains
   !> Deregister every parameter that updates `target`, so that the scheduler
   !! keeps no pointer to it. The owner of a registered variable calls this
   !! before the variable is deallocated, typically in its destructor.
-  !! Parameters that update other variables are kept, in their order.
+  !! Matching parameters are freed in place; the array keeps its size, so
+  !! every other parameter keeps its index. Freed entries are skipped by
+  !! `update`.
   !! @param this The continuation scheduler instance.
   !! @param target Variable to stop updating.
   subroutine deregister(this, target)
     class(continuation_scheduler_t), intent(inout) :: this
     real(kind=rp), target, intent(in) :: target
-    type(continuation_parameter_t), allocatable :: kept(:)
-    integer :: i, n
+    integer :: i
 
     if (.not. allocated(this%params)) return
 
-    n = 0
-    do i = 1, size(this%params)
-       if (.not. associated(this%params(i)%target, target)) n = n + 1
-    end do
-    if (n .eq. size(this%params)) return
-
-    allocate(kept(n))
-    n = 0
     do i = 1, size(this%params)
        if (associated(this%params(i)%target, target)) then
           call this%params(i)%free()
-       else
-          n = n + 1
-          kept(n) = this%params(i)
        end if
     end do
-    call move_alloc(kept, this%params)
 
   end subroutine deregister
 
@@ -267,6 +263,7 @@ contains
     get_param_name = ''
     if (.not. allocated(this%params)) return
     if (i < 1 .or. i > size(this%params)) return
+    if (.not. allocated(this%params(i)%name)) return
     get_param_name = this%params(i)%name
   end function get_param_name
 
@@ -287,6 +284,7 @@ contains
     integer, intent(in) :: iter
     integer :: idx
 
+    if (.not. associated(this%target)) return
     if (.not. allocated(this%values)) return
     if (this%iterations_per_value <= 0) return
 
@@ -302,6 +300,7 @@ contains
     if (allocated(this%name)) deallocate(this%name)
     if (allocated(this%values)) deallocate(this%values)
     nullify(this%target)
+    this%iterations_per_value = 0
   end subroutine continuation_parameter_free
 
 end module continuation_scheduler

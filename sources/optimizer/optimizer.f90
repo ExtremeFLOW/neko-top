@@ -795,11 +795,16 @@ contains
     this%log_data%x(offset + 1:offset + 2 - 1) = this%norm2_design_change
 
     ! Continuation parameter values, starting at the first slot after the
-    ! design change entries
+    ! design change entries. A deregistered parameter keeps its column and
+    ! logs zero.
     offset = offset + 2
     do i = 1, n_cont
-       this%log_data%x(offset + i - 1) = &
-            nekotop_continuation%params(i)%target
+       if (associated(nekotop_continuation%params(i)%target)) then
+          this%log_data%x(offset + i - 1) = &
+               nekotop_continuation%params(i)%target
+       else
+          this%log_data%x(offset + i - 1) = 0.0_rp
+       end if
     end do
 
     call this%log_file%write(this%log_data)
