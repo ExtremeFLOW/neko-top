@@ -251,11 +251,6 @@ Currently, we have added tests for the following components:
   and the tolerance is `1e-4`. With the coupling term on the restored scalar of
   state `m` the error was `-1.71e-2`, and with the adjoint scalar advected with
   the restored velocity of state `m` `-4.06e-3`.
-- `brinkman_dissipation_rejection` — checks the invalid mixed-dealias
-  configuration directly through Neko's pFUnit error-redirection fixture. A
-  mixed setting has no value its sensitivity is the gradient of, so the
-  objective must raise `neko_error`; pFUnit consumes that expected exception
-  as a successful test.
 - `unsteady_brinkman_dissipation_window_after_run.case`, registered as
   `unsteady_brinkman_dissipation_window_after_run_rejected` — the window case
   with its objective window starting at `0.03`, after the run has ended at
