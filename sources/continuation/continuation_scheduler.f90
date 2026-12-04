@@ -42,19 +42,16 @@ module continuation_scheduler
   private
 
   public :: continuation_scheduler_t
-
   integer :: default_iterations = 1
 
-  !------------------------------------------------------------------
-  ! Continuation parameter
-  !------------------------------------------------------------------
+  !> Continuation parameter
   type continuation_parameter_t
      private
-     logical :: active = .false. ! Whether the parameter is active
-     character(len=:), allocatable :: name ! Parameter name
-     real(rp), pointer :: target => null() ! Parameter to update
-     real(rp), allocatable :: values(:) ! Values to step through
-     integer :: iterations_per_value = 0 ! How many iterations per value
+     logical :: active = .false. !< Whether the parameter is active
+     character(len=:), allocatable :: name !< Parameter name
+     real(rp), pointer :: target => null() !< Parameter to update
+     real(rp), allocatable :: values(:) !< Values to step through
+     integer :: iterations_per_value = 0 !< How many iterations per value
    contains
      procedure, public :: init => continuation_parameter_init
      procedure, public :: free => continuation_parameter_free
@@ -64,9 +61,7 @@ module continuation_scheduler
      procedure, public :: get_value => continuation_parameter_get_value
   end type continuation_parameter_t
 
-  !------------------------------------------------------------------
-  ! Continuation scheduler
-  !------------------------------------------------------------------
+  !> Continuation scheduler
   type continuation_scheduler_t
      type(continuation_parameter_t), allocatable, private :: params(:)
    contains
@@ -81,9 +76,7 @@ module continuation_scheduler
      procedure :: get_n_params => continuation_scheduler_get_n_params
   end type continuation_scheduler_t
 
-  !------------------------------------------------------------------
-  ! Global continuation object
-  !------------------------------------------------------------------
+  !> Global continuation object
   type(continuation_scheduler_t), public, target :: nekotop_continuation
 
 contains

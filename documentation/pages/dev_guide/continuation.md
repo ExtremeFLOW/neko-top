@@ -4,7 +4,7 @@ This document describes the continuation framework introduced in Neko-TOP to
 support gradual variation of optimization parameters during the optimization
 loop.
 
-The implementation is based on the module `continuation_scheduler`.
+The implementation is located in the module `continuation_scheduler`.
 
 
 ## 1. Overview
