@@ -395,11 +395,9 @@ contains
   end function mma_optimizer_step
 
   !> Validate the solution for the MMA optimizer
-  !! @details Every constraint value of the final design must be at most the
-  !! tolerance of the optimizer, `optimization.solver.tolerance`, which is
-  !! also the tolerance on the KKT residual; see `mma_optimizer_feasible`. A
-  !! larger value, or a NaN, stops the run with an error. An accepted value
-  !! above zero is reported in the log.
+  !! @details Every constraint value of the final design must be at most
+  !! zero; see `mma_optimizer_feasible`. A value above zero, however small,
+  !! or a NaN, stops the run with an error.
   !! @param this The MMA optimizer.
   !! @param problem The problem.
   !! @param design The design.
@@ -410,7 +408,6 @@ contains
 
     type(vector_t), pointer :: constraint_values
     integer :: ind
-    real(kind=rp) :: largest
     character(len=256) :: msg
 
     call neko_scratch_registry%request(constraint_values, ind, &
@@ -424,21 +421,11 @@ contains
     if (any(ieee_is_nan(constraint_values%x))) then
        call neko_error('MMA optimizer validation failed: ' // &
             'Constraints are not satisfied. A constraint value is NaN.')
-    else
-       largest = maxval(constraint_values%x)
-       if (.not. mma_optimizer_feasible(constraint_values%x, &
-            this%tolerance)) then
-          write(msg, '(A,ES13.6,A,ES13.6)') 'MMA optimizer validation ' // &
-               'failed: Constraints are not satisfied. Largest ' // &
-               'constraint value:', largest, ', tolerance:', this%tolerance
-          call neko_error(trim(msg))
-       else if (largest .gt. 0.0_rp) then
-          write(msg, '(A,ES13.6,A,ES13.6)') 'MMA optimizer validation: ' // &
-               'Constraints accepted within the feasibility tolerance. ' // &
-               'Largest constraint value:', largest, ', tolerance:', &
-               this%tolerance
-          call neko_log%message(trim(msg))
-       end if
+    else if (.not. mma_optimizer_feasible(constraint_values%x)) then
+       write(msg, '(A,ES13.6)') 'MMA optimizer validation failed: ' // &
+            'Constraints are not satisfied. Largest constraint value:', &
+            maxval(constraint_values%x)
+       call neko_error(trim(msg))
     end if
 
     ! Free local resources
@@ -446,23 +433,17 @@ contains
 
   end subroutine mma_optimizer_validate
 
-  !> Check whether constraint values are feasible to within a tolerance.
+  !> Check whether constraint values are feasible.
   !! @details A constraint \f$ g_i \le 0 \f$ holds when its value is not
-  !! positive. The optimization loop can stop before the KKT residual drops
-  !! below the optimizer's tolerance, for example at `max_iterations`, and a
-  !! constraint that is active at the optimum may then end slightly above
-  !! zero. A value up to the tolerance is therefore accepted. The comparison
-  !! is absolute, so it assumes normalised constraints.
+  !! positive. The check is exact: a value above zero is infeasible, however
+  !! small, and so is a NaN.
   !! @param values The constraint values.
-  !! @param tolerance The largest constraint value that is accepted.
-  !! @return `.true.` if every value is at most the tolerance; a NaN value is
-  !! not.
-  pure function mma_optimizer_feasible(values, tolerance) result(feasible)
+  !! @return `.true.` if every value is at most zero; a NaN value is not.
+  pure function mma_optimizer_feasible(values) result(feasible)
     real(kind=rp), intent(in) :: values(:)
-    real(kind=rp), intent(in) :: tolerance
     logical :: feasible
 
-    feasible = all(values .le. tolerance)
+    feasible = all(values .le. 0.0_rp)
 
   end function mma_optimizer_feasible
 

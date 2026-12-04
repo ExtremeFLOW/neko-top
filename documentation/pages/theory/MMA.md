@@ -265,14 +265,9 @@ whenever the latter is NaN: the maximum reductions can drop a NaN, while the
 values never reads as convergence.
 
 Whatever stops the run, the constraint values of the final design are then
-checked against the same tolerance. A value up to the tolerance is accepted,
-since a run that stops at `max_iterations` can leave an active constraint
-slightly above zero, and an accepted value above zero is reported in the log.
-A larger value, or a NaN, stops the run with an error. The check compares the
-constraint values as the constraints define them, before `scale` or
-`auto_scale` is applied, and the comparison is absolute. It therefore assumes
-normalised constraints, such as a volume fraction, or a bound written as
-\f$ g / g_{\max} - 1 \f$.
+checked exactly, without a tolerance: a value above zero, however small, or a
+NaN, stops the run with an error. A run that stops at `max_iterations` can
+leave an active constraint slightly above zero, and then fails this check.
 
 \note The regularization terms in \f$ p_{0j} \f$/\f$ q_{0j} \f$ (see Convex
 Approximation above), the interior-point barrier floor, and `epsimin` are

@@ -1,11 +1,8 @@
 !> Unit tests for the constraint check on the final design of the MMA
 !! optimizer.
 !!
-!! The optimization loop can end before the KKT residual drops below the
-!! tolerance of the optimizer, for example at max_iterations. A constraint
-!! that is active at the optimum can then end slightly above zero, as the tip
-!! deflection of the 1d_beam example once did. A value up to the tolerance
-!! must therefore be accepted, and a larger one, or a NaN, rejected.
+!! A constraint g <= 0 holds when its value is not positive, and the check is
+!! exact: a value above zero is rejected however small it is, and so is a NaN.
 module mma_optimizer_feasibility
   use pfunit
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
@@ -17,9 +14,6 @@ module mma_optimizer_feasibility
 
   implicit none
 
-  !> The tolerance of the 1d_beam example.
-  real(kind=rp), parameter :: tol = 1.0e-6_rp
-
 contains
 
   !> Constraint values that are not positive are accepted.
@@ -28,53 +22,35 @@ contains
     real(kind=rp) :: values(2)
 
     values = [-1.0_rp, -0.04_rp]
-    @assertTrue(mma_optimizer_feasible(values, tol), 'negative values')
+    @assertTrue(mma_optimizer_feasible(values), 'negative values')
 
     values = [-1.0_rp, 0.0_rp]
-    @assertTrue(mma_optimizer_feasible(values, tol), 'a zero value')
+    @assertTrue(mma_optimizer_feasible(values), 'a zero value')
 
   end subroutine satisfied_is_accepted
 
-  !> A constraint value above zero, but below the tolerance, is accepted.
+  !> A constraint value above zero is rejected, however small, in any
+  !! constraint.
   @test
-  subroutine within_tolerance_is_accepted()
-    real(kind=rp) :: values(2)
-
-    ! The final tip deflection with which the 1d_beam example used to fail,
-    ! next to a stress constraint that holds
-    values = [2.224e-7_rp, -0.04_rp]
-    @assertTrue(mma_optimizer_feasible(values, tol), 'just above zero')
-
-  end subroutine within_tolerance_is_accepted
-
-  !> A constraint value equal to the tolerance is accepted.
-  @test
-  subroutine at_tolerance_is_accepted()
-    real(kind=rp) :: values(2)
-
-    values = [-0.04_rp, tol]
-    @assertTrue(mma_optimizer_feasible(values, tol), 'at the tolerance')
-
-  end subroutine at_tolerance_is_accepted
-
-  !> A constraint value above the tolerance is rejected, in any constraint.
-  @test
-  subroutine above_tolerance_is_rejected()
+  subroutine positive_is_rejected()
     real(kind=rp) :: values(3)
 
-    values = [-0.04_rp, nearest(tol, 1.0_rp), -0.04_rp]
-    @assertFalse(mma_optimizer_feasible(values, tol), 'just above tol')
+    ! The final tip deflection with which the 1d_beam example once failed,
+    ! next to stress constraints that hold
+    values = [2.224e-7_rp, -0.04_rp, -0.04_rp]
+    @assertFalse(mma_optimizer_feasible(values), 'the 1d_beam tip')
 
-    values = [1.0e-5_rp, 0.5_rp * tol, -0.04_rp]
-    @assertFalse(mma_optimizer_feasible(values, tol), 'first constraint')
+    ! The smallest positive normal number
+    values = [-0.04_rp, tiny(1.0_rp), -0.04_rp]
+    @assertFalse(mma_optimizer_feasible(values), 'just above zero')
 
-    values = [-0.04_rp, 0.5_rp * tol, 0.25_rp]
-    @assertFalse(mma_optimizer_feasible(values, tol), 'last constraint')
+    values = [-0.04_rp, -0.04_rp, 0.25_rp]
+    @assertFalse(mma_optimizer_feasible(values), 'last constraint')
 
-  end subroutine above_tolerance_is_rejected
+  end subroutine positive_is_rejected
 
   !> A NaN constraint value is rejected. It exceeds nothing, so a check for
-  !! values above the tolerance alone would accept it.
+  !! values above zero alone would accept it.
   @test
   subroutine nan_is_rejected()
     real(kind=rp) :: values(2)
@@ -89,7 +65,7 @@ contains
     if (ieee_support_halting(ieee_invalid)) then
        call ieee_set_halting_mode(ieee_invalid, .false.)
     end if
-    feasible = mma_optimizer_feasible(values, tol)
+    feasible = mma_optimizer_feasible(values)
     call ieee_set_status(fp_status)
 
     @assertFalse(feasible, 'a NaN value')

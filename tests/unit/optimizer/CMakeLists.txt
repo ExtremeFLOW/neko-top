@@ -29,9 +29,9 @@ endif()
 
 # ============================================================================ #
 # mma_optimizer_feasibility: the constraint check on the final design of the
-# MMA optimizer accepts a constraint value up to the tolerance of the
-# optimizer, and rejects a larger one. A pure function, so no mesh, no case
-# file and no HDF5.
+# MMA optimizer accepts constraint values that are not positive, and rejects
+# any value above zero and a NaN. A pure function, so no mesh, no case file
+# and no HDF5.
 
 add_pfunit_ctest(mma_optimizer_feasibility
     TEST_SOURCES mma_optimizer_feasibility.pf
