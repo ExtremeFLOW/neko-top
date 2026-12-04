@@ -1106,7 +1106,10 @@ contains
                      lambda_trial = 0.5_rp * lambda_hi
                   end if
                else if (has_upper .and. lambda_lo .lt. lambda_hi .and. &
-                    lambda_trial .ne. lambda%x(1)) then
+                    (lambda_trial .lt. lambda%x(1) .or. &
+                    lambda_trial .gt. lambda%x(1))) then
+                  ! The test that the trial differs from λ is deliberately
+                  ! exact, written with .lt./.gt. to avoid -Wcompare-reals.
                   if (.not. (lambda_trial .gt. lambda_lo .and. &
                        lambda_trial .lt. lambda_hi)) then
                      lambda_trial = 0.5_rp * (lambda_lo + lambda_hi)

@@ -177,7 +177,8 @@ contains
 
   !> A solve that converges writes no warning to the log, and one that runs
   !! out of iterations writes it once. The latter is the control showing that
-  !! the check can fail. Only rank 0 owns the log file.
+  !! the check can fail. Only rank 0 owns the log file, and it must be able
+  !! to read it, so the check cannot pass vacuously.
   !! @param this The test case, owning the MMA objects.
   !! @param bcknd The MMA backend, 'cpu' or 'device'.
   subroutine check_warning(this, bcknd)
@@ -198,7 +199,8 @@ contains
     call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
     after_short = count_marker()
 
-    if (before .ge. 0) then
+    if (pe_rank .eq. 0) then
+       @assertTrue(before .ge. 0, message = "log file not readable")
        @assertEqual(before, after_converged, message = "no warning, converged")
        @assertEqual(after_converged + 1, after_short, &
             message = "one warning, max_iter 2")
