@@ -100,7 +100,7 @@ function example_progress() {
             if (p == "") p = 0
             else if (ph == "A" && u) p = 100 - p
             p = p < 0 ? 0 : p > 100 ? 100 : p
-            printf "[%4d %s %6.2f%% ]", i, ph, p
+            printf "[ %3d %s %6.2f%% ]", i, ph, p
         }'
 }
 
@@ -155,7 +155,19 @@ fi
 
 printf "\n\e[4mTest status.\e[m\n"
 
+FAILED_TESTS=()
 for test in ${tests[@]}; do
+
+    # If the last entry of the output file is a requeue report that.
+    if $(tail -n 1 $LPATH/$test/output.log | xargs | grep -qe "Job"); then
+        iter=$(tac "$LPATH/$test/output.log" 2>/dev/null |
+            LC_ALL=C grep -a -m 2 -F -e 'Iteration      :' |
+            LC_ALL=C awk '/(Iteration +:)[ \t]+[0-9]+[ \t]*$/ { print $NF; exit }')
+
+        printf '\t%-12s [ %3d ] %-s\n' "Requeued:" "$iter" "$test"
+        continue
+    fi
+
     # Check if there were errors. Print them if there were.
     if [ -s $LPATH/$test/error.log ]; then
 
@@ -164,6 +176,7 @@ for test in ${tests[@]}; do
         else
             printf '\t\e[1;31m%-12s\e[m %-s\n' "Error:" "$test"
             EXIT_STATUS=1
+            FAILED_TESTS+=("$test")
         fi
     elif [[ -s $LPATH/$test/output.log && ! -s $LPATH/$test/error.log ]]; then
         file=($(find $LPATH/$test -type f -name "*.case"))
@@ -174,7 +187,7 @@ for test in ${tests[@]}; do
         fi
 
         if [ "$(head -n 1 $LPATH/$test/output.log)" = "Ready" ]; then
-            printf '\t\e[1;33m%-12s\e[m %s %-s\n' "Pending:" "$test"
+            printf '\t%-12s %s %-s\n' "Pending:" "$test"
         elif [ ${#file} -gt 0 ]; then
             for f in ${file[@]}; do
                 logfile=${f%.*}.log
@@ -219,7 +232,7 @@ done
 # ============================================================================ #
 # Print errors for all unfinished tests
 
-for test in ${tests[@]}; do
+for test in ${FAILED_TESTS[@]}; do
     # Check if there were errors. Print them if there were.
     if [ -s $LPATH/$test/error.log ]; then
 
