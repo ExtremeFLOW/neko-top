@@ -239,6 +239,9 @@ contains
   subroutine PDE_filter_free(this)
     class(PDE_filter_t), intent(inout) :: this
 
+    ! The scheduler must not update the radius of a freed filter.
+    call nekotop_continuation%deregister(this%r)
+
     if (allocated(this%Ax)) then
        call this%Ax%free()
        deallocate(this%Ax)

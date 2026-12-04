@@ -52,14 +52,16 @@ module brinkman_design
   use matrix, only: matrix_t
   use vector_math, only: vector_cmult
   use matrix_math, only: matrix_cmult
-  use math, only: copy, col2
-  use device_math, only: device_copy, device_col2
+  use math, only: copy, col2, glsc3
+  use device_math, only: device_copy, device_col2, device_glsc3
   use registry, only: neko_registry
   use neko_ext, only: field_to_vector, vector_to_field
   use optimization_ic, only: set_optimization_ic
   use field_math, only: field_rzero
   use json_utils, only: json_get, json_get_or_default
   use utils, only: neko_error
+  use comm, only: neko_comm
+  use mpi_f08, only: MPI_Allreduce, MPI_INTEGER, MPI_SUM
   implicit none
   private
 
@@ -236,6 +238,10 @@ module brinkman_design
           brinkman_design_project_sensitivity_matrix
      generic, public :: project_sensitivity => &
           project_sensitivity_vector, project_sensitivity_matrix
+
+     !> Mass-weighted norm of a design-sized vector.
+     procedure, pass(this) :: norm => brinkman_design_norm
+
      ! TODO
      ! maybe it would have been smarter to have a "coeficient" type,
      ! which is just a scalar field and set of mappings going from
@@ -371,7 +377,7 @@ contains
     character(len=*), intent(in) :: name
     type(simulation_t), intent(inout) :: simulation
     logical, intent(in) :: dealias
-    integer :: n
+    integer :: n, n_zone, ierr
     type(simple_brinkman_source_term_t) :: forward_brinkman, adjoint_brinkman
 
     associate(dof => simulation%neko_case%fluid%dm_Xh)
@@ -436,6 +442,17 @@ contains
     ! compute the average mass matrix
     this%avg_B = this%coef%volume / &
          real(simulation%fluid%glb_unique_points, kind=rp)
+
+    ! Count the points of the optimization domain over all ranks
+    if (this%has_mask) then
+       call MPI_Allreduce(this%optimization_domain%size, n_zone, 1, &
+            MPI_INTEGER, MPI_SUM, neko_comm, ierr)
+       if (n_zone .eq. 0) then
+          call neko_error('Brinkman design: the optimization domain "' // &
+               trim(this%optimization_domain%name) // &
+               '" contains no design points')
+       end if
+    end if
 
     ! The over-integration stack is only needed if the Brinkman terms dealias
     if (dealias) then
@@ -570,6 +587,30 @@ contains
 
     call matrix_cmult(sensitivity, this%avg_B)
   end subroutine brinkman_design_project_sensitivity_matrix
+
+  !> Mass-weighted norm, \f$ \sqrt{\sum_i B_i v_i^2} \f$, summed over all
+  !! ranks, with \f$ B \f$ the lumped mass matrix.
+  !! @param this The design object.
+  !! @param v The vector, of the size of the design.
+  !! @return The norm of v.
+  function brinkman_design_norm(this, v) result(norm)
+    class(brinkman_design_t), intent(in) :: this
+    type(vector_t), intent(in) :: v
+    real(kind=rp) :: norm
+    integer :: n
+
+    n = this%size()
+    if (n .ne. v%size()) then
+       call neko_error('brinkman_design_norm: size mismatch')
+    end if
+
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       norm = sqrt(device_glsc3(v%x_d, v%x_d, this%coef%B_d, n))
+    else
+       norm = sqrt(glsc3(v%x, v%x, this%coef%B, n))
+    end if
+
+  end function brinkman_design_norm
 
   subroutine brinkman_design_get_x(this, x)
     class(brinkman_design_t), intent(in) :: this

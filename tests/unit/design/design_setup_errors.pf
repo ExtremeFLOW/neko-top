@@ -1,0 +1,166 @@
+! Verification that a design that leaves nothing to optimise is a setup
+! error.
+!
+! neko_error is redirected to a pFUnit exception, so that a test can count
+! the errors raised by an initialisation. Four cases are checked:
+!   1. A design_3dto1d_t with no values on any rank raises one error.
+!   2. The same design with no values on one rank only raises none, as a
+!      rank may hold no part of the design.
+!   3. A Brinkman design restricted to a point zone that contains no point
+!      of the mesh raises one error.
+!   4. The same design restricted to a zone inside the mesh raises none.
+!
+! Every test runs on two ranks.
+module design_setup_errors
+  use pfunit
+  use json_module, only: json_file
+  use json_utils, only: json_get
+  use json_utils_ext, only: json_read_file
+  use simulation_m, only: simulation_t
+  use brinkman_design, only: brinkman_design_t
+  use design_3dto1d, only: design_3dto1d_t
+  use neko, only: neko_init
+  use neko_top, only: neko_top_register_types
+  use comm, only: pe_rank
+  use registry, only: neko_registry
+  use scratch_registry, only: neko_scratch_registry
+  use utils, only: throw_error, default_throw_error
+  implicit none
+
+  !> Case file with the simulation, the point zones and the design.
+  character(len=*), parameter :: case_file = "design_norm.case"
+
+  !> Number of errors raised since the last reset.
+  integer :: n_errors = 0
+
+  @TestCase
+  type, extends(MPITestCase) :: test_design_setup_errors
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_design_setup_errors
+
+  logical :: initialized_lock = .false.
+
+contains
+
+  subroutine setUp(this)
+    class(test_design_setup_errors), intent(inout) :: this
+
+    if (.not. initialized_lock) then
+       initialized_lock = .true.
+       call neko_init()
+       call neko_top_register_types()
+    end if
+
+    n_errors = 0
+    throw_error => count_error
+
+  end subroutine setUp
+
+  subroutine tearDown(this)
+    class(test_design_setup_errors), intent(inout) :: this
+
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
+
+  end subroutine tearDown
+
+  !> Count an error in place of stopping.
+  !! @param filename The file that raised the error.
+  !! @param line_number The line that raised the error.
+  !! @param message The error message, if any.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+
+  end subroutine count_error
+
+  !> Free the registries and initialise them again for the next test.
+  subroutine reset_registries()
+
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
+
+  end subroutine reset_registries
+
+  !> Initialise a Brinkman design restricted to a point zone of the case.
+  !! @param zone_name The name of the point zone.
+  subroutine init_masked_brinkman(zone_name)
+    character(len=*), intent(in) :: zone_name
+    type(json_file) :: parameters, design_parameters
+    type(simulation_t), target :: sim
+    type(brinkman_design_t) :: des
+    logical :: found
+
+    parameters = json_read_file(case_file)
+    call json_get(parameters, 'optimization.design', design_parameters)
+    call design_parameters%update('domain.type', 'point_zone', found)
+    call design_parameters%update('domain.zone_name', zone_name, found)
+
+    call sim%init(parameters)
+    call des%init(design_parameters, sim)
+
+    call des%free()
+    call sim%free()
+    call reset_registries()
+
+  end subroutine init_masked_brinkman
+
+  ! ========================================================================== !
+  ! Test entry points.
+
+  !> A design with no values on any rank is an error.
+  @test(npes=[2])
+  subroutine empty_design(this)
+    class(test_design_setup_errors), intent(inout) :: this
+    type(design_3dto1d_t) :: des
+
+    call des%init(0)
+    call des%free()
+
+    @assertEqual(1, n_errors, "errors for an empty design")
+
+  end subroutine empty_design
+
+  !> A design with no values on one rank only is not an error.
+  @test(npes=[2])
+  subroutine empty_rank(this)
+    class(test_design_setup_errors), intent(inout) :: this
+    type(design_3dto1d_t) :: des
+
+    call des%init(3 * pe_rank)
+    call des%free()
+
+    @assertEqual(0, n_errors, "errors for a design on one rank")
+
+  end subroutine empty_rank
+
+  !> A Brinkman design restricted to a zone with no points is an error.
+  @test(npes=[2])
+  subroutine empty_zone(this)
+    class(test_design_setup_errors), intent(inout) :: this
+
+    call init_masked_brinkman('empty_zone')
+
+    @assertEqual(1, n_errors, "errors for an empty point zone")
+
+  end subroutine empty_zone
+
+  !> A Brinkman design restricted to a zone inside the mesh is not an error.
+  @test(npes=[2])
+  subroutine nonempty_zone(this)
+    class(test_design_setup_errors), intent(inout) :: this
+
+    call init_masked_brinkman('optimization_domain')
+
+    @assertEqual(0, n_errors, "errors for a point zone in the mesh")
+
+  end subroutine nonempty_zone
+
+end module design_setup_errors
