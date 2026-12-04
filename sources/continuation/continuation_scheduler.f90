@@ -111,9 +111,7 @@ contains
     class(continuation_scheduler_t), intent(inout) :: this
     integer :: i
 
-    if (.not. allocated(this%params)) return
-
-    do i = 1, size(this%params)
+    do i = 1, this%get_n_params()
        if (this%params(i)%is_active()) then
           call neko_error("Continuation parameter '" // &
                trim(this%params(i)%name) // "' was not deregistered " // &
@@ -121,7 +119,7 @@ contains
        end if
     end do
 
-    deallocate(this%params)
+    if (allocated(this%params)) deallocate(this%params)
   end subroutine free_scheduler
 
   !> Read a parameter from JSON and optionally register it for continuation.
@@ -211,7 +209,6 @@ contains
        deallocate(tmp)
        n = old_size + 1
     end if
-
     call this%params(n)%init(name, target, values, iterations)
   end subroutine register_parameter
 
@@ -228,9 +225,7 @@ contains
     real(kind=rp), target, intent(in) :: target
     integer :: i
 
-    if (.not. allocated(this%params)) return
-
-    do i = 1, size(this%params)
+    do i = 1, this%get_n_params()
        if (associated(this%params(i)%target, target)) then
           call this%params(i)%free()
        end if
@@ -244,9 +239,7 @@ contains
     integer, intent(in) :: iter
     integer :: i
 
-    if (.not. allocated(this%params)) return
-
-    do i = 1, size(this%params)
+    do i = 1, this%get_n_params()
        call this%params(i)%update(iter)
     end do
   end subroutine update
@@ -256,11 +249,12 @@ contains
     class(continuation_scheduler_t), intent(in) :: this
     integer, intent(in) :: i
 
+    if (i .gt. this%get_n_params()) then
+       call neko_error("get_param_name: index out of bounds")
+    end if
+
     get_param_name = ''
-    if (.not. allocated(this%params)) return
-    if (i < 1 .or. i > size(this%params)) call neko_error("get_param_name: index out of bounds")
-    if (.not. this%params(i)%is_active()) return
-    get_param_name = this%params(i)%name
+    if (this%params(i)%is_active()) get_param_name = this%params(i)%name
   end function get_param_name
 
   !> Get the value of ith param in the scheduler
@@ -268,11 +262,12 @@ contains
     class(continuation_scheduler_t), intent(in) :: this
     integer, intent(in) :: i
 
+    if (i .gt. this%get_n_params()) then
+       call neko_error("get_param_value: index out of bounds")
+    end if
+
     get_param_value = -huge(0.0_rp)
-    if (.not. allocated(this%params)) return
-    if (i < 1 .or. i > size(this%params)) call neko_error("get_param_value: index out of bounds")
-    if (.not. this%params(i)%is_active()) return
-    get_param_value = this%params(i)%target
+    if (this%params(i)%is_active()) get_param_value = this%params(i)%target
   end function get_param_value
 
   !> Get the number of params in the scheduler
@@ -297,6 +292,8 @@ contains
     real(rp), intent(in) :: values(:)
     integer, optional, intent(in) :: iterations
 
+    call this%free()
+
     this%name = name
     this%target => target
     allocate(this%values(size(values)))
@@ -314,7 +311,7 @@ contains
     class(continuation_parameter_t), intent(inout) :: this
     if (allocated(this%name)) deallocate(this%name)
     if (allocated(this%values)) deallocate(this%values)
-    nullify(this%target)
+    if (associated(this%target)) nullify(this%target)
     this%iterations_per_value = 0
     this%active = .false.
   end subroutine continuation_parameter_free
@@ -325,9 +322,7 @@ contains
     integer, intent(in) :: iter
     integer :: idx
 
-    if (.not. associated(this%target)) return
-    if (.not. allocated(this%values)) return
-    if (this%iterations_per_value <= 0) return
+    if (.not. this%active) return
 
     idx = (iter - 1) / this%iterations_per_value + 1
     idx = min(idx, size(this%values))
