@@ -74,11 +74,12 @@ def main() -> int:
 
     args = _parse_args()
 
-    script_dir = Path(__file__).resolve().parent
     if args.notebook is None:
-        notebook_path = (script_dir / "status.ipynb").resolve()
+        notebook_path = (Path(__file__).resolve().parent.parent /
+                         "notebooks/status.ipynb").resolve()
     else:
         notebook_path = Path(args.notebook).expanduser().resolve()
+
     if not notebook_path.exists():
         print(f"Notebook not found: {notebook_path}", file=sys.stderr)
         return 1
