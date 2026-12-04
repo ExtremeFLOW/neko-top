@@ -68,17 +68,17 @@ module continuation_scheduler
   ! Continuation scheduler
   !------------------------------------------------------------------
   type continuation_scheduler_t
-     type(continuation_parameter_t), allocatable :: params(:)
+     type(continuation_parameter_t), allocatable, private :: params(:)
    contains
-     procedure :: init => init_scheduler
-     procedure :: free => free_scheduler
-     procedure :: json_get_or_register
-     procedure :: register_parameter
-     procedure :: deregister
-     procedure :: update
-     procedure :: get_param_name
-     procedure :: get_param_value
-     procedure :: get_n_params
+     procedure :: init => continuation_scheduler_init
+     procedure :: free => continuation_scheduler_free
+     procedure :: json_get_or_register => continuation_scheduler_json_register
+     procedure :: register_parameter => continuation_scheduler_register
+     procedure :: deregister => continuation_scheduler_deregister
+     procedure :: update => continuation_scheduler_update
+     procedure :: get_name => continuation_scheduler_get_name
+     procedure :: get_value => continuation_scheduler_get_value
+     procedure :: get_n_params => continuation_scheduler_get_n_params
   end type continuation_scheduler_t
 
   !------------------------------------------------------------------
@@ -89,25 +89,25 @@ module continuation_scheduler
 contains
 
   !> Initialize the continuation scheduler from JSON defaults
-  subroutine init_scheduler(this, json)
+  subroutine continuation_scheduler_init(this, json)
     class(continuation_scheduler_t), intent(inout) :: this
     type(json_file), intent(inout) :: json
     integer :: n_default
+
+    call this%free()
 
     call json_get_or_default(json, &
          'optimization.solver.continuation_iterations', n_default, 1)
 
     default_iterations = n_default
 
-    ! Start from an empty parameter array
-    call this%free()
-  end subroutine init_scheduler
+  end subroutine continuation_scheduler_init
 
   !> Free the continuation scheduler. The owner of every registered variable
   !! must deregister it first, see `deregister`; a parameter that is still
   !! registered is an error, since the scheduler cannot tell whether its
   !! target is still valid.
-  subroutine free_scheduler(this)
+  subroutine continuation_scheduler_free(this)
     class(continuation_scheduler_t), intent(inout) :: this
     integer :: i
 
@@ -120,7 +120,7 @@ contains
     end do
 
     if (allocated(this%params)) deallocate(this%params)
-  end subroutine free_scheduler
+  end subroutine continuation_scheduler_free
 
   !> Read a parameter from JSON and optionally register it for continuation.
   !! If the parameter is given as a scalar, its value is returned.
@@ -135,8 +135,8 @@ contains
   !! owner deregisters it, see `deregister`, before it is deallocated.
   !! @param value Returned value of the parameter.
   !! @param default_value Optional default value if the parameter is not found.
-  subroutine json_get_or_register(this, json, name, target, value, &
-       default_value)
+  subroutine continuation_scheduler_json_register(this, json, name, target, &
+       value, default_value)
     class(continuation_scheduler_t), intent(inout) :: this
     type(json_file), intent(inout) :: json
     character(len=*), intent(in) :: name
@@ -167,7 +167,7 @@ contains
        call json_get_or_lookup(json, name, values)
        value = values(1)
        ! Read optional iterations per parameter step
-       call json_get_or_default(json, trim(name)//'_iterations', iter, &
+       call json_get_or_default(json, trim(name) // '_iterations', iter, &
             default_iterations)
        ! Register the parameter for continuation
        call this%register_parameter(name, target, values, iter)
@@ -175,7 +175,7 @@ contains
        call neko_error(trim(name) // " can only be real variable or real array")
     end if
 
-  end subroutine json_get_or_register
+  end subroutine continuation_scheduler_json_register
 
   !> Register a continuation parameter
   !! @param this The continuation scheduler instance.
@@ -185,32 +185,30 @@ contains
   !! @param values Values to step through.
   !! @param iterations Iterations per value, by default those of the
   !! scheduler.
-  subroutine register_parameter(this, name, target, values, iterations)
+  subroutine continuation_scheduler_register(this, name, target, values, &
+       iterations)
     class(continuation_scheduler_t), intent(inout) :: this
     character(len=*), intent(in) :: name
     real(rp), target, intent(inout) :: target
     real(rp), intent(in) :: values(:)
     integer, optional, intent(in) :: iterations
 
-    integer :: n, old_size
+    integer :: n
     type(continuation_parameter_t), allocatable :: tmp(:)
 
     ! Append new parameter
     if (.not. allocated(this%params)) then
+       n = 0
        allocate(this%params(1))
-       n = 1
     else
-       old_size = size(this%params)
-       allocate(tmp(old_size))
-       tmp = this%params
-       deallocate(this%params)
-       allocate(this%params(old_size + 1))
-       this%params(1:old_size) = tmp
+       n = this%get_n_params()
+       call move_alloc(this%params, tmp)
+       allocate(this%params(n + 1))
+       this%params(1:n) = tmp
        deallocate(tmp)
-       n = old_size + 1
     end if
-    call this%params(n)%init(name, target, values, iterations)
-  end subroutine register_parameter
+    call this%params(n + 1)%init(name, target, values, iterations)
+  end subroutine continuation_scheduler_register
 
   !> Deregister every parameter that updates `target`, so that the scheduler
   !! keeps no pointer to it. The owner of a registered variable calls this
@@ -220,7 +218,7 @@ contains
   !! `update`.
   !! @param this The continuation scheduler instance.
   !! @param target Variable to stop updating.
-  subroutine deregister(this, target)
+  subroutine continuation_scheduler_deregister(this, target)
     class(continuation_scheduler_t), intent(inout) :: this
     real(kind=rp), target, intent(in) :: target
     integer :: i
@@ -231,10 +229,10 @@ contains
        end if
     end do
 
-  end subroutine deregister
+  end subroutine continuation_scheduler_deregister
 
   !> Update all registered parameters for the current iteration
-  subroutine update(this, iter)
+  subroutine continuation_scheduler_update(this, iter)
     class(continuation_scheduler_t), intent(inout) :: this
     integer, intent(in) :: iter
     integer :: i
@@ -242,36 +240,38 @@ contains
     do i = 1, this%get_n_params()
        call this%params(i)%update(iter)
     end do
-  end subroutine update
+  end subroutine continuation_scheduler_update
 
   !> Get the name ith param in the scheduler
-  character(len=32) function get_param_name(this, i)
+  character(len=32) function continuation_scheduler_get_name(this, i) &
+       result(name)
     class(continuation_scheduler_t), intent(in) :: this
     integer, intent(in) :: i
 
     if (i .gt. this%get_n_params()) then
-       call neko_error("get_param_name: index out of bounds")
+       call neko_error("continuation:get_name: index out of bounds")
     end if
 
-    get_param_name = ''
-    if (this%params(i)%is_active()) get_param_name = this%params(i)%name
-  end function get_param_name
+    name = ''
+    if (this%params(i)%is_active()) name = this%params(i)%name
+  end function continuation_scheduler_get_name
 
   !> Get the value of ith param in the scheduler
-  real(rp) function get_param_value(this, i)
+  real(rp) function continuation_scheduler_get_value(this, i) &
+       result(value)
     class(continuation_scheduler_t), intent(in) :: this
     integer, intent(in) :: i
 
     if (i .gt. this%get_n_params()) then
-       call neko_error("get_param_value: index out of bounds")
+       call neko_error("continuation:get_value: index out of bounds")
     end if
 
-    get_param_value = -huge(0.0_rp)
-    if (this%params(i)%is_active()) get_param_value = this%params(i)%target
-  end function get_param_value
+    value = -huge(0.0_rp)
+    if (this%params(i)%is_active()) value = this%params(i)%target
+  end function continuation_scheduler_get_value
 
   !> Get the number of params in the scheduler
-  function get_n_params(this) result(n)
+  function continuation_scheduler_get_n_params(this) result(n)
     class(continuation_scheduler_t), intent(in) :: this
     integer :: n
     if (allocated(this%params)) then
@@ -279,7 +279,7 @@ contains
     else
        n = 0
     end if
-  end function get_n_params
+  end function continuation_scheduler_get_n_params
 
   ! ========================================================================== !
   ! Continuation parameter methods

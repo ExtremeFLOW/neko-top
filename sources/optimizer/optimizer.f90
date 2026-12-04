@@ -733,7 +733,7 @@ contains
 
     ! continuation parameters
     do i = 1, n_cont
-       header = header // ', ' // trim(nekotop_continuation%get_param_name(i))
+       header = header // ', ' // trim(nekotop_continuation%get_name(i))
     end do
 
     ! csv_file_t keeps its header in a fixed-length field.
@@ -795,10 +795,9 @@ contains
     offset = offset + 2
 
     ! Continuation parameter values, starting at the first slot after the
-    ! design change entries. A deregistered parameter keeps its column and
-    ! logs zero.
+    ! design change entries.
     do i = 1, n_cont
-       this%log_data%x(offset + i - 1) = nekotop_continuation%get_param_value(i)
+       this%log_data%x(offset + i - 1) = nekotop_continuation%get_value(i)
     end do
 
     call this%log_file%write(this%log_data)
