@@ -81,3 +81,44 @@ The forward simulation will be restarted from the disc checkpoint when the
 adjoint simulation requires the state. The forward simulation will be
 progressed to the next checkpoint, and the intermediate states will be stored
 in memory.
+
+### Limitations of the recompute
+
+The recompute restarts the forward simulation from a disc checkpoint and
+takes its time steps again. A disc checkpoint is a Neko checkpoint, which
+holds the fluid, the scalars and the time state. The recomputed time steps
+run what prepares a time step, the `preprocess` of the user and of the
+simulation components, and the fluid and the scalars. They do not run the
+`compute` of the simulation components and of the user, nor the output,
+which ran on these time steps in the forward simulation, so the recompute
+writes no output and adds nothing to statistics.
+
+The recompute does not guarantee the forward simulation in the following:
+
+- The state of an LES model. The restart computes the eddy viscosity anew
+  from the restarted velocity, the running averages of the dynamic
+  Smagorinsky model are not checkpointed, and the schedule on which the model
+  updates the eddy viscosity is anchored anew at every restart. A scalar
+  whose diffusivity depends on the eddy viscosity, through
+  `alphat.nut_dependency`, is therefore rejected: an unsteady problem with
+  checkpointing stops with an error on it. The check is conservative, it
+  rejects such a scalar with any LES model. An eddy viscosity in the fluid
+  needs `full_stress_formulation`, which the adjoint does not support.
+- The schedules in time steps of the simulation components. They are started
+  again from the time step of the checkpoint, so a schedule in time steps
+  with a value of 1, or with one that divides the time step of every
+  checkpoint, runs at the time steps it ran at in the forward simulation,
+  and any other runs at other time steps.
+- The `extra_fields` of the checkpoint, which are kept in memory only. At the
+  time steps restored from a disc checkpoint, they hold what the restart
+  leaves in them.
+- The projection spaces of the Krylov solvers, which hold solutions of the
+  time steps solved last. With a `projection_space_size` above zero, the
+  recomputed states match those of the forward simulation only to within the
+  tolerances of the solvers.
+
+The time-step controllers of the forward, the adjoint and the recomputed
+simulations of an unsteady problem are initialised from the root of the case
+file rather than from `case.time`, so they never vary the time step. This
+makes no difference as long as unsteady problems need a fixed time step, but
+has to change if a variable time step is to be supported.
