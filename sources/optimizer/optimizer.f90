@@ -732,8 +732,7 @@ contains
 
     ! continuation parameters
     do i = 1, n_cont
-       header = header // ', ' // &
-            trim(nekotop_continuation%get_param_name(i))
+       header = header // ', ' // trim(nekotop_continuation%get_param_name(i))
     end do
 
     ! csv_file_t keeps its header in a fixed-length field.
@@ -778,33 +777,27 @@ contains
     this%log_data%x(1) = real(iter, kind=rp)
 
     call problem%get_log_values( &
-         this%log_data%x(2:1 + base_size), &
-         this%log_include_constraints)
-
+         this%log_data%x(2:base_size + 1), this%log_include_constraints)
     offset = 2 + base_size
+
     if (present(extra_values)) then
-       if (this%log_extra_size .eq. 0) then
+       if (this%log_extra_size .ne. size(extra_values)) then
           call neko_error('got extra values but no headers')
        end if
        this%log_data%x(offset:offset + size(extra_values) - 1) = extra_values
+       offset = offset + size(extra_values)
     end if
 
     ! Save maximum design change
-    offset = offset + this%log_extra_size
     this%log_data%x(offset:offset + 1 - 1) = this%max_design_change
     this%log_data%x(offset + 1:offset + 2 - 1) = this%norm2_design_change
+    offset = offset + 2
 
     ! Continuation parameter values, starting at the first slot after the
     ! design change entries. A deregistered parameter keeps its column and
     ! logs zero.
-    offset = offset + 2
     do i = 1, n_cont
-       if (associated(nekotop_continuation%params(i)%target)) then
-          this%log_data%x(offset + i - 1) = &
-               nekotop_continuation%params(i)%target
-       else
-          this%log_data%x(offset + i - 1) = 0.0_rp
-       end if
+       this%log_data%x(offset + i - 1) = nekotop_continuation%get_param_value(i)
     end do
 
     call this%log_file%write(this%log_data)

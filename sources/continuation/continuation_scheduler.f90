@@ -43,17 +43,25 @@ module continuation_scheduler
 
   public :: continuation_scheduler_t
 
+  integer :: default_iterations = 1
+
   !------------------------------------------------------------------
   ! Continuation parameter
   !------------------------------------------------------------------
   type continuation_parameter_t
+     private
+     logical :: active = .false. ! Whether the parameter is active
      character(len=:), allocatable :: name ! Parameter name
      real(rp), pointer :: target => null() ! Parameter to update
      real(rp), allocatable :: values(:) ! Values to step through
      integer :: iterations_per_value = 0 ! How many iterations per value
    contains
-     procedure :: update => continuation_parameter_update
-     procedure :: free => continuation_parameter_free
+     procedure, public :: init => continuation_parameter_init
+     procedure, public :: free => continuation_parameter_free
+     procedure, public :: update => continuation_parameter_update
+     procedure, public :: is_active => continuation_parameter_is_active
+     procedure, public :: get_name => continuation_parameter_get_name
+     procedure, public :: get_value => continuation_parameter_get_value
   end type continuation_parameter_t
 
   !------------------------------------------------------------------
@@ -61,7 +69,6 @@ module continuation_scheduler
   !------------------------------------------------------------------
   type continuation_scheduler_t
      type(continuation_parameter_t), allocatable :: params(:)
-     integer :: default_iterations = 1
    contains
      procedure :: init => init_scheduler
      procedure :: free => free_scheduler
@@ -70,6 +77,7 @@ module continuation_scheduler
      procedure :: deregister
      procedure :: update
      procedure :: get_param_name
+     procedure :: get_param_value
      procedure :: get_n_params
   end type continuation_scheduler_t
 
@@ -89,7 +97,7 @@ contains
     call json_get_or_default(json, &
          'optimization.solver.continuation_iterations', n_default, 1)
 
-    this%default_iterations = n_default
+    default_iterations = n_default
 
     ! Start from an empty parameter array
     call this%free()
@@ -106,7 +114,7 @@ contains
     if (.not. allocated(this%params)) return
 
     do i = 1, size(this%params)
-       if (associated(this%params(i)%target)) then
+       if (this%params(i)%is_active()) then
           call neko_error("Continuation parameter '" // &
                trim(this%params(i)%name) // "' was not deregistered " // &
                "before the continuation scheduler was freed")
@@ -162,7 +170,7 @@ contains
        value = values(1)
        ! Read optional iterations per parameter step
        call json_get_or_default(json, trim(name)//'_iterations', iter, &
-            this%default_iterations)
+            default_iterations)
        ! Register the parameter for continuation
        call this%register_parameter(name, target, values, iter)
     else
@@ -188,14 +196,6 @@ contains
 
     integer :: n, old_size
     type(continuation_parameter_t), allocatable :: tmp(:)
-    integer :: iter_val
-
-    ! Determine iterations per value
-    if (present(iterations)) then
-       iter_val = iterations
-    else
-       iter_val = this%default_iterations
-    end if
 
     ! Append new parameter
     if (.not. allocated(this%params)) then
@@ -212,11 +212,7 @@ contains
        n = old_size + 1
     end if
 
-    this%params(n)%name = name
-    this%params(n)%target => target
-    allocate(this%params(n)%values(size(values)))
-    this%params(n)%values = values
-    this%params(n)%iterations_per_value = iter_val
+    call this%params(n)%init(name, target, values, iterations)
   end subroutine register_parameter
 
   !> Deregister every parameter that updates `target`, so that the scheduler
@@ -262,10 +258,22 @@ contains
 
     get_param_name = ''
     if (.not. allocated(this%params)) return
-    if (i < 1 .or. i > size(this%params)) return
-    if (.not. allocated(this%params(i)%name)) return
+    if (i < 1 .or. i > size(this%params)) call neko_error("get_param_name: index out of bounds")
+    if (.not. this%params(i)%is_active()) return
     get_param_name = this%params(i)%name
   end function get_param_name
+
+  !> Get the value of ith param in the scheduler
+  real(rp) function get_param_value(this, i)
+    class(continuation_scheduler_t), intent(in) :: this
+    integer, intent(in) :: i
+
+    get_param_value = -huge(0.0_rp)
+    if (.not. allocated(this%params)) return
+    if (i < 1 .or. i > size(this%params)) call neko_error("get_param_value: index out of bounds")
+    if (.not. this%params(i)%is_active()) return
+    get_param_value = this%params(i)%target
+  end function get_param_value
 
   !> Get the number of params in the scheduler
   function get_n_params(this) result(n)
@@ -277,6 +285,39 @@ contains
        n = 0
     end if
   end function get_n_params
+
+  ! ========================================================================== !
+  ! Continuation parameter methods
+
+  !> Initialize a single continuation parameter
+  subroutine continuation_parameter_init(this, name, target, values, iterations)
+    class(continuation_parameter_t), intent(inout) :: this
+    character(len=*), intent(in) :: name
+    real(rp), target, intent(inout) :: target
+    real(rp), intent(in) :: values(:)
+    integer, optional, intent(in) :: iterations
+
+    this%name = name
+    this%target => target
+    allocate(this%values(size(values)))
+    this%values = values
+    if (present(iterations)) then
+       this%iterations_per_value = iterations
+    else
+       this%iterations_per_value = default_iterations
+    end if
+    this%active = .true.
+  end subroutine continuation_parameter_init
+
+  !> Free a single continuation parameter
+  subroutine continuation_parameter_free(this)
+    class(continuation_parameter_t), intent(inout) :: this
+    if (allocated(this%name)) deallocate(this%name)
+    if (allocated(this%values)) deallocate(this%values)
+    nullify(this%target)
+    this%iterations_per_value = 0
+    this%active = .false.
+  end subroutine continuation_parameter_free
 
   !> Update a single parameter based on the iteration
   subroutine continuation_parameter_update(this, iter)
@@ -294,13 +335,22 @@ contains
     this%target = this%values(idx)
   end subroutine continuation_parameter_update
 
-  !> Free a single continuation parameter
-  subroutine continuation_parameter_free(this)
-    class(continuation_parameter_t), intent(inout) :: this
-    if (allocated(this%name)) deallocate(this%name)
-    if (allocated(this%values)) deallocate(this%values)
-    nullify(this%target)
-    this%iterations_per_value = 0
-  end subroutine continuation_parameter_free
+  !> Check if the parameter is active
+  logical pure function continuation_parameter_is_active(this) result(is_active)
+    class(continuation_parameter_t), intent(in) :: this
+    is_active = this%active
+  end function continuation_parameter_is_active
+
+  !> Get the name of the parameter
+  character(len=32) function continuation_parameter_get_name(this)
+    class(continuation_parameter_t), intent(in) :: this
+    continuation_parameter_get_name = this%name
+  end function continuation_parameter_get_name
+
+  !> Get the current value of the parameter
+  real(rp) function continuation_parameter_get_value(this)
+    class(continuation_parameter_t), intent(in) :: this
+    continuation_parameter_get_value = this%target
+  end function continuation_parameter_get_value
 
 end module continuation_scheduler
