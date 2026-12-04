@@ -615,6 +615,7 @@ contains
     call des%init(x0)
     call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
     call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
 
     @assertEqual(7, des%n_writes, 'fresh start: number of design writes')
     @assertEqual([0, 1, 2, 3, 4, 5, 6], des%written(1:des%n_writes), &
@@ -640,6 +641,7 @@ contains
     call setup_quadratic_run(json_str_restart, n, w, d, des, prob, opt, &
          shift_var)
     call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
 
     @assertEqual(1, des%n_counter_calls, &
          'restart: set_output_counter must be called exactly once')
