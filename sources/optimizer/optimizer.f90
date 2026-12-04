@@ -73,8 +73,9 @@ module optimizer
      real(kind=rp), private :: stop_design_change = NEKO_EPS
      !> The maximum observed design change.
      real(kind=rp), public :: max_design_change = 0.0_rp
-     !> The L2 norm of the design change.
-     real(kind=rp), public :: norm2_design_change = 0.0_rp
+     !> The norm of the design change, `design%norm`, logged as
+     !! `norm_design_change`.
+     real(kind=rp), public :: norm_design_change = 0.0_rp
 
      ! ----------------------------------------------------------------------- !
      ! Restart related members
@@ -405,7 +406,7 @@ contains
     this%average_time = 0.0_dp
     this%step_count = 0.0_dp
     this%current_iteration = 0
-    this%norm2_design_change = 0.0_rp
+    this%norm_design_change = 0.0_rp
     call this%log_data%free()
     this%log_initialized = .false.
     this%log_extra_size = 0
@@ -756,12 +757,11 @@ contains
        end do
     end if
 
-    header = header // ', max_design_change, norm2_design_change'
+    header = header // ', max_design_change, norm_design_change'
 
     ! continuation parameters
     do i = 1, n_cont
-       header = header // ', ' // &
-            trim(nekotop_continuation%get_param_name(i))
+       header = header // ', ' // trim(nekotop_continuation%get_name(i))
     end do
 
     ! csv_file_t keeps its header in a fixed-length field.
@@ -806,28 +806,26 @@ contains
     this%log_data%x(1) = real(iter, kind=rp)
 
     call problem%get_log_values( &
-         this%log_data%x(2:1 + base_size), &
-         this%log_include_constraints)
-
+         this%log_data%x(2:base_size + 1), this%log_include_constraints)
     offset = 2 + base_size
+
     if (present(extra_values)) then
-       if (this%log_extra_size .eq. 0) then
+       if (this%log_extra_size .ne. size(extra_values)) then
           call neko_error('got extra values but no headers')
        end if
        this%log_data%x(offset:offset + size(extra_values) - 1) = extra_values
+       offset = offset + size(extra_values)
     end if
 
     ! Save maximum design change
-    offset = offset + this%log_extra_size
     this%log_data%x(offset:offset + 1 - 1) = this%max_design_change
-    this%log_data%x(offset + 1:offset + 2 - 1) = this%norm2_design_change
+    this%log_data%x(offset + 1:offset + 2 - 1) = this%norm_design_change
+    offset = offset + 2
 
     ! Continuation parameter values, starting at the first slot after the
-    ! design change entries
-    offset = offset + 2
+    ! design change entries.
     do i = 1, n_cont
-       this%log_data%x(offset + i - 1) = &
-            nekotop_continuation%params(i)%target
+       this%log_data%x(offset + i - 1) = nekotop_continuation%get_value(i)
     end do
 
     call this%log_file%write(this%log_data)
