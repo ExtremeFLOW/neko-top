@@ -1,0 +1,348 @@
+!> @file test_checkpoint_recompute_components.pf
+!! pFUnit tests asserting that the checkpoint recompute reproduces the
+!! forward run, whatever the simulation components of the case.
+!!
+!! A state held neither in RAM nor on disk is restored by reading the
+!! checkpoint file before it and stepping the primal forward from there. The
+!! simulation components computed on these steps in the forward run, and must
+!! not compute on them again, while their `preprocess`, which prepares a step,
+!! must run on each recomputed step.
+!!
+!! Each test runs the case forward, keeping a copy of every state, and then
+!! restores the states in the order of the adjoint and compares them with the
+!! copies. Of the 55 states, the last six are restored from RAM and the others
+!! are recomputed from the checkpoint files of steps 2, 10, 20, 30 and 40.
+module test_checkpoint_recompute_components
+  use pfunit
+  use num_types, only: dp, rp
+  use math, only: abscmp, NEKO_EPS
+  use json_module, only: json_file
+  use json_utils, only: json_get
+  use json_utils_ext, only: json_read_file
+  use case, only: case_t
+  use time_state, only: time_state_t
+  use simulation_component, only: simulation_component_t, &
+       simulation_component_allocate, register_simulation_component
+  use simulation_m, only: simulation_t
+  use state_recover_checkpoint, only: state_recover_checkpoint_t
+  use simulation, only: simulation_init, simulation_step, simulation_finalize
+  use time_step_controller, only: time_step_controller_t
+  use design, only: design_t, design_factory
+  use problem, only: problem_t
+  use field_array, only: field_array_t
+  use field, only: field_t
+  use field_math, only: field_copy
+  use logger, only: neko_log
+  use checkpointing_test_utils, only: initialize_runtime_once, &
+       finalize_case_objects, cleanup_runtime_state, &
+       allocate_snapshot_fields, free_snapshot_fields, rmse
+  implicit none
+
+  integer, parameter :: checkpoint_saves_in_memory = 10
+  integer, parameter :: n_forward_steps = 55
+  !> The number of recomputed steps, steps 3 to 9, 11 to 19, 21 to 29, 31 to
+  !! 39 and 41 to 49, which the recompute takes from the checkpoint files of
+  !! steps 2, 10, 20, 30 and 40.
+  integer, parameter :: n_recomputed_steps = 43
+  real(kind=rp), parameter :: restore_tolerance = NEKO_EPS
+
+  @TestCase
+  type, extends(MPITestCase) :: recompute_components_case
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type recompute_components_case
+
+  !> A simulation component counting how often it runs, for
+  !! `check_component_runs`.
+  type, extends(simulation_component_t) :: counting_simcomp_t
+   contains
+     procedure, pass(this) :: init => counting_simcomp_init
+     procedure, pass(this) :: free => counting_simcomp_free
+     procedure, pass(this) :: preprocess_ => counting_simcomp_preprocess
+     procedure, pass(this) :: compute_ => counting_simcomp_compute
+  end type counting_simcomp_t
+
+  !> How often the counting component ran its `preprocess` and `compute`.
+  integer :: n_preprocess = 0, n_compute = 0
+
+  logical :: initialized_lock = .false.
+
+contains
+
+  subroutine setUp(this)
+    class(recompute_components_case), intent(inout) :: this
+    procedure(simulation_component_allocate), pointer :: counter
+
+    if (initialized_lock) return
+    initialized_lock = .true.
+
+    call initialize_runtime_once()
+
+    counter => counting_simcomp_allocate
+    call register_simulation_component('counter', counter)
+  end subroutine setUp
+
+  !> Clear the registries, which the next case registers its fields in.
+  subroutine tearDown(this)
+    class(recompute_components_case), intent(inout) :: this
+
+    call cleanup_runtime_state()
+  end subroutine tearDown
+
+  !> Without simulation components, the recompute must reproduce the forward
+  !! run all the same.
+  @test(npes=[2])
+  subroutine without_components(this)
+    class(recompute_components_case), intent(inout) :: this
+    type(json_file) :: parameters
+
+    call read_case(parameters)
+    call parameters%remove('case.simulation_components')
+
+    call check_recompute(parameters, 'recompute_without_components/')
+  end subroutine without_components
+
+  !> A component's `compute` follows a time step and runs on the steps of the
+  !! forward run only, while its `preprocess`, which prepares a time step,
+  !! runs on every recomputed step as well. The counting component runs both
+  !! on every step, on a schedule in simulation time, which a restart from a
+  !! checkpoint file continues from the restored time.
+  @test(npes=[2])
+  subroutine components_compute_once(this)
+    class(recompute_components_case), intent(inout) :: this
+    type(json_file) :: parameters
+    real(kind=dp) :: dt
+    logical :: found
+
+    call read_case(parameters)
+    call json_get(parameters, 'case.time.timestep', dt)
+    call parameters%update('case.simulation_components(1).type', &
+         'counter', found)
+    call parameters%update('case.simulation_components(1).compute_control', &
+         'simulationtime', found)
+    call parameters%update('case.simulation_components(1).compute_value', &
+         dt, found)
+    call parameters%update( &
+         'case.simulation_components(1).preprocess_control', &
+         'simulationtime', found)
+    call parameters%update('case.simulation_components(1).preprocess_value', &
+         dt, found)
+
+    call check_component_runs(parameters, 'recompute_counter/')
+  end subroutine components_compute_once
+
+  !> As `components_compute_once`, with the counting component on the default
+  !! schedule, every time step. A schedule in time steps is restarted from
+  !! the time step of the case, which the recompute must set to the restored
+  !! one before it restarts the case from the checkpoint file.
+  @test(npes=[2])
+  subroutine components_compute_once_step_schedule(this)
+    class(recompute_components_case), intent(inout) :: this
+    type(json_file) :: parameters
+    logical :: found
+
+    call read_case(parameters)
+    call parameters%update('case.simulation_components(1).type', &
+         'counter', found)
+
+    call check_component_runs(parameters, 'recompute_counter_steps/')
+  end subroutine components_compute_once_step_schedule
+
+  !> Run the case with the counting component, and check how often the
+  !! component ran in the forward run and in the restores.
+  !! @param parameters The case.
+  !! @param path The directory of the checkpoint files.
+  subroutine check_component_runs(parameters, path)
+    type(json_file), intent(inout) :: parameters
+    character(len=*), intent(in) :: path
+    integer :: forward(2)
+    character(len=256) :: msg
+
+    n_preprocess = 0
+    n_compute = 0
+    call check_recompute(parameters, path, forward)
+
+    write(msg, '(A,A,A,2(1X,I0),A,2(1X,I0))') 'Counting component in ', &
+         path, ', preprocess and compute runs, forward run:', forward, &
+         ', in all:', n_preprocess, n_compute
+    call neko_log%message(trim(msg))
+
+    write(msg, '(A,I0,A,I0,A,I0)') 'The counting component must run on ' // &
+         'each of the ', n_forward_steps, ' steps of the forward run, it ' // &
+         'ran its preprocess ', forward(1), ' and its compute ', forward(2)
+    @assertTrue(all(forward .eq. n_forward_steps), trim(msg))
+
+    write(msg, '(A,I0,A,I0)') 'The recompute must not run the components'' ' &
+         // 'compute: the forward run ran it ', forward(2), &
+         ' times, the restores ', n_compute - forward(2)
+    @assertEqual(forward(2), n_compute, trim(msg))
+
+    write(msg, '(A,I0,A,I0)') 'The recompute must run the components'' ' // &
+         'preprocess once on each of its ', n_recomputed_steps, &
+         ' steps, it ran it ', n_preprocess - forward(1)
+    @assertEqual(n_recomputed_steps, n_preprocess - forward(1), trim(msg))
+  end subroutine check_component_runs
+
+  !> Read the case and end it after `n_forward_steps` steps.
+  !! @param parameters The case.
+  subroutine read_case(parameters)
+    type(json_file), intent(inout) :: parameters
+    real(kind=dp) :: dt
+    logical :: found
+
+    parameters = json_read_file('checkpoint.case')
+    call json_get(parameters, 'case.time.timestep', dt)
+    call parameters%update('case.time.end_time', &
+         real(n_forward_steps, dp) * dt, found)
+  end subroutine read_case
+
+  !> Run the case forward, then restore every state as the adjoint does and
+  !! compare it with the copy taken during the run.
+  !! @param parameters The case.
+  !! @param path The directory of the checkpoint files.
+  !! @param forward How often the counting component had run its
+  !! `preprocess` and its `compute` at the end of the forward run.
+  subroutine check_recompute(parameters, path, forward)
+    type(json_file), intent(inout) :: parameters
+    character(len=*), intent(in) :: path
+    integer, intent(out), optional :: forward(2)
+
+    type(simulation_t), target :: sim
+    type(state_recover_checkpoint_t) :: chkp
+    class(design_t), allocatable :: des
+    type(problem_t) :: prob
+    type(json_file) :: design_parameters
+    type(time_step_controller_t) :: dt_controller
+    type(field_array_t) :: p_fields, u_fields, v_fields, w_fields
+    type(field_t), pointer :: p, u, v, w
+    type(field_t), pointer :: p_copy, u_copy, v_copy, w_copy
+    logical :: restore_ok
+    real(kind=rp) :: err(4), failing_err(4), max_err
+    integer :: i, j, failing_tstep
+    character(len=256) :: msg
+
+    call json_get(parameters, 'optimization.design', design_parameters)
+    call sim%init(parameters)
+    call design_factory(des, design_parameters, sim)
+    call prob%init(parameters, des, sim)
+
+    p => sim%neko_case%fluid%p
+    u => sim%neko_case%fluid%u
+    v => sim%neko_case%fluid%v
+    w => sim%neko_case%fluid%w
+    call allocate_snapshot_fields(p, u, v, w, n_forward_steps, p_fields, &
+         u_fields, v_fields, w_fields)
+
+    call chkp%init_from_components(sim%neko_case, 'linear', &
+         n_saves_memory = checkpoint_saves_in_memory, &
+         path = path, &
+         filename = 'checkpoint', &
+         fmt = 'chkp', &
+         keep_checkpoints = .false.)
+
+    call dt_controller%init(sim%neko_case%params)
+    call simulation_init(sim%neko_case, dt_controller)
+
+    do i = 1, n_forward_steps
+       call simulation_step(sim%neko_case, dt_controller)
+
+       p_copy => p_fields%get(i)
+       u_copy => u_fields%get(i)
+       v_copy => v_fields%get(i)
+       w_copy => w_fields%get(i)
+       call field_copy(p_copy, p)
+       call field_copy(u_copy, u)
+       call field_copy(v_copy, v)
+       call field_copy(w_copy, w)
+
+       call chkp%save()
+    end do
+
+    call simulation_finalize(sim%neko_case)
+    if (present(forward)) forward = [n_preprocess, n_compute]
+
+    restore_ok = .true.
+    failing_tstep = 0
+    failing_err = 0.0_rp
+    max_err = 0.0_rp
+    do i = n_forward_steps, 1, -1
+       call chkp%restore(i)
+
+       p_copy => p_fields%get(i)
+       u_copy => u_fields%get(i)
+       v_copy => v_fields%get(i)
+       w_copy => w_fields%get(i)
+       err(1) = rmse(p_copy, p)
+       err(2) = rmse(u_copy, u)
+       err(3) = rmse(v_copy, v)
+       err(4) = rmse(w_copy, w)
+       max_err = max(max_err, maxval(err))
+
+       do j = 1, size(err)
+          if (restore_ok .and. &
+               .not. abscmp(err(j), 0.0_rp, restore_tolerance)) then
+             restore_ok = .false.
+             failing_tstep = i
+             failing_err = err
+          end if
+       end do
+    end do
+
+    write(msg, '(A,A,A,ES12.4)') 'Largest restore RMSE in ', path, ': ', &
+         max_err
+    call neko_log%message(trim(msg))
+
+    call free_snapshot_fields(p_fields, u_fields, v_fields, w_fields)
+    call finalize_case_objects(sim, des, prob, chkp)
+
+    write(msg, '(A,I0,A,4(ES12.4,1X),A)') &
+         'Restore mismatch at timestep ', failing_tstep, &
+         ' (p/u/v/w RMSE = ', failing_err, ')'
+    @assertTrue(restore_ok, trim(msg))
+  end subroutine check_recompute
+
+  !> Allocate a counting component.
+  !! @param obj The component.
+  subroutine counting_simcomp_allocate(obj)
+    class(simulation_component_t), allocatable, intent(inout) :: obj
+    allocate(counting_simcomp_t::obj)
+  end subroutine counting_simcomp_allocate
+
+  !> Initialise the counting component from its JSON.
+  !! @param json The JSON of the component.
+  !! @param case The case.
+  subroutine counting_simcomp_init(this, json, case)
+    class(counting_simcomp_t), intent(inout), target :: this
+    type(json_file), intent(inout) :: json
+    class(case_t), intent(inout), target :: case
+
+    call this%init_base(json, case)
+  end subroutine counting_simcomp_init
+
+  !> Free the counting component.
+  subroutine counting_simcomp_free(this)
+    class(counting_simcomp_t), intent(inout) :: this
+
+    call this%free_base()
+  end subroutine counting_simcomp_free
+
+  !> Count a run of `preprocess`.
+  !! @param time The time state.
+  subroutine counting_simcomp_preprocess(this, time)
+    class(counting_simcomp_t), intent(inout) :: this
+    type(time_state_t), intent(in) :: time
+
+    n_preprocess = n_preprocess + 1
+  end subroutine counting_simcomp_preprocess
+
+  !> Count a run of `compute`.
+  !! @param time The time state.
+  subroutine counting_simcomp_compute(this, time)
+    class(counting_simcomp_t), intent(inout) :: this
+    type(time_state_t), intent(in) :: time
+
+    n_compute = n_compute + 1
+  end subroutine counting_simcomp_compute
+
+end module test_checkpoint_recompute_components
