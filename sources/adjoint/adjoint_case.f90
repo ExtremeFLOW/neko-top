@@ -51,7 +51,7 @@ module adjoint_case
   use file, only: file_t
   use json_module, only: json_file
   use json_utils, only: json_get, json_get_or_default, json_extract_item, &
-       json_get_or_lookup
+       json_get_or_lookup, json_get_or_lookup_or_default
   use adjoint_scalar_scheme, only: adjoint_scalar_scheme_t
   use adjoint_scalar_pnpn, only : adjoint_scalar_pnpn_t
   use logger, only : neko_log
@@ -105,28 +105,35 @@ module adjoint_case
 
 contains
 
-  ! Constructor from json.
+  !> Constructor from JSON.
+  !! @param this The adjoint case.
+  !! @param neko_case The primal case, whose parameters set up the adjoint.
   subroutine adjoint_init_from_json(this, neko_case)
-    class(adjoint_case_t), intent(inout) :: this
+    class(adjoint_case_t), target, intent(inout) :: this
     type(case_t), target, intent(inout) :: neko_case
+
+    call this%free()
 
     this%case => neko_case
     call adjoint_case_init_common(this, neko_case)
 
   end subroutine adjoint_init_from_json
 
-  !> Initialize a neko_case from its (loaded) params object
+  !> Initialise the adjoint case from the (loaded) params object of the
+  !! primal case.
+  !! @param this The adjoint case.
+  !! @param neko_case The primal case.
   subroutine adjoint_case_init_common(this, neko_case)
     class(adjoint_case_t), target, intent(inout) :: this
-    type(case_t), intent(inout) :: neko_case
-    integer :: lx = 0
-    real(kind=dp) :: real_val = 0.0_dp
+    type(case_t), target, intent(inout) :: neko_case
+    integer :: lx
+    real(kind=dp) :: real_val
     character(len=:), allocatable :: string_val, file_format, name
     character(len=:), allocatable :: norm_control, norm_file
     integer :: precision, integer_val, layout
     integer :: n_scalars_primal, n_scalars_adjoint, i
-    logical :: scalar = .false.
-    logical :: temperature_found = .false.
+    logical :: scalar
+    logical :: temperature_found
     logical :: logical_val
 
     ! extra things for json
@@ -346,6 +353,7 @@ contains
        else
 
           ! Handle multiple scalars
+          temperature_found = .false.
           do i = 1, n_scalars_adjoint
              call json_extract_item(neko_case%params, 'case.adjoint_scalars', &
                   i, scalar_params_adjoint)
@@ -415,6 +423,12 @@ contains
     else
        precision = sp
     end if
+
+    !
+    ! Setup output layout of the field bp file
+    !
+    call json_get_or_lookup_or_default(neko_case%params, &
+         'case.output_layout', layout, 1)
 
     !
     ! Setup output_controller
@@ -516,7 +530,8 @@ contains
 
   end subroutine adjoint_case_init_common
 
-  ! Destructor.
+  !> Destructor.
+  !! @param this The adjoint case.
   subroutine adjoint_free(this)
     class(adjoint_case_t), intent(inout) :: this
 
@@ -546,6 +561,7 @@ contains
     call this%output_controller%free()
     call this%norm_output_ctrl%free()
     call this%norm_output_file%free()
+    this%norm_output_enabled = .false.
 
     this%have_scalar = .false.
 
