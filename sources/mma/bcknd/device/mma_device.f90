@@ -847,6 +847,15 @@ contains
 
     real(kind=rp) :: minimal_epsilon
 
+    ! Sign bracket [lambda_lo, lambda_hi] of the root of the dual derivative
+    ! (single constraint only), see the safeguard in the Newton loop
+    real(kind=rp) :: lambda_lo, lambda_hi, lambda_trial
+    logical :: has_upper
+
+    ! Bookkeeping of epsilon levels which end at max_iter unconverged
+    integer :: n_unconverged
+    real(kind=rp) :: last_residual, last_lambda
+
     call this%scratch%request(y, ind(1), this%m, .false.)
     call this%scratch%request(lambda, ind(2), this%m, .false.)
     call this%scratch%request(mu, ind(3), this%m, .false.)
@@ -871,6 +880,9 @@ contains
     ! page 15 of "https://people.kth.se/~krille/mmagcmma.pdf"
 
     epsi = 1.0_rp !100
+    n_unconverged = 0
+    last_residual = 0.0_rp
+    last_lambda = 0.0_rp
     ! The design is kept if no iteration is performed, as in the Cpp code
     call device_copy(x%x_d, designx_d, this%n)
     call device_cfill(y%x_d, 1.0_rp, this%m)
@@ -936,6 +948,12 @@ contains
          call device_mma_dipsolvesub1(x%x_d, pjlambda%x_d, qjlambda%x_d, &
               low%x_d, upp%x_d, alpha%x_d, beta%x_d, this%n)
 
+         ! The bracketed function depends on epsi, so the bracket is
+         ! re-established on every epsilon level.
+         lambda_lo = 0.0_rp
+         lambda_hi = huge(1.0_rp)
+         has_upper = .false.
+
          ! ------------------------------------------------------------------- !
          ! Internal loop, the residual of the previous epsilon level is used
          ! for the first check, following the Cpp code by Niels.
@@ -970,6 +988,26 @@ contains
             call device_invcol2(dummy_m%x_d, lambda%x_d, this%m)
             call device_add2(gradlambda%x_d, dummy_m%x_d, this%m)
             call device_cmult(gradlambda%x_d, -1.0_rp, this%m)
+
+            ! Safeguard for a single constraint. The right hand side is
+            ! -G(λ) with G(λ) = dΨ/dλ + epsi / λ, the derivative of the
+            ! barrier dual Ψ(λ) + epsi log(λ). G includes the y and z terms
+            ! and decreases strictly in λ, so its sign at the current λ
+            ! tightens a bracket of the root of this epsilon level.
+            ! For m > 1 no scalar bracket exists and the plain Newton
+            ! iteration below is kept unchanged.
+            if (this%m .eq. 1) then
+               call device_memcpy(gradlambda%x, gradlambda%x_d, this%m, &
+                    DEVICE_TO_HOST, sync = .false.)
+               call device_memcpy(lambda%x, lambda%x_d, this%m, &
+                    DEVICE_TO_HOST, sync = .true.)
+               if (gradlambda%x(1) .lt. 0.0_rp) then
+                  lambda_lo = max(lambda_lo, lambda%x(1))
+               else
+                  lambda_hi = min(lambda_hi, lambda%x(1))
+                  has_upper = .true.
+               end if
+            end if
 
             ! Computing the Hessian as in equation (13) in
             !! https://doi.org/10.1007/s00158-012-0869-2
@@ -1038,6 +1076,37 @@ contains
                  this%m)])
             steg = 1.0_rp / steg
 
+            ! Where all design variables sit on their bounds the x part of
+            ! the Hessian vanishes and the undamped Newton iterates can
+            ! cycle. A Newton trial that leaves the bracket is therefore
+            ! replaced by the bracket midpoint (or by doubling λ while no
+            ! upper bound is known). Trials inside the bracket are kept.
+            ! lambda%x already holds the current λ on the host.
+            if (this%m .eq. 1) then
+               call device_memcpy(dlambda%x, dlambda%x_d, this%m, &
+                    DEVICE_TO_HOST, sync = .false.)
+               call device_memcpy(dmu%x, dmu%x_d, this%m, &
+                    DEVICE_TO_HOST, sync = .false.)
+               call device_memcpy(mu%x, mu%x_d, this%m, &
+                    DEVICE_TO_HOST, sync = .true.)
+               if (dlambda%x(1) .ne. 0.0_rp) then
+                  lambda_trial = lambda%x(1) + steg * dlambda%x(1)
+                  if (.not. (lambda_trial .gt. lambda_lo .and. &
+                       (.not. has_upper .or. &
+                       lambda_trial .lt. lambda_hi))) then
+                     if (has_upper) then
+                        lambda_trial = 0.5_rp * (lambda_lo + lambda_hi)
+                     else
+                        lambda_trial = 2.0_rp * lambda_lo
+                     end if
+                     steg = (lambda_trial - lambda%x(1)) / dlambda%x(1)
+                     if (mu%x(1) + steg * dmu%x(1) .le. 0.0_rp) then
+                        call device_cfill(dmu%x_d, 0.0_rp, this%m)
+                     end if
+                  end if
+               end if
+            end if
+
             call device_add2s2(lambda%x_d, dlambda%x_d, steg, this%m)
             call device_add2s2(mu%x_d, dmu%x_d, steg, this%m)
 
@@ -1102,8 +1171,26 @@ contains
                  mpi_real_precision, MPI_MAX, neko_comm, ierr)
          end do
        end associate
+
+       ! The level is unconverged if it ran out of iterations
+       if (residumax .gt. 0.9_rp * epsi) then
+          n_unconverged = n_unconverged + 1
+          last_residual = residumax
+          call device_memcpy(lambda%x, lambda%x_d, this%m, &
+               DEVICE_TO_HOST, sync = .true.)
+          last_lambda = maxval(lambda%x)
+       end if
+
        epsi = 0.1_rp * epsi
     end do outer
+
+    if (n_unconverged .gt. 0) then
+       ! The log buffer holds 79 characters, hence the terse message
+       write(log_buf, '(A,I0,A,ES9.2,A,ES11.4)') 'MMA dip: ', &
+            n_unconverged, ' eps levels at max_iter, res ', last_residual, &
+            ', max lambda ', last_lambda
+       call neko_log%warning(trim(log_buf))
+    end if
 
     ! Save the new designx
     call device_copy(this%xold2%x_d, this%xold1%x_d, this%n)

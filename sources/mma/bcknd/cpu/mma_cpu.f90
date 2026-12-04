@@ -37,6 +37,7 @@ submodule (mma) mma_cpu
   use comm, only: neko_comm, pe_rank, mpi_real_precision
   use math, only: NEKO_EPS
   use profiler, only: profiler_start_region, profiler_end_region
+  use logger, only: LOG_SIZE
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
 
   implicit none
@@ -910,11 +911,24 @@ contains
     ! Parameters for global communication
     real(kind=rp) :: minimal_epsilon
 
+    ! Sign bracket [lambda_lo, lambda_hi] of the root of the dual derivative
+    ! (single constraint only), see the safeguard in the Newton loop
+    real(kind=rp) :: lambda_lo, lambda_hi, lambda_trial
+    logical :: has_upper
+
+    ! Bookkeeping of epsilon levels which end at max_iter unconverged
+    integer :: n_unconverged
+    real(kind=rp) :: last_residual, last_lambda
+    character(len=LOG_SIZE) :: log_buf
+
     ! ------------------------------------------------------------------------ !
     ! initial value for the parameters in the subsolve based on
     ! page 15 of "https://people.kth.se/~krille/mmagcmma.pdf"
 
     epsi = 1.0_rp !100
+    n_unconverged = 0
+    last_residual = 0.0_rp
+    last_lambda = 0.0_rp
     ! The design is kept if no iteration is performed, as in the Cpp code
     x = designx
     y = 1.0_rp
@@ -978,6 +992,12 @@ contains
          x = merge(alpha, x, x .lt. alpha)
          x = merge(beta, x, x .gt. beta)
 
+         ! The bracketed function depends on epsi, so the bracket is
+         ! re-established on every epsilon level.
+         lambda_lo = 0.0_rp
+         lambda_hi = huge(1.0_rp)
+         has_upper = .false.
+
          ! ------------------------------------------------------------------- !
          ! Internal loop, the residual of the previous epsilon level is used
          ! for the first check, following the Cpp code by Niels.
@@ -998,6 +1018,22 @@ contains
 
             ! Update gradlambda as the right hand side for Newton's method(eq10)
             gradlambda = - gradlambda - epsi / lambda
+
+            ! Safeguard for a single constraint. The right hand side is
+            ! -G(λ) with G(λ) = dΨ/dλ + epsi / λ, the derivative of the
+            ! barrier dual Ψ(λ) + epsi log(λ). G includes the y and z terms
+            ! and decreases strictly in λ, so its sign at the current λ
+            ! tightens a bracket of the root of this epsilon level.
+            ! For m > 1 no scalar bracket exists and the plain Newton
+            ! iteration below is kept unchanged.
+            if (this%m .eq. 1) then
+               if (gradlambda(1) .lt. 0.0_rp) then
+                  lambda_lo = max(lambda_lo, lambda(1))
+               else
+                  lambda_hi = min(lambda_hi, lambda(1))
+                  has_upper = .true.
+               end if
+            end if
 
             ! Computing the Hessian as in equation (13) in
             !! https://doi.org/10.1007/s00158-012-0869-2
@@ -1090,6 +1126,25 @@ contains
 
             steg = 1.0_rp / steg
 
+            ! Where all design variables sit on their bounds the x part of
+            ! the Hessian vanishes and the undamped Newton iterates can
+            ! cycle. A Newton trial that leaves the bracket is therefore
+            ! replaced by the bracket midpoint (or by doubling λ while no
+            ! upper bound is known). Trials inside the bracket are kept.
+            if (this%m .eq. 1 .and. dlambda(1) .ne. 0.0_rp) then
+               lambda_trial = lambda(1) + steg * dlambda(1)
+               if (.not. (lambda_trial .gt. lambda_lo .and. &
+                    (.not. has_upper .or. lambda_trial .lt. lambda_hi))) then
+                  if (has_upper) then
+                     lambda_trial = 0.5_rp * (lambda_lo + lambda_hi)
+                  else
+                     lambda_trial = 2.0_rp * lambda_lo
+                  end if
+                  steg = (lambda_trial - lambda(1)) / dlambda(1)
+                  if (mu(1) + steg * dmu(1) .le. 0.0_rp) dmu = 0.0_rp
+               end if
+            end if
+
             lambda = lambda + steg*dlambda
             mu = mu + steg*dmu
 
@@ -1137,8 +1192,23 @@ contains
          end do
        end associate
 
+       ! The level is unconverged if it ran out of iterations
+       if (residual_max .gt. 0.9_rp * epsi) then
+          n_unconverged = n_unconverged + 1
+          last_residual = residual_max
+          last_lambda = maxval(lambda)
+       end if
+
        epsi = 0.1_rp * epsi
     end do
+
+    if (n_unconverged .gt. 0) then
+       ! The log buffer holds 79 characters, hence the terse message
+       write(log_buf, '(A,I0,A,ES9.2,A,ES11.4)') 'MMA dip: ', &
+            n_unconverged, ' eps levels at max_iter, res ', last_residual, &
+            ', max lambda ', last_lambda
+       call neko_log%warning(trim(log_buf))
+    end if
 
     ! Save the new designx
     this%xold2%x = this%xold1%x
