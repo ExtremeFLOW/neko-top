@@ -48,6 +48,39 @@
 #include <neko/math/bcknd/device/device_mpi_reduce.h>
 #include <neko/math/bcknd/device/device_mpi_op.h>
 
+// LU factorisation of the n x n matrix A, and the solve with it for the
+// right-hand side b, in the working precision: the overloads for float call
+// the S routines of cuSOLVER and those for double the D routines.
+inline cusolverStatus_t mma_getrf_bufferSize(cusolverDnHandle_t handle,
+    int n, float* A, int* lwork) {
+  return cusolverDnSgetrf_bufferSize(handle, n, n, A, n, lwork);
+}
+
+inline cusolverStatus_t mma_getrf_bufferSize(cusolverDnHandle_t handle,
+    int n, double* A, int* lwork) {
+  return cusolverDnDgetrf_bufferSize(handle, n, n, A, n, lwork);
+}
+
+inline cusolverStatus_t mma_getrf(cusolverDnHandle_t handle, int n,
+    float* A, float* work, int* ipiv, int* info) {
+  return cusolverDnSgetrf(handle, n, n, A, n, work, ipiv, info);
+}
+
+inline cusolverStatus_t mma_getrf(cusolverDnHandle_t handle, int n,
+    double* A, double* work, int* ipiv, int* info) {
+  return cusolverDnDgetrf(handle, n, n, A, n, work, ipiv, info);
+}
+
+inline cusolverStatus_t mma_getrs(cusolverDnHandle_t handle, int n,
+    float* A, int* ipiv, float* b, int* info) {
+  return cusolverDnSgetrs(handle, CUBLAS_OP_N, n, 1, A, n, ipiv, b, n, info);
+}
+
+inline cusolverStatus_t mma_getrs(cusolverDnHandle_t handle, int n,
+    double* A, int* ipiv, double* b, int* info) {
+  return cusolverDnDgetrs(handle, CUBLAS_OP_N, n, 1, A, n, ipiv, b, n, info);
+}
+
 // Local includes
 #include "mma_kernel.h"
 
@@ -176,7 +209,7 @@ extern "C" {
   // one, and cuSOLVER_wrapper_free, called when an MMA is freed, releases
   // them all. The next solve then creates them again.
   static cusolverDnHandle_t mma_solver_handle = NULL;
-  static double* mma_solver_work = NULL;
+  static real* mma_solver_work = NULL;
   static int mma_solver_lwork = 0;
   static int* mma_solver_ipiv = NULL;
   static int mma_solver_n = 0;
@@ -207,15 +240,14 @@ extern "C" {
     int host_info = 0;  // Host variable to store the info
 
     // Workspace query
-    status = cusolverDnDgetrf_bufferSize(mma_solver_handle, n, n, (double*)A,
-                                         n, &lwork);
+    status = mma_getrf_bufferSize(mma_solver_handle, n, (real*)A, &lwork);
     if (status != CUSOLVER_STATUS_SUCCESS) {
         *jj = -1;
         return;
     }
     if (lwork > mma_solver_lwork) {
         if (mma_solver_work != NULL) CUDA_CHECK(cudaFree(mma_solver_work));
-        CUDA_CHECK(cudaMalloc(&mma_solver_work, lwork * sizeof(double)));
+        CUDA_CHECK(cudaMalloc(&mma_solver_work, lwork * sizeof(real)));
         mma_solver_lwork = lwork;
     }
     if (n > mma_solver_n) {
@@ -228,9 +260,8 @@ extern "C" {
     }
 
     // LU factorization and solve
-    status = cusolverDnDgetrf(mma_solver_handle, n, n, (double*)A, n,
-                              mma_solver_work, mma_solver_ipiv,
-                              mma_solver_info);
+    status = mma_getrf(mma_solver_handle, n, (real*)A, mma_solver_work,
+                       mma_solver_ipiv, mma_solver_info);
 
     // Copy info from device to host to check if factorization succeeded.
     // A failed call may leave info unwritten, so it is reported as -1.
@@ -243,9 +274,8 @@ extern "C" {
 
     if (host_info == 0) {
         // Only solve if factorization was successful
-        status = cusolverDnDgetrs(mma_solver_handle, CUBLAS_OP_N, n, 1,
-                                  (double*)A, n, mma_solver_ipiv, (double*)b,
-                                  n, mma_solver_info);
+        status = mma_getrs(mma_solver_handle, n, (real*)A, mma_solver_ipiv,
+                           (real*)b, mma_solver_info);
         // Copy the final info value
         CUDA_CHECK(cudaMemcpyAsync(&host_info, mma_solver_info, sizeof(int),
                                    cudaMemcpyDeviceToHost, stream));

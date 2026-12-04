@@ -48,6 +48,41 @@
 #include <neko/math/bcknd/device/device_mpi_reduce.h>
 #include <neko/math/bcknd/device/device_mpi_op.h>
 
+// LU factorisation of the n x n matrix A, and the solve with it for the
+// right-hand side b, in the working precision: the overloads for float call
+// the S routines of hipSOLVER and those for double the D routines.
+inline hipsolverStatus_t mma_getrf_bufferSize(hipsolverDnHandle_t handle,
+    int n, float* A, int* lwork) {
+  return hipsolverDnSgetrf_bufferSize(handle, n, n, A, n, lwork);
+}
+
+inline hipsolverStatus_t mma_getrf_bufferSize(hipsolverDnHandle_t handle,
+    int n, double* A, int* lwork) {
+  return hipsolverDnDgetrf_bufferSize(handle, n, n, A, n, lwork);
+}
+
+inline hipsolverStatus_t mma_getrf(hipsolverDnHandle_t handle, int n,
+    float* A, float* work, int* ipiv, int* info) {
+  return hipsolverDnSgetrf(handle, n, n, A, n, work, ipiv, info);
+}
+
+inline hipsolverStatus_t mma_getrf(hipsolverDnHandle_t handle, int n,
+    double* A, double* work, int* ipiv, int* info) {
+  return hipsolverDnDgetrf(handle, n, n, A, n, work, ipiv, info);
+}
+
+inline hipsolverStatus_t mma_getrs(hipsolverDnHandle_t handle, int n,
+    float* A, int* ipiv, float* b, int* info) {
+  return hipsolverDnSgetrs(handle, HIPSOLVER_OP_N, n, 1, A, n, ipiv, b, n,
+                           info);
+}
+
+inline hipsolverStatus_t mma_getrs(hipsolverDnHandle_t handle, int n,
+    double* A, int* ipiv, double* b, int* info) {
+  return hipsolverDnDgetrs(handle, HIPSOLVER_OP_N, n, 1, A, n, ipiv, b, n,
+                           info);
+}
+
 // Local includes
 #include "mma_kernel.h"
 
@@ -88,7 +123,7 @@ void mma_update_hessian_z_hip(void* Hess, void* a, int m) {
 // called when an MMA is freed, releases them all. The next solve then
 // creates them again.
 static hipsolverDnHandle_t mma_solver_handle = NULL;
-static double *mma_solver_work = NULL;
+static real *mma_solver_work = NULL;
 static int mma_solver_lwork = 0;
 static int *mma_solver_ipiv = NULL;
 static int mma_solver_n = 0;
@@ -119,15 +154,14 @@ void hipSOLVER_wrapper(void* A, void* b, int n, int* jj) {
     int host_info = 0;  // Host variable to store the info
 
     // Workspace query
-    status = hipsolverDnDgetrf_bufferSize(mma_solver_handle, n, n, (double*)A,
-                                          n, &lwork);
+    status = mma_getrf_bufferSize(mma_solver_handle, n, (real*)A, &lwork);
     if (status != HIPSOLVER_STATUS_SUCCESS) {
         *jj = -1;
         return;
     }
     if (lwork > mma_solver_lwork) {
         if (mma_solver_work != NULL) HIP_CHECK(hipFree(mma_solver_work));
-        HIP_CHECK(hipMalloc(&mma_solver_work, lwork * sizeof(double)));
+        HIP_CHECK(hipMalloc(&mma_solver_work, lwork * sizeof(real)));
         mma_solver_lwork = lwork;
     }
     if (n > mma_solver_n) {
@@ -140,9 +174,8 @@ void hipSOLVER_wrapper(void* A, void* b, int n, int* jj) {
     }
 
     // LU factorization and solve
-    status = hipsolverDnDgetrf(mma_solver_handle, n, n, (double*)A, n,
-                               mma_solver_work, mma_solver_ipiv,
-                               mma_solver_info);
+    status = mma_getrf(mma_solver_handle, n, (real*)A, mma_solver_work,
+                       mma_solver_ipiv, mma_solver_info);
 
     // Copy info from device to host to check if factorization succeeded.
     // A failed call may leave info unwritten, so it is reported as -1.
@@ -155,9 +188,8 @@ void hipSOLVER_wrapper(void* A, void* b, int n, int* jj) {
 
     if (host_info == 0) {
         // Only solve if factorization was successful
-        status = hipsolverDnDgetrs(mma_solver_handle, HIPSOLVER_OP_N, n, 1,
-                                   (double*)A, n, mma_solver_ipiv, (double*)b,
-                                   n, mma_solver_info);
+        status = mma_getrs(mma_solver_handle, n, (real*)A, mma_solver_ipiv,
+                           (real*)b, mma_solver_info);
         // Copy the final info value
         HIP_CHECK(hipMemcpyAsync(&host_info, mma_solver_info, sizeof(int),
                                  hipMemcpyDeviceToHost, stream));
