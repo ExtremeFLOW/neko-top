@@ -42,6 +42,7 @@ module objective
   use json_module, only: json_file
   use time_state, only: time_state_t
   use logger, only: neko_log
+  use continuation_scheduler, only: nekotop_continuation
   implicit none
   private
 
@@ -171,6 +172,7 @@ contains
     class(objective_t), target, intent(inout) :: this
 
     if (allocated(this%name)) deallocate(this%name)
+    call nekotop_continuation%deregister(this%weight)
     this%weight = 1.0_rp
     if (associated(this%forcing_scale)) deallocate(this%forcing_scale)
 
