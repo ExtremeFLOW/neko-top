@@ -133,7 +133,6 @@ contains
     integer :: precision, integer_val, layout
     integer :: n_scalars_primal, n_scalars_adjoint, i
     logical :: scalar
-    logical :: temperature_found
     logical :: logical_val
 
     ! extra things for json
@@ -328,20 +327,15 @@ contains
           !call neko_log%section("Adjoint scalar initial condition ")
 
           if (trim(string_val) .ne. 'user') then
-             if (trim(neko_case%scalars%scalar_fields(1)%scalar%name) .eq. &
-                  'temperature') then
-                call set_scalar_ic(&
-                     this%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
-                     this%adjoint_scalars%adjoint_scalar_fields(1)%c_Xh, &
-                     this%adjoint_scalars%adjoint_scalar_fields(1)%gs_Xh, &
-                     string_val, ic_json, 0)
-             else
-                call set_scalar_ic(&
-                     this%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
-                     this%adjoint_scalars%adjoint_scalar_fields(1)%c_Xh, &
-                     this%adjoint_scalars%adjoint_scalar_fields(1)%gs_Xh, &
-                     string_val, ic_json, 1)
-             end if
+             ! Adjoint scalar k defaults to field-file slot k - 1, where
+             ! adjoint_output_t writes it (the first in the temperature
+             ! slot); the same rule as Neko's scalars_set_initial_conditions.
+             ! Here k = 1.
+             call set_scalar_ic(&
+                  this%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
+                  this%adjoint_scalars%adjoint_scalar_fields(1)%c_Xh, &
+                  this%adjoint_scalars%adjoint_scalar_fields(1)%gs_Xh, &
+                  string_val, ic_json, 0)
           else
              call neko_error("user ICs not implemented for adjoint scalar")
              ! call set_scalar_ic(this%adjoint_scalars%s_adj, &
@@ -353,7 +347,6 @@ contains
        else
 
           ! Handle multiple scalars
-          temperature_found = .false.
           do i = 1, n_scalars_adjoint
              call json_extract_item(neko_case%params, 'case.adjoint_scalars', &
                   i, scalar_params_adjoint)
@@ -363,31 +356,15 @@ contains
                   'initial_condition', json_subdict)
 
              if (trim(string_val) .ne. 'user') then
-                if (trim(neko_case%scalars%scalar_fields(i)%scalar%name) .eq. &
-                     'temperature') then
-                   call set_scalar_ic(&
-                        this%adjoint_scalars%adjoint_scalar_fields(i)%s_adj, &
-                        this%adjoint_scalars%adjoint_scalar_fields(i)%c_Xh, &
-                        this%adjoint_scalars%adjoint_scalar_fields(i)%gs_Xh, &
-                        string_val, json_subdict, 0)
-                   temperature_found = .true.
-                else
-                   if (temperature_found) then
-                      ! if temperature is found, scalars start from index 1
-                      call set_scalar_ic(&
-                           this%adjoint_scalars%adjoint_scalar_fields(i)%s_adj, &
-                           this%adjoint_scalars%adjoint_scalar_fields(i)%c_Xh, &
-                           this%adjoint_scalars%adjoint_scalar_fields(i)%gs_Xh, &
-                           string_val, json_subdict, i - 1)
-                   else
-                      ! if temperature is not found, scalars start from index 0
-                      call set_scalar_ic(&
-                           this%adjoint_scalars%adjoint_scalar_fields(i)%s_adj, &
-                           this%adjoint_scalars%adjoint_scalar_fields(i)%c_Xh, &
-                           this%adjoint_scalars%adjoint_scalar_fields(i)%gs_Xh, &
-                           string_val, json_subdict, i)
-                   end if
-                end if
+                ! Adjoint scalar i defaults to field-file slot i - 1, where
+                ! adjoint_output_t writes it (the first in the temperature
+                ! slot); the same rule as Neko's
+                ! scalars_set_initial_conditions.
+                call set_scalar_ic(&
+                     this%adjoint_scalars%adjoint_scalar_fields(i)%s_adj, &
+                     this%adjoint_scalars%adjoint_scalar_fields(i)%c_Xh, &
+                     this%adjoint_scalars%adjoint_scalar_fields(i)%gs_Xh, &
+                     string_val, json_subdict, i - 1)
              else
                 call neko_error("user ICs not implemented for adjoint scalar")
              end if
