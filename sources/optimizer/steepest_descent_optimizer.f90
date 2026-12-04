@@ -70,8 +70,7 @@ module steepest_descent_optimizer
   use json_module, only: json_file
   use vector, only: vector_t
   use vector_math, only: vector_copy, vector_cfill, vector_sub3, &
-       vector_absval, vector_glmax, vector_glmin, vector_glsc2, &
-       vector_glsubnorm
+       vector_absval, vector_glmax, vector_glmin, vector_glsc2
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
 
   implicit none
@@ -365,7 +364,7 @@ contains
     ! problem, so there is no step to take
     if (smax .le. tiny(1.0_rp)) then
        this%max_design_change = 0.0_rp
-       this%norm2_design_change = 0.0_rp
+       this%norm_design_change = 0.0_rp
        this%last_max_gradient = 0.0_rp
        converged = .true.
        nullify(x, x_new, s)
@@ -396,11 +395,10 @@ contains
        call simulation%write_adjoint(iter)
     end if
 
-    ! Compute L2 norm of design change
-    this%norm2_design_change = vector_glsubnorm(x_new, x)
-
-    ! Compute maximum absolute change, reusing s as workspace
+    ! Compute the norm and the maximum absolute value of the design change,
+    ! reusing s as workspace
     call vector_sub3(s, x_new, x)
+    this%norm_design_change = design%norm(s)
     call vector_absval(s)
     this%max_design_change = vector_glmax(s)
 
