@@ -1,0 +1,341 @@
+!> @file adjoint_step_time.pf
+!! pFUnit regression test asserting that the unsteady adjoint takes each of
+!! its steps at the time of the forward run, for a run that does not start at
+!! time zero.
+!!
+!! The case is `time_window_run_length.case` moved to start at
+!! `start_time = 0.0125`, off the grid of its `dt = 0.005`, and run for ten
+!! steps, as in `adjoint_sample_steps`. Source terms that add nothing and only
+!! record the steps they are computed at are added to the adjoint fluid: one
+!! with a window holding every time, which also records the time of each
+!! step, and three with a window of their own, holding the first three steps,
+!! three in the middle of the run and its last two. Every window boundary
+!! lies half a step from the time of a step, so that round-off cannot decide
+!! which steps a window holds.
+!!
+!! The adjoint step over forward step `i` must be taken at the time that step
+!! started from, `start_time + (i - 1) * dt`, bit for bit: counted in steps
+!! from the start time, as the forward run counts the times it samples its
+!! objectives at. A windowed source term of the adjoint must therefore be
+!! computed over exactly the forward steps whose start time lies in its
+!! window.
+module adjoint_step_time
+
+  use mpi
+  use pfunit
+  use simulation_m, only: simulation_t
+  use brinkman_design, only: brinkman_design_t
+  use problem, only: problem_t
+  use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
+  use source_term, only: source_term_t
+  use field_list, only: field_list_t
+  use coefs, only: coef_t
+  use neko, only: neko_init
+  use json_module, only: json_file
+  use json_utils, only: json_get
+  use json_utils_ext, only: json_read_file
+  use neko_top, only: neko_top_register_types
+  use logger, only: neko_log
+  use num_types, only: rp, dp, i8
+  use time_state, only: time_state_t
+  use objectives_user, only: objectives_user_setup
+
+  implicit none
+
+  character(len=*), parameter :: case_file = 'time_window_run_length.case'
+
+  !> The start time of the run, off the grid of the time step.
+  real(kind=dp), parameter :: start_time = 0.0125_dp
+  !> The number of steps of the run.
+  integer, parameter :: n_steps = 10
+  !> The number of windows checked.
+  integer, parameter :: n_windows = 3
+  !> The start of each window. Window zero, which is not checked, holds
+  !! every time.
+  real(kind=rp), parameter :: window_start(0:n_windows) = &
+       [-huge(0.0_rp), 0.01_rp, 0.035_rp, 0.05_rp]
+  !> The end of each window.
+  real(kind=rp), parameter :: window_end(0:n_windows) = &
+       [huge(0.0_rp), 0.025_rp, 0.05_rp, 0.07_rp]
+
+  !> A source term of the adjoint fluid that records the forward steps the
+  !! adjoint steps it is computed at are taken over. It adds nothing, so it
+  !! needs no fields to add to and changes nothing else.
+  type, extends(source_term_t) :: step_time_recorder_t
+     !> The window the recorder records for, or zero for the recorder whose
+     !! window holds every time, which records the time of each step too.
+     integer :: window = 0
+     !> The simulation, whose step counts tell the forward step.
+     type(simulation_t), pointer :: sim => null()
+   contains
+     procedure, pass(this) :: init => step_time_recorder_init
+     procedure, pass(this) :: free => step_time_recorder_free
+     procedure, pass(this) :: compute_ => step_time_recorder_compute
+  end type step_time_recorder_t
+
+  !> The forward steps the source term of each window was computed over.
+  logical :: computed(n_steps, n_windows) = .false.
+  !> The time the adjoint step over each forward step was taken at.
+  real(kind=dp) :: step_time(n_steps) = 0.0_dp
+  !> Whether the adjoint took a step over each forward step at all.
+  logical :: stepped(n_steps) = .false.
+  !> Whether a source term was computed at a step outside the run.
+  logical :: outside_run = .false.
+
+  @TestCase
+  type, extends(MPITestCase) :: test_adjoint_step_time_case
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_adjoint_step_time_case
+
+  logical :: initialized = .false.
+
+contains
+
+  subroutine setUp(this)
+    class(test_adjoint_step_time_case), intent(inout) :: this
+
+    if (initialized) return
+    initialized = .true.
+
+    call neko_init()
+    call neko_top_register_types()
+  end subroutine setUp
+
+  subroutine tearDown(this)
+    class(test_adjoint_step_time_case), intent(inout) :: this
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! The step recorder
+
+  !> Not called, as the test sets the recorders up itself.
+  subroutine step_time_recorder_init(this, json, fields, coef, variable_name)
+    class(step_time_recorder_t), intent(inout) :: this
+    type(json_file), intent(inout) :: json
+    type(field_list_t), intent(in), target :: fields
+    type(coef_t), intent(in), target :: coef
+    character(len=*), intent(in) :: variable_name
+  end subroutine step_time_recorder_init
+
+  subroutine step_time_recorder_free(this)
+    class(step_time_recorder_t), intent(inout) :: this
+
+    call this%free_base()
+    nullify(this%sim)
+  end subroutine step_time_recorder_free
+
+  !> Record an adjoint step the window holds, and, for the recorder whose
+  !! window holds every time, the time the step is taken at.
+  !! @param this The recorder.
+  !! @param time The time state of the adjoint step.
+  subroutine step_time_recorder_compute(this, time)
+    class(step_time_recorder_t), intent(inout) :: this
+    type(time_state_t), intent(in) :: time
+    integer :: step
+
+    ! The adjoint steps over the forward steps from the last one back, so
+    ! its `k`-th step is over forward step `n_timesteps + 1 - k`
+    step = this%sim%n_timesteps + 1 - time%tstep
+    if (step .lt. 1 .or. step .gt. n_steps) then
+       outside_run = .true.
+    else if (this%window .eq. 0) then
+       step_time(step) = time%t
+       stepped(step) = .true.
+    else
+       computed(step, this%window) = .true.
+    end if
+  end subroutine step_time_recorder_compute
+
+  ! ========================================================================== !
+  ! Harness
+
+  !> The steps marked in a mask, as a list for a message.
+  !! @param mask Whether each step is marked.
+  !! @return The steps marked, separated by spaces.
+  function step_list(mask) result(list)
+    logical, intent(in) :: mask(:)
+    character(len=:), allocatable :: list
+    character(len=12) :: step
+    integer :: i
+
+    list = ''
+    do i = 1, size(mask)
+       if (.not. mask(i)) cycle
+       write(step, '(I0)') i
+       list = list // ' ' // trim(step)
+    end do
+    if (len(list) .eq. 0) list = ' none'
+  end function step_list
+
+  !> Whether two times are the same, bit for bit.
+  !! @param a A time.
+  !! @param b Another time.
+  !! @return Whether their bits agree.
+  pure function same_bits(a, b) result(same)
+    real(kind=dp), intent(in) :: a
+    real(kind=dp), intent(in) :: b
+    logical :: same
+
+    same = transfer(a, 0_i8) .eq. transfer(b, 0_i8)
+  end function same_bits
+
+  ! ========================================================================== !
+  ! Test
+
+  !> The adjoint must take each step at the time the forward step it is
+  !! taken over started from, counted from the start time, and a windowed
+  !! source term of the adjoint must be computed over the forward steps whose
+  !! start time its window holds.
+  @test(npes=[1])
+  subroutine steps_at_the_forward_times(this)
+    class(test_adjoint_step_time_case), intent(inout) :: this
+
+    type(json_file) :: parameters, design_parameters
+    type(simulation_t), target :: sim
+    type(brinkman_design_t) :: des
+    type(problem_t) :: prob
+    type(step_time_recorder_t) :: recorder
+    logical :: expected(n_steps, n_windows)
+    character(len=512) :: failure_message
+    character(len=256) :: log_buf
+    real(kind=dp) :: dt, case_start_time, case_dt, forward_time
+    integer :: i, w
+    logical :: found, failed
+
+    parameters = json_read_file(case_file)
+
+    ! Keep the state recovery files apart from the other tests reading the
+    ! same case file.
+    call parameters%update('state_recovery.path', &
+         'adjoint_step_time_checkpoints/', found)
+
+    call json_get(parameters, 'case.time.timestep', dt)
+    call parameters%update('case.time.start_time', start_time, found)
+    call parameters%update('case.time.end_time', &
+         start_time + real(n_steps, kind=dp) * dt, found)
+
+    call json_get(parameters, 'optimization.design', design_parameters)
+
+    ! Register the user-defined inflow before the case is built.
+    call objectives_user_setup(sim%neko_case%user)
+
+    call sim%init(parameters)
+    call des%init(design_parameters, sim)
+    call prob%init(parameters, des, sim)
+
+    ! The adjoint fluid keeps a copy of each recorder, set up with its window
+    ! here, as the recorder adds nothing to the fields it would be given.
+    recorder%sim => sim
+    do w = 0, n_windows
+       recorder%window = w
+       recorder%start_time = window_start(w)
+       recorder%end_time = window_end(w)
+       select type (f => sim%adjoint_fluid)
+       type is (adjoint_fluid_pnpn_t)
+          call f%source_term%add_source_term(recorder)
+       end select
+    end do
+    call recorder%free()
+
+    computed = .false.
+    step_time = 0.0_dp
+    stepped = .false.
+    outside_run = .false.
+
+    call neko_log%section('Step time test, forward run')
+    call prob%compute(des, sim)
+    call neko_log%end_section()
+
+    call neko_log%section('Step time test, adjoint run')
+    call prob%compute_sensitivity(des, sim)
+    call neko_log%end_section()
+
+    failed = .false.
+    failure_message = ''
+
+    ! The start time and time step as the simulation holds them, which the
+    ! step times must be counted from
+    case_start_time = sim%neko_case%time%start_time
+    case_dt = sim%neko_case%time%dt
+
+    if (sim%n_timesteps .ne. n_steps) then
+       write(log_buf, '(A,I0,A,I0)') 'The run took ', sim%n_timesteps, &
+            ' steps instead of ', n_steps
+       call record_failure(failed, failure_message, trim(log_buf))
+    end if
+
+    if (outside_run) then
+       call record_failure(failed, failure_message, &
+            'The adjoint computed a source term at a step outside the run')
+    end if
+
+    do i = 1, n_steps
+       if (.not. stepped(i)) then
+          write(log_buf, '(A,I0)') &
+               'The adjoint took no step over forward step ', i
+          call record_failure(failed, failure_message, trim(log_buf))
+          cycle
+       end if
+
+       ! The time forward step i started from
+       forward_time = case_start_time + real(i - 1, kind=dp) * case_dt
+       if (.not. same_bits(step_time(i), forward_time)) then
+          write(log_buf, '(A,I0,A,ES24.17,A,ES24.17)') &
+               'The adjoint stepped over forward step ', i, ' at t = ', &
+               step_time(i), ' instead of ', forward_time
+          call record_failure(failed, failure_message, trim(log_buf))
+       end if
+    end do
+
+    do w = 1, n_windows
+       do i = 1, n_steps
+          associate(t => start_time + real(i - 1, kind=dp) * dt)
+            expected(i, w) = t .ge. window_start(w) .and. &
+                 t .le. window_end(w)
+          end associate
+       end do
+
+       write(log_buf, '(A,I0,A,A,A,A)') 'Window ', w, &
+            ': expected', step_list(expected(:, w)), &
+            ', computed', step_list(computed(:, w))
+       call neko_log%message(trim(log_buf))
+
+       if (.not. any(expected(:, w))) then
+          write(log_buf, '(A,I0,A)') 'Window ', w, ' holds no step'
+          call record_failure(failed, failure_message, trim(log_buf))
+       end if
+
+       if (any(computed(:, w) .neqv. expected(:, w))) then
+          write(log_buf, '(A,I0,A,A,A,A)') 'The source term of window ', &
+               w, ' was computed over forward steps', &
+               step_list(computed(:, w)), ' instead of', &
+               step_list(expected(:, w))
+          call record_failure(failed, failure_message, trim(log_buf))
+       end if
+    end do
+
+    call prob%free()
+    call des%free()
+    call sim%free()
+
+    @assertTrue(.not. failed, trim(failure_message))
+  end subroutine steps_at_the_forward_times
+
+  !> Record a failure without stopping early, so that every step and window
+  !! is reported and the resources are freed before pFUnit reports it.
+  !! @param failed Whether a failure has been recorded.
+  !! @param failure_message The first failure recorded.
+  !! @param message The failure to record.
+  subroutine record_failure(failed, failure_message, message)
+    logical, intent(inout) :: failed
+    character(len=*), intent(inout) :: failure_message
+    character(len=*), intent(in) :: message
+
+    if (.not. failed) failure_message = message
+    failed = .true.
+    call neko_log%warning(trim(message))
+  end subroutine record_failure
+
+end module adjoint_step_time

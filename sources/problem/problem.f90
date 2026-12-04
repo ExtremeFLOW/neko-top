@@ -633,7 +633,6 @@ contains
     type(time_step_controller_t) :: dt_controller
     real(kind=dp) :: loop_start
     real(kind=dp) :: cfl
-    real(kind=dp) :: total_time
     integer :: i, j
     type(time_state_t) :: accumulation_time
     logical :: have_scalar
@@ -673,10 +672,6 @@ contains
        call neko_error("State recovery not initialized.")
     end if
 
-    ! Total time of the forward simulation
-    total_time = real(simulation%n_timesteps, kind=dp) * &
-         simulation%adjoint_case%time%dt
-
     call profiler_start_region("Adjoint simulation")
 
     do i = simulation%n_timesteps, 1, -1
@@ -704,14 +699,14 @@ contains
                accumulation_time, this%run_time)
        end do
        ! Step the adjoint backwards over forward step i, at the time that
-       ! step started from. The steps are all of the same length, so that
-       ! time is counted in steps from zero rather than taken off the length
-       ! of the run: the round-off of that difference can leave the last
-       ! step just before zero, outside the window of every source term
-       ! that starts there.
+       ! step started from. Like the time of a sample, it is counted in
+       ! steps from the time the run started from, rather than taken off the
+       ! length of the run: the round-off of that difference can leave the
+       ! last step just before the start, outside the window of every source
+       ! term that starts there.
        call simulation_adjoint_step(simulation%adjoint_case, dt_controller, &
-            cfl, loop_start, forward_time = &
-            real(i - 1, kind=dp) * simulation%adjoint_case%time%dt)
+            cfl, loop_start, forward_time = time_after_steps( &
+            this%run_start_time, simulation%neko_case%time%dt, i - 1))
     end do
 
     ! Each sample above pairs the restored velocity of step i with the
@@ -728,7 +723,7 @@ contains
     call field_copy(simulation%fluid%v, this%v_initial)
     call field_copy(simulation%fluid%w, this%w_initial)
     accumulation_time = simulation%adjoint_case%time
-    accumulation_time%t = 0.0_dp
+    accumulation_time%t = this%run_start_time
     do j = 1, this%n_objectives
        select type (o => this%objective_list(j)%objective)
        class is (augmented_lagrangian_objective_t)
@@ -1204,7 +1199,7 @@ contains
   !! windows of the functionals allow. A window boundary on a step could then
   !! be decided differently by the forward run and by the adjoint run, which
   !! sums a time of its own. Both therefore take the time of a sample from
-  !! here.
+  !! here, and the adjoint run the time of each of its steps too.
   !! @note All the steps are of the same length: `simulation_t` rejects a
   !! variable time step for an unsteady problem. With a variable one the time
   !! after each step would have to be recorded instead.
