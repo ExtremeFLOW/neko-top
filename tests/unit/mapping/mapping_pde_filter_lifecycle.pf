@@ -209,6 +209,20 @@ contains
 
   end function max_abs_diff
 
+  !> The number of parameters registered with the continuation scheduler.
+  !! A deregistered parameter keeps its slot, so that the others keep their
+  !! indices, but no longer has a name, so it is not counted.
+  function count_registered() result(n)
+    integer :: n
+    integer :: i
+
+    n = 0
+    do i = 1, nekotop_continuation%get_n_params()
+       if (len_trim(nekotop_continuation%get_name(i)) .gt. 0) n = n + 1
+    end do
+
+  end function count_registered
+
   !> A filter re-initialised from attributes on other coefficients, and with
   !! another radius, filters as one initialised only once with them, and so
   !! does a filter freed and re-initialised from JSON.
@@ -422,24 +436,24 @@ contains
     call json_a%initialize()
     call json_a%load_from_string('{"r": [0.1, 0.2, 0.3]}')
     call map%init(json_a, coef)
-    n_init = nekotop_continuation%get_n_params()
+    n_init = count_registered()
 
     ! Deallocated, so that a pointer to the old radius would dangle.
     call map%free()
     deallocate(map)
-    n_freed = nekotop_continuation%get_n_params()
+    n_freed = count_registered()
 
     allocate(map)
     call json_b%initialize()
     call json_b%load_from_string('{"r": [0.4, 0.5, 0.6]}')
     call map%init(json_b, coef)
-    n_reinit = nekotop_continuation%get_n_params()
-    first_name = nekotop_continuation%get_param_name(1)
+    n_reinit = count_registered()
+    first_name = nekotop_continuation%get_name(1)
 
     ! Re-initialised from JSON while live, without freeing first: the radius
     ! registration is replaced, not duplicated.
     call map%init(json_b, coef)
-    n_live = nekotop_continuation%get_n_params()
+    n_live = count_registered()
 
     call nekotop_continuation%update(2)
     r_stepped = map%r
@@ -462,7 +476,7 @@ contains
     ! above shows the stepped radius, not this one, reaching the solve.
     call map%init_from_attributes(coef, 0.5_rp, filter_tol, &
          filter_max_iter, "cg", "jacobi", .false.)
-    n_attr = nekotop_continuation%get_n_params()
+    n_attr = count_registered()
 
     call u%free()
     call f%free()
@@ -470,6 +484,8 @@ contains
     call map%free()
     deallocate(map)
     call ref%free()
+    ! Freeing the scheduler is an error while a target is still registered.
+    call nekotop_continuation%deregister(other)
     call nekotop_continuation%free()
     call json_root%destroy()
     call json_a%destroy()
@@ -536,11 +552,11 @@ contains
        call json%initialize()
        call json%load_from_string(trim(mapping_json(i)))
        call mapping_factory(map, json, coef)
-       n_registered(i) = nekotop_continuation%get_n_params()
+       n_registered(i) = count_registered()
 
        call map%free()
        deallocate(map)
-       n_freed(i) = nekotop_continuation%get_n_params()
+       n_freed(i) = count_registered()
        call json%destroy()
     end do
 
