@@ -19,6 +19,7 @@
             "Re": 1000.0,
             "output_control": "never",
             "output_format": "fld",
+            "strict_convergence": true,
             "pressure_solver": {
                 "type": "gmres",
                 "preconditioner": { "type": "hsmg" },
@@ -53,6 +54,7 @@
         "scalar": {
             "enabled": true,
             "Pe": 1000.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {
