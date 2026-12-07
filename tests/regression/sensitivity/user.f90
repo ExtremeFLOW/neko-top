@@ -73,14 +73,9 @@ contains
           w%x(idx, 1, 1, 1) = 0.0_rp
        end do
 
-       if (NEKO_BCKND_DEVICE .eq. 1) then
-          call device_memcpy(u%x, u%x_d, u%size(), HOST_TO_DEVICE, &
-               sync = .false.)
-          call device_memcpy(v%x, v%x_d, v%size(), HOST_TO_DEVICE, &
-               sync = .false.)
-          call device_memcpy(w%x, w%x_d, w%size(), HOST_TO_DEVICE, &
-               sync = .true.)
-       end if
+       call u%copy_from(HOST_TO_DEVICE, sync = .false.)
+       call v%copy_from(HOST_TO_DEVICE, sync = .false.)
+       call w%copy_from(HOST_TO_DEVICE, sync = .true.)
 
     else
        s => fields%get("s")
@@ -91,10 +86,8 @@ contains
           ! Inflow scalar profile is a bump
           s%x(idx, 1, 1, 1) = 0.5_rp * (1.0_rp - cos(2.0_rp*pi*y))
        end do
-       if (NEKO_BCKND_DEVICE .eq. 1) then
-          call device_memcpy(s%x, s%x_d, s%size(), HOST_TO_DEVICE, &
-               sync = .true.)
-       end if
+       call s%copy_from(HOST_TO_DEVICE, sync = .true.)
+
     end if
   end subroutine user_bc
 
@@ -115,9 +108,8 @@ contains
        s%x(i, 1, 1, 1) = 0.5_rp * (1.0_rp - cos(2.0_rp*pi*y))
     end do
 
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(s%x, s%x_d, s%size(), HOST_TO_DEVICE, sync = .true.)
-    end if
+    call s%copy_from(HOST_TO_DEVICE, sync = .true.)
+
   end subroutine scalar_ic
 
 end module user
