@@ -52,8 +52,8 @@ submodule (state_recover_checkpoint) checkpoint_linear
 contains
 
   !> Save the current state of the simulation in a linear fashion.
-  !! We save every `n_saves_memory` time steps to disc and we always save
-  !! any timestep leading up to the `first_valid_timestep` time steps to disc.
+  !! We save every `n_saves_memory` time steps to disk and we always save
+  !! any timestep leading up to the `first_valid_timestep` time steps to disk.
   module subroutine checkpoint_save_linear(this)
     class(state_recover_checkpoint_t), intent(inout) :: this
     integer :: index, tstep, counter, n_total
@@ -64,7 +64,7 @@ contains
     tstep = this%neko_case%time%tstep
     end_time = this%neko_case%time%end_time
 
-    ! We save to disc only every n_saves_memory time steps
+    ! We save to disk only every n_saves_memory time steps
     index = modulo(tstep, this%n_saves_memory)
     if (index .eq. 0 .or. tstep .le. this%first_valid_timestep) then
        this%loaded_checkpoint = tstep
@@ -79,7 +79,7 @@ contains
        this%n_saves_disc = this%n_saves_disc + 1
     end if
 
-    ! Only save to RAM from the last disc checkpoint to the end of the forward
+    ! Only save to RAM from the last disk checkpoint to the end of the forward
     ! simulation. With fixed timesteps, the total count and the last disc-save
     ! timestep are known from the time object: the count is the timesteps
     ! taken so far plus those left to the end time.
@@ -94,7 +94,7 @@ contains
 
   !> Restore the forward simulation state in a linear fashion.
   !! If the requested time step is not in memory, we load the nearest
-  !! checkpoint from disc and then we step forward in time to fill our cache.
+  !! checkpoint from disk and then we step forward in time to fill our cache.
   !! Finally, we copy the requested time step from our cache.
   !! @param this The checkpoint object.
   !! @param tstep The time step to restore.
@@ -108,7 +108,7 @@ contains
     previous_save = tstep - modulo(tstep, this%n_saves_memory)
     next_save = previous_save + this%n_saves_memory
 
-    ! Before the first valid state we always load from disc and we do not step
+    ! Before the first valid state we always load from disk and we do not step
     ! forward in time.
     if (tstep .lt. this%first_valid_timestep) then
        previous_save = tstep
@@ -120,7 +120,7 @@ contains
     ! Load a new batch of checkpoints if needed
     if (this%loaded_checkpoint .ne. previous_save) then
 
-       ! Restart the simulation form the checkpoint file
+       ! Restart the simulation from the checkpoint file
        counter = determine_counter(previous_save, this%n_saves_memory, &
             this%first_valid_timestep)
        call this%chkp_output%set_counter(counter)
