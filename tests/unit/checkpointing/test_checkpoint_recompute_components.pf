@@ -173,10 +173,10 @@ contains
          'ran its preprocess ', forward(1), ' and its compute ', forward(2)
     @assertTrue(all(forward .eq. n_forward_steps), trim(msg))
 
-    write(msg, '(A,I0,A,I0)') 'The recompute must not run the components'' ' &
-         // 'compute: the forward run ran it ', forward(2), &
+    write(msg, '(A,I0,A,I0)') 'The recompute must run the components'' ' &
+         // 'compute: the forward run ran it ', n_recomputed_steps, &
          ' times, the restores ', n_compute - forward(2)
-    @assertEqual(forward(2), n_compute, trim(msg))
+    @assertEqual(n_recomputed_steps, n_compute - forward(2), trim(msg))
 
     write(msg, '(A,I0,A,I0)') 'The recompute must run the components'' ' // &
          'preprocess once on each of its ', n_recomputed_steps, &

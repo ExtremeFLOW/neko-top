@@ -37,18 +37,18 @@ stops with an error at setup.
 A straight forward approach is to simply store the entire forward state at each
 timestep, and then restore it when needed by the adjoint simulation. However,
 storing all states in memory is impossible for large simulations, while it is
-prohibitively slow to read and write the state to disc for every timestep.
+prohibitively slow to read and write the state to disk for every timestep.
 Therefore we support a checkpoint based system.
 
 During the forward simulation, we determine if the state should be placed in
-memory or written to disc. The disc files are restart capable checkpoints
+memory or written to disk. The disk files are restart capable checkpoints
 directly from Neko and are used to restart the forward simulation. The memory
 checkpoints are a RAM based copy of the required state variables, and not a
 complete memory of the forward state.
 
 The current checkpoint implementation supports the following algorithms:
 
-- Linear: Store a regular interval of restart capable checkpoints to disc.
+- Linear: Store a regular interval of restart capable checkpoints to disk.
 
 By default, Neko-TOP stores pressure, velocity, every scalar field, and every
 scalar field's first time lag in the checkpoint, and users can specify extra
@@ -59,9 +59,9 @@ state recovery has just restored, which the lag holds (see \ref
 adjoint-scalar-time-levels "Time levels in the unsteady adjoint"). For the
 memory checkpoints, each scalar field therefore costs two stored fields rather
 than one: on top of the four fixed fields for pressure and velocity, a case
-with n scalars stores 2n extra fields per memory checkpoint. Neko's own disc
+with n scalars stores 2n extra fields per memory checkpoint. Neko's own disk
 checkpoint format already stored every scalar's first lag before this change,
-so a disc checkpoint's size is unaffected.
+so a disk checkpoint's size is unaffected.
 
 ### Parameters
 
@@ -77,24 +77,34 @@ so a disc checkpoint's size is unaffected.
 
 ### Linear algorithm
 
-The forward simulation will be restarted from the disc checkpoint when the
+The forward simulation will be restarted from the disk checkpoint when the
 adjoint simulation requires the state. The forward simulation will be
 progressed to the next checkpoint, and the intermediate states will be stored
 in memory.
 
 ### Limitations of the recompute
 
-The recompute restarts the forward simulation from a disc checkpoint and
-takes its time steps again. A disc checkpoint is a Neko checkpoint, which
+The recompute restarts the forward simulation from a disk checkpoint and
+takes its time steps again. A disk checkpoint is a Neko checkpoint, which
 holds the fluid, the scalars and the time state. The recomputed time steps
 run what prepares a time step, the `preprocess` of the user and of the
-simulation components, and the fluid and the scalars. They do not run the
-`compute` of the simulation components and of the user, nor the output,
+simulation components, and the fluid and the scalars. They also run the
+`compute` of the simulation components and of the user, and the output,
 which ran on these time steps in the forward simulation, so the recompute
-writes no output and adds nothing to statistics.
+writes must not produce any output and should not add anything to statistics.
 
 The recompute does not guarantee the forward simulation in the following:
 
+- Output. The recompute runs the output steps again, which may or may not write
+  the same output files as the forward simulation. Please check the linked Neko
+  version for the behaviour of the output after a restart.
+- The state of the statistics. The recompute runs the statistics steps again,
+  which may or may not recount steps into the statistics. Please check the
+  linked Neko version for the behaviour of the statistics after a restart.
+- Any computation must not depend on the number of computations registered
+  internally, unless it is correctly stored and recovered from the checkpoint.
+  This includes simulation components, preprocesses, users' computes,
+  statistics, to name a few.
 - The state of an LES model. The restart computes the eddy viscosity anew
   from the restarted velocity, the running averages of the dynamic
   Smagorinsky model are not checkpointed, and the schedule on which the model
@@ -110,7 +120,7 @@ The recompute does not guarantee the forward simulation in the following:
   checkpoint, runs at the time steps it ran at in the forward simulation,
   and any other runs at other time steps.
 - The `extra_fields` of the checkpoint, which are kept in memory only. At the
-  time steps restored from a disc checkpoint, they hold what the restart
+  time steps restored from a disk checkpoint, they hold what the restart
   leaves in them.
 - The projection spaces of the Krylov solvers, which hold solutions of the
   time steps solved last. With a `projection_space_size` above zero, the
