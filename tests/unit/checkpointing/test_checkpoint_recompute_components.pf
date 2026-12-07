@@ -4,9 +4,8 @@
 !!
 !! A state held neither in RAM nor on disk is restored by reading the
 !! checkpoint file before it and stepping the primal forward from there. The
-!! simulation components computed on these steps in the forward run, and must
-!! not compute on them again, while their `preprocess`, which prepares a step,
-!! must run on each recomputed step.
+!! simulation components computed on these steps in the forward run, must
+!! compute on them again in full.
 !!
 !! Each test runs the case forward, keeping a copy of every state, and then
 !! restores the states in the order of the adjoint and compares them with the

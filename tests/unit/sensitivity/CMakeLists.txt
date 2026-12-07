@@ -149,11 +149,6 @@ add_rejected_case(unsteady_variable_timestep
 add_rejected_case(unsteady_variable_timestep_without_timestep
     "case.time.variable_timestep is not supported for unsteady problems")
 
-# The checkpoint recompute of an unsteady problem does not guarantee the LES
-# state of the forward run, which a scalar can depend on.
-add_rejected_case(unsteady_scalar_nut_dependency
-    "do not support alphat.nut_dependency")
-
 # ============================================================================ #
 # Guard against the `steady` simulation component on an unsteady problem. The
 # component drives a steady problem to convergence and freezes the fluid
