@@ -16,6 +16,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 100.0,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 1.0, 0.0, 0.0 ]
