@@ -203,8 +203,11 @@ foreach(case_name ${sensitivity_regression_slow_cases})
         # MEASURED, not guessed: CTest timed the complete four-point sweep
         # -- baseline, adjoint, 4 perturbed solves, 1 restore -- at 2336 s
         # and 2372 s on two consecutive runs at 2 ranks on an otherwise
-        # idle box, i.e. ~40 min. 7200 s is ~3x that, leaving room for
-        # machine load without letting a hung run sit for hours. The 48 h
+        # idle box, i.e. ~40 min; both runs had velocity and pressure
+        # solves stopping unconverged at the old cap of 50. One run with
+        # every solve converged (caps 210 and 90) took 4417 s, so 7200 s
+        # is now ~1.6x that. 7200 s leaves room for machine load without
+        # letting a hung run sit for hours. The 48 h
         # that used to sit here was sized for the pre-inlet-fix end_time
         # of 185, which is gone.
         set(case_timeout 7200)

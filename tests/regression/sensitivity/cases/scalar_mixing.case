@@ -223,11 +223,25 @@
     // ~260 s; the adjoint solve is the expensive one at ~0.26 s/step
     // against the forward's ~0.05. The complete four-point FD sweep --
     // baseline, adjoint, 4 perturbed solves, 1 baseline restore -- was
-    // timed end to end by CTest at 2336 s (39 min), against the 26-36 h
-    // the pre-inlet-fix configuration implied. Note the `steady` simcomp
-    // freezes only the FLUID on convergence (steady_simcomp.f90 carries
-    // an explicit @todo for the scalar), so steps after t ~ 2.6 still
-    // cost a scalar solve each -- cheap, but not free.
+    // timed end to end by CTest at 4417 s (74 min) in one run with
+    // every solve converged, against the 26-36 h the pre-inlet-fix
+    // configuration implied. The earlier 2336 s and 2372 s were runs whose
+    // velocity and pressure solves stopped unconverged at 50 iterations.
+    // Note the `steady` simcomp freezes only the FLUID on convergence
+    // (steady_simcomp.f90 carries an explicit @todo for the scalar), so
+    // steps after t ~ 2.6 still cost a scalar solve each -- cheap, but not
+    // free.
+    //
+    // SOLVER CAPS ARE MEASURED, with strict_convergence on the fluid and
+    // the scalar. At the old cap of 50 the forward pressure solve stopped
+    // unconverged (residual 5.08e-11 against 1e-12) and the x-velocity
+    // solve hit the cap in 221 of the first ~1338 solves. Over the full
+    // sweep at 2 ranks with every cap at 800, the largest iteration counts
+    // were: pressure 60 forward / 29 adjoint; x-, y-, z-velocity 137 / 133
+    // / 98 forward and 121 / 123 / 24 adjoint; scalar 9 forward / 10
+    // adjoint. No solve reached 800. Each cap is at least 1.5x its
+    // maximum, rounded up to a multiple of 10: velocity 210, pressure 90;
+    // the scalar stays at 50. Tolerances are unchanged.
     //
     // A higher MPI rank count was tried and rejected for a measured
     // reason: this container's /dev/shm is capped at 64 MiB, and OpenMPI's
@@ -265,7 +279,7 @@
                     "type": "jacobi"
                 },
                 "absolute_tolerance": 1e-16,
-                "max_iterations": 50
+                "max_iterations": 210
             },
             "pressure_solver": {
                 "type": "gmres",
@@ -273,7 +287,7 @@
                     "type": "hsmg"
                 },
                 "absolute_tolerance": 1e-12,
-                "max_iterations": 50
+                "max_iterations": 90
             },
             "boundary_conditions": [
                 {
