@@ -1,10 +1,11 @@
-"""Tools for Inspection, extraction from and splitting of Neko's temporal VTKHDF
-output.
+"""Tools for Inspection, extraction from, splitting and merging of Neko's
+temporal VTKHDF output.
 
 Neko and Neko-TOP write temporal VTKHDF output as a small main file,
 <stem>.vtkhdf, holding the mesh and the step metadata, plus one HDF5 file
 per output step, <stem>.data/<step>.h5, joined through virtual datasets.
-This tool works on such output with bounded memory and never modifies it.
+This tool works on such output with bounded memory and never modifies it;
+only merge --delete-inputs deletes it.
 
 Usage:
     python3 vtkhdf_tools.py info FILE
@@ -13,6 +14,8 @@ Usage:
                                       [--overwrite]
     python3 vtkhdf_tools.py split FILE (--steps-per-chunk N
                                     | --time-window W | --max-size SIZE)
+                                    [--dry-run] [--overwrite]
+    python3 vtkhdf_tools.py merge FILE [FILE ...] [-o OUT] [--delete-inputs]
                                     [--dry-run] [--overwrite]
 
 For every command, FILE is the first argument after the command name. This is
@@ -61,10 +64,52 @@ split
     before anything is written; --dry-run does the same validation and
     prints the plan but writes nothing.
 
+merge
+    Join the output of a restarted run into one temporal VTKHDF file. A
+    run (re)started at global step N writes <stem>_<N>.vtkhdf, whose step
+    j is global step N + j. FILE ... are such files, in any order, or one
+    pattern <dir>/<stem> (or <dir>/<stem>.vtkhdf) standing for every
+    <dir>/<stem>_<N>.vtkhdf. A restart supersedes everything from its
+    first step on, so each input gives its steps up to the next input's
+    N, the last one all of its steps: a step several inputs hold comes
+    from the latest. E.g. <stem>_0.vtkhdf with global steps 0-8 and
+    <stem>_5.vtkhdf with 5-10 give 0-4 from the first and 5-10 from the
+    second. A warning names global steps no input has, superseded steps
+    no later input has (which are dropped), a restart whose first time
+    is not that of the step it replaces, and merged times that do not
+    increase. All inputs need the same mesh, partitioning and fields, so
+    a restart on another number of ranks cannot be merged; the mesh is
+    compared value by value.
+    The output OUT = <name>.vtkhdf is laid out as Neko writes a run
+    without restarts, ready to ship with
+        rsync -a <name>.vtkhdf <name>.data HOST:DEST/
+    OUT holds the mesh of the latest input and the steps' times, and
+    <name>.data/<j>.h5 is the per-step file of output step j: a hard link
+    to the input's file, so no field data is copied and no space used,
+    or a copy where the file system refuses a link (another file system,
+    or not permitted). The plan says which it expects; never modify the
+    linked files, as that modifies the originals. The default OUT is
+    <dir>/<stem>.vtkhdf; inputs from several directories or stems need
+    -o. --overwrite also replaces an existing <name>.data, but only that
+    of an earlier merge (OUT exists and was written by merge), never a
+    run's own.
+    --delete-inputs deletes the inputs once OUT is written and verified
+    (it reads as planned, every per-step file holds its fields, and each
+    is the size of the input file it came from): each input file, then
+    the per-step files of all its steps, including those the merge does
+    not take, then its <stem>_<N>.data if that is empty. Hard-linked
+    data live on in <name>.data. It is refused, before anything is
+    written, if an input has per-step files outside its own .data
+    directory. Split chunks of an input break when it is deleted.
+    --dry-run validates and prints the plan, including what
+    --delete-inputs would delete, but writes and deletes nothing.
+
 An existing output is only replaced with --overwrite, and never if it is
-the input or one of its per-step files. Each output is written to a
-temporary file and moved into place, so an error never leaves a partial
-file behind.
+the input or one of its per-step files. Nothing is deleted except by
+merge --delete-inputs, and an earlier merge's <name>.data that
+merge --overwrite replaces. Each output is written to a
+temporary file (and directory) and moved into place, so an error never
+leaves a partial output behind.
 
 Errors are reported as a single line on stderr with exit status 1;
 SIGTERM, SIGHUP and Ctrl-C remove any partial output and exit with
@@ -73,21 +118,28 @@ traceback of an unexpected (internal) error.
 Requires h5py and numpy (see requirements.txt).
 """
 
+import contextlib
 import os
+import re
 import shlex
 import signal
 import sys
-from argparse import ArgumentParser, Namespace
+import textwrap
+from argparse import ArgumentParser, HelpFormatter, Namespace
 from pathlib import Path
 
 import numpy as np
 
-from vtkhdf_backend import (Chunk, FileInfo, VtkhdfError, cell_types,
-                            find_step, format_size, inspect, open_input,
-                            parse_size, prepare_split, protected_paths,
+from vtkhdf_backend import (Chunk, FileInfo, MergePart, VtkhdfError,
+                            cell_types, copy_bytes, delete_input, find_step,
+                            format_size, inspect, merge_data_dir,
+                            merge_inputs, merge_output, merged_times,
+                            open_input, parse_size, prepare_delete,
+                            prepare_merge, prepare_split, protected_paths,
                             size_model, smallest_max_size, stat_sources,
                             step_files, step_label, strictly_increasing,
-                            write_chunk, write_extract, write_manifest)
+                            verify_merge, write_chunk, write_extract,
+                            write_manifest, write_merge)
 
 VTK_CELL_NAMES = {
     9: "VTK_QUAD",
@@ -114,6 +166,23 @@ class Terminated(BaseException):
         self.signum = signum
 
 
+class Formatter(HelpFormatter):
+    """argparse's help layout without line breaks at hyphens, which would
+    split names such as per-step or --files-from."""
+
+    def _split_lines(self, text: str, width: int) -> list[str]:
+        return textwrap.wrap(re.sub(r"\s+", " ", text).strip(),
+                             width,
+                             break_on_hyphens=False)
+
+    def _fill_text(self, text: str, width: int, indent: str) -> str:
+        return textwrap.fill(re.sub(r"\s+", " ", text).strip(),
+                             width,
+                             initial_indent=indent,
+                             subsequent_indent=indent,
+                             break_on_hyphens=False)
+
+
 def file_first_usage(command: ArgumentParser, *lines: str) -> str:
     """A command's usage with FILE right after the command name, as the tool
     requires; argparse's own lists positional arguments last. Each line
@@ -125,12 +194,21 @@ def file_first_usage(command: ArgumentParser, *lines: str) -> str:
 
 def parse_args(argv: list[str] | None = None) -> Namespace:
     parser = ArgumentParser(
-        description="Inspect, extract steps from and split Neko's temporal "
-        "VTKHDF output.")
+        formatter_class=Formatter,
+        description="Inspect, extract steps from, split and merge Neko's "
+        "temporal VTKHDF output.",
+        epilog="Run '%(prog)s COMMAND --help' for what a command does and "
+        "its options.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     info = commands.add_parser(
-        "info", help="describe a VTKHDF file and its per-step files")
+        "info",
+        formatter_class=Formatter,
+        help="describe a VTKHDF file and its per-step files",
+        description="Describe a VTKHDF file and its per-step files: the "
+        "time steps and their time range, the mesh, the fields, the disk "
+        "space used, any missing per-step files, and the smallest chunk "
+        "size 'split --max-size' accepts. Nothing is written.")
     info.usage = file_first_usage(info)
     info.add_argument("file",
                       type=Path,
@@ -138,7 +216,13 @@ def parse_args(argv: list[str] | None = None) -> Namespace:
                       help="main .vtkhdf file")
 
     extract = commands.add_parser(
-        "extract", help="write one step as a static VTKHDF file")
+        "extract",
+        formatter_class=Formatter,
+        help="write one step as a static VTKHDF file",
+        description="Write one step as a static VTKHDF file: a standalone "
+        "file with the mesh and that step's data, which needs no per-step "
+        "files, e.g. to fetch a single snapshot. Choose the step with "
+        "--step or --time. FILE is left as it is.")
     extract.usage = file_first_usage(extract, "(--step S | --time T)",
                                      "[-f FIELD [FIELD ...]] [-o OUT]",
                                      "[--overwrite]")
@@ -172,7 +256,15 @@ def parse_args(argv: list[str] | None = None) -> Namespace:
                          help="replace an existing output file")
 
     split = commands.add_parser(
-        "split", help="write chunks of steps that reference the originals")
+        "split",
+        formatter_class=Formatter,
+        help="write chunks of steps that reference the originals",
+        description="Write chunks of steps that reference the originals: "
+        "each chunk <stem>_steps_<a>-<b>.vtkhdf holds steps a to b of FILE "
+        "and uses FILE's per-step files, so no field data is copied. Next "
+        "to it, <stem>_steps_<a>-<b>.files lists everything the chunk "
+        "needs, for 'rsync --files-from'. Keep FILE and its per-step files "
+        "until the chunks are transferred.")
     split.usage = file_first_usage(split, "(--steps-per-chunk N",
                                    "| --time-window W | --max-size SIZE)",
                                    "[--dry-run] [--overwrite]")
@@ -200,8 +292,48 @@ def parse_args(argv: list[str] | None = None) -> Namespace:
     split.add_argument("--overwrite",
                        action="store_true",
                        help="replace existing chunks and manifests")
+
+    merge = commands.add_parser(
+        "merge",
+        formatter_class=Formatter,
+        help="join the output of a restarted run into one",
+        description="Join the output of a restarted run into one: the "
+        "files <stem>_<N>.vtkhdf, where N is the step a run started or "
+        "restarted at, become <stem>.vtkhdf and <stem>.data, laid out like "
+        "a run that was never restarted. Where files overlap, the latest "
+        "restart wins. The per-step files are hard linked, or copied where "
+        "that fails, so the inputs are kept unless --delete-inputs is "
+        "given. Use --dry-run to see the plan first.")
+    merge.usage = file_first_usage(merge, "[FILE ...] [-o OUT]",
+                                   "[--delete-inputs] [--dry-run]",
+                                   "[--overwrite]")
+    merge.add_argument("files",
+                       nargs="+",
+                       type=Path,
+                       metavar="FILE",
+                       help="<stem>_<step>.vtkhdf files, or one pattern "
+                       "<dir>/<stem> for all of them")
+    merge.add_argument("-o",
+                       "--output",
+                       type=Path,
+                       default=None,
+                       metavar="OUT",
+                       help="output file (default <dir>/<stem>.vtkhdf)")
+    merge.add_argument("--delete-inputs",
+                       action="store_true",
+                       help="once the output is written and verified, "
+                       "delete the input files and the per-step files of "
+                       "all their steps")
+    merge.add_argument("--dry-run",
+                       action="store_true",
+                       help="validate and print the plan, write nothing")
+    merge.add_argument("--overwrite",
+                       action="store_true",
+                       help="replace the output of an earlier merge, its "
+                       "per-step folder included")
     arguments = sys.argv[1:] if argv is None else argv
-    if (len(arguments) >= 2 and arguments[0] in {"info", "extract", "split"}
+    if (len(arguments) >= 2
+            and arguments[0] in {"info", "extract", "split", "merge"}
             and arguments[1] not in {"-h", "--help"}
             and arguments[1].startswith("-")):
         parser.error(f"{arguments[0]} requires FILE as its first argument")
@@ -378,6 +510,71 @@ def run_split(args: Namespace) -> None:
                     file=sys.stderr)
 
 
+def describe_part(part: MergePart, first_out: int, to_copy: int) -> None:
+    """One line of a merge plan: the output steps a part gives, from
+    first_out on, where they come from, and whether its per-step files
+    will be hard linked or (to_copy bytes of them) copied."""
+    steps, times = part.steps, part.info.times
+    how = (f"copy {format_size(to_copy)} (another file system)"
+           if to_copy else "hard link")
+    print(f"  steps {first_out}-{first_out + len(steps) - 1} <- "
+          f"{part.info.path} steps {steps[0]}-{steps[-1]} ({len(steps)} of "
+          f"its {part.info.n_steps}), t = {times[steps[0]]:g} .. "
+          f"{times[steps[-1]]:g}, {how}")
+
+
+def run_merge(args: Namespace) -> None:
+    found = merge_inputs(args.files)
+    out = args.output
+    if out is None:
+        out = merge_output([path for path, _ in found])
+    with contextlib.ExitStack() as stack:
+        files = [stack.enter_context(open_input(path)) for path, _ in found]
+        inputs = [(inspect(f, path), first)
+                  for f, (path, first) in zip(files, found)]
+        for info, _ in inputs:
+            print_warnings(info)
+        parts, warnings = prepare_merge(files, inputs, out, args.overwrite)
+        doomed = (prepare_delete([info for info, _ in inputs], out)
+                  if args.delete_inputs else [])
+        for message in warnings:
+            print(f"warning: {message}", file=sys.stderr)
+        times = merged_times(parts)
+        data_dir = merge_data_dir(out)
+        print(f"merge {len(parts)} file(s) into {out} and {data_dir}: "
+              f"{len(times)} steps, t = {times[0]:g} .. {times[-1]:g}")
+        first_out = 0
+        for part, to_copy in zip(parts, copy_bytes(parts, out)):
+            describe_part(part, first_out, to_copy)
+            first_out += len(part.steps)
+        if args.dry_run:
+            for (info, _), victims in zip(inputs, doomed):
+                print(f"  would delete {info.path} and {len(victims)} "
+                      f"per-step file(s) in {merge_data_dir(info.path)}")
+            print("dry run: nothing written or deleted")
+            return
+        linked, copied, nbytes, error = write_merge(files[-1], parts, out,
+                                                    args.overwrite)
+    if copied:
+        print(f"warning: copied {copied} per-step file(s), "
+              f"{format_size(nbytes)}, as hard linking failed: "
+              f"{error.strerror or error}", file=sys.stderr)
+    print(f"wrote {out} ({format_size(out.stat().st_size)}) and {data_dir}: "
+          f"{linked} file(s) hard linked, {copied} copied")
+    print(f"  rsync -a {shlex.quote(str(out))} {shlex.quote(str(data_dir))} "
+          "HOST:DEST/")
+    if not args.delete_inputs:
+        return
+    # The inputs are closed by now; delete only after a full check of OUT.
+    verify_merge(out, parts)
+    for (info, _), victims in zip(inputs, doomed):
+        deleted, left = delete_input(info, victims)
+        folder = merge_data_dir(info.path)
+        kept = (f"removed {folder}" if left is None else
+                f"kept {folder}, which still holds {left!r}")
+        print(f"deleted {info.path} and {deleted} per-step file(s); {kept}")
+
+
 def on_signal(signum: int, frame) -> None:
     raise Terminated(signum)
 
@@ -389,7 +586,12 @@ def main() -> None:
     for name in ("SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), on_signal)
-    commands = {"info": run_info, "extract": run_extract, "split": run_split}
+    commands = {
+        "info": run_info,
+        "extract": run_extract,
+        "split": run_split,
+        "merge": run_merge,
+    }
     try:
         commands[args.command](args)
     except (VtkhdfError, OSError) as error:
