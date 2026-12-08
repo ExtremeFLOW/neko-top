@@ -340,9 +340,74 @@ def parse_args(argv: list[str] | None = None) -> Namespace:
     return parser.parse_args(arguments)
 
 
+def warn(message: str) -> None:
+    """A warning on stderr, wrapped at 79 columns with indented
+    continuation lines. stdout is flushed first, so that the warning
+    keeps its place in a job log that holds both."""
+    sys.stdout.flush()
+    print(textwrap.fill(f"warning: {message}",
+                        79,
+                        subsequent_indent="  ",
+                        break_long_words=False,
+                        break_on_hyphens=False),
+          file=sys.stderr)
+
+
 def print_warnings(info: FileInfo) -> None:
     for message in info.warnings:
-        print(f"warning: {message}", file=sys.stderr)
+        warn(message)
+
+
+def paragraph(text: str) -> None:
+    """Prose under a heading: indented two spaces, wrapped at 79."""
+    print(textwrap.fill(text,
+                        79,
+                        initial_indent="  ",
+                        subsequent_indent="  ",
+                        break_long_words=False,
+                        break_on_hyphens=False))
+
+
+def item(text: str) -> None:
+    """One entry of a list under a heading: indented two spaces, wrapped at
+    79 with continuation lines indented four."""
+    print(textwrap.fill(text,
+                        79,
+                        initial_indent="  ",
+                        subsequent_indent="    ",
+                        break_long_words=False,
+                        break_on_hyphens=False))
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def step_span(first: int, last: int) -> str:
+    return str(first) if first == last else f"{first}-{last}"
+
+
+def time_span(first: float, last: float) -> str:
+    return f"{first:g}" if first == last else f"{first:g} .. {last:g}"
+
+
+class Table:
+    """Rows indented two spaces under a header, columns two spaces apart
+    and as wide as their widest cell. The widths come from the cells
+    given up front, which may leave out the last column, so that rows can
+    be printed one by one as the work they describe completes."""
+
+    def __init__(self, header: list[str], rows: list[list[str]]):
+        self.widths = [
+            max(len(cell) for cell in column)
+            for column in zip(header, *rows)
+        ]
+        self.print(header)
+
+    def print(self, cells: list[str]) -> None:
+        padded = [cell.ljust(w) for cell, w in zip(cells, self.widths)]
+        padded += cells[len(self.widths):]
+        print(("  " + "  ".join(padded)).rstrip())
 
 
 def describe_rows(row_shape: tuple[int, ...]) -> str:
@@ -364,7 +429,7 @@ def describe_time(info: FileInfo) -> str:
              if strictly_increasing(times) else "NOT strictly increasing")
     if len(finite) < len(times):
         order += f", {len(times) - len(finite)} non-finite"
-    return f"yes: {info.n_steps} steps, {span}, {order}"
+    return f"yes: {plural(info.n_steps, 'step')}, {span}, {order}"
 
 
 def sized(nbytes: int) -> str:
@@ -393,9 +458,9 @@ def print_sizes(f, info: FileInfo) -> None:
         s for s in range(info.n_steps)
         if not bad.intersection(step_files(info, s))
     ]
-    row("step files", (f"{sized(sum(sizes.values()))} in {len(sizes)} "
-                       f"files, {len(complete)} of {info.n_steps} steps "
-                       "complete"))
+    row("step files", (f"{sized(sum(sizes.values()))} in "
+                       f"{plural(len(sizes), 'file')}, {len(complete)} of "
+                       f"{plural(info.n_steps, 'step')} complete"))
     row("total", sized(main + sum(sizes.values())))
     per = [sum(sizes[p] for p in step_files(info, s)) for s in complete]
     if per and min(per) == max(per):
@@ -405,8 +470,8 @@ def print_sizes(f, info: FileInfo) -> None:
                          f"{format_size(round(sum(per) / len(per)))},"))
         row("", f"max {sized(max(per))}")
     if problems:
-        row("missing", (f"{len(problems)} file(s), excluded from the sizes "
-                        "above:"))
+        row("missing", (f"{plural(len(problems), 'file')}, excluded from "
+                        "the sizes above:"))
         for step, path, why in problems[:MAX_MISSING_LISTED]:
             print(f"  step {step}: {path} ({why})")
         if len(problems) > MAX_MISSING_LISTED:
@@ -433,8 +498,10 @@ def run_info(args: Namespace) -> None:
         row("temporal", describe_time(info))
         row("mesh",
             (f"{info.n_points} points, {info.n_cells} cells, "
-             f"{info.n_conn} connectivity ids, {info.n_parts} part(s)"))
+             f"{info.n_conn} connectivity ids, "
+             f"{plural(info.n_parts, 'part')}"))
         row("cell types", type_names or "none")
+        print()
         row("fields", str(len(info.fields)))
         width = max((len(fld.name) for fld in info.fields), default=0)
         for fld in info.fields:
@@ -445,6 +512,7 @@ def run_info(args: Namespace) -> None:
                 storage += f" ({len(fld.names)} mappings)"
             print(f"  {fld.name:<{width}}  {str(fld.dtype):<8} "
                   f"{describe_rows(fld.row_shape):<13} {storage}")
+        print()
         print_sizes(f, info)
 
 
@@ -458,19 +526,35 @@ def run_extract(args: Namespace) -> None:
         if out is None:
             label = step_label(info.n_steps, step)
             out = info.path.parent / f"{info.path.stem}_step_{label}.vtkhdf"
+        print(f"extract step {step} (t = {info.times[step]:g}) of "
+              f"{info.path}: {', '.join(fields)}")
         write_extract(f, info, step, fields, out, args.overwrite)
-    print(f"extracted step {step} (t = {info.times[step]:g}) of "
-          f"{info.path} -> {out} ({format_size(out.stat().st_size)})")
+    print(f"wrote {out} ({format_size(out.stat().st_size)})")
 
 
-def describe_chunk(info: FileInfo, chunk: Chunk, footprint: str) -> None:
+def chunk_cells(info: FileInfo, chunk: Chunk) -> list[str]:
+    """A chunk's row of the split plan, but for its footprint."""
     steps, times = chunk.steps, info.times
-    print(f"{chunk.path.name}  steps {steps[0]}-{steps[-1]} "
-          f"({len(steps)})  t = {times[steps[0]]:g} .. "
-          f"{times[steps[-1]]:g}  footprint {footprint}")
-    source_dir = shlex.quote(f"{info.path.parent}/")
-    print(f"  rsync -a --files-from={shlex.quote(str(chunk.manifest))} "
-          f"{source_dir} HOST:DEST/")
+    return [
+        chunk.path.name,
+        f"{step_span(steps[0], steps[-1])} ({len(steps)})",
+        time_span(times[steps[0]], times[steps[-1]]),
+    ]
+
+
+def describe_manifests(info: FileInfo, chunks: list[Chunk]) -> None:
+    """How to send a chunk with its manifest, printed once after the list
+    of chunks, with the first chunk as the example."""
+    source_dir = f"{info.path.parent}/"
+    print("\nsending a chunk:")
+    paragraph(
+        f"Each chunk has a manifest, {info.path.stem}_steps_<a>-<b>.files, "
+        f"that lists the chunk and the per-step files it needs, relative to "
+        f"{source_dir}. Give it to rsync with {source_dir} as the source, "
+        f"for example:")
+    print(f"\n    rsync -a "
+          f"--files-from={shlex.quote(str(chunks[0].manifest))} "
+          f"{shlex.quote(source_dir)} HOST:DEST/")
 
 
 def run_split(args: Namespace) -> None:
@@ -485,42 +569,55 @@ def run_split(args: Namespace) -> None:
                                          max_size=max_size,
                                          overwrite=args.overwrite)
         for message in warnings:
-            print(f"warning: {message}", file=sys.stderr)
-        print(f"split {info.path}: {info.n_steps} steps into "
-              f"{len(chunks)} chunk(s)")
+            warn(message)
+        print(f"split {info.path}: {plural(info.n_steps, 'step')} into "
+              f"{plural(len(chunks), 'chunk')}\n")
+        cells = [chunk_cells(info, chunk) for chunk in chunks]
         if args.dry_run:
-            for chunk in chunks:
-                describe_chunk(info, chunk,
-                               f"~{format_size(chunk.estimate)} (estimate)")
-            print("dry run: nothing written")
+            table = Table(["chunk", "steps", "time", "estimated footprint"],
+                          cells)
+            for chunk, row in zip(chunks, cells):
+                table.print([*row, f"~{format_size(chunk.estimate)}"])
+            describe_manifests(info, chunks)
+            print("\ndry run: nothing written")
             return
+        table = Table(["chunk", "steps", "time", "footprint"], cells)
         protected = protected_paths(info)
-        for chunk in chunks:
+        for chunk, row in zip(chunks, cells):
             write_chunk(f, info, chunk.steps, chunk.path, args.overwrite,
                         protected)
             write_manifest(chunk.manifest, [chunk.path.name, *chunk.files],
                            args.overwrite)
             footprint = chunk.path.stat().st_size + chunk.source_bytes
-            describe_chunk(info, chunk, format_size(footprint))
+            table.print([*row, format_size(footprint)])
             if max_size is not None and footprint > max_size:
-                print(
-                    f"warning: {chunk.path.name} footprint "
-                    f"{format_size(footprint)} exceeds --max-size "
-                    f"{format_size(max_size)}",
-                    file=sys.stderr)
+                warn(f"{chunk.path.name} footprint {format_size(footprint)} "
+                     f"exceeds --max-size {format_size(max_size)}")
+    describe_manifests(info, chunks)
 
 
-def describe_part(part: MergePart, first_out: int, to_copy: int) -> None:
-    """One line of a merge plan: the output steps a part gives, from
+def part_cells(part: MergePart, first_out: int, to_copy: int) -> list[str]:
+    """A part's row of the merge plan: the output steps it gives, from
     first_out on, where they come from, and whether its per-step files
     will be hard linked or (to_copy bytes of them) copied."""
     steps, times = part.steps, part.info.times
-    how = (f"copy {format_size(to_copy)} (another file system)"
-           if to_copy else "hard link")
-    print(f"  steps {first_out}-{first_out + len(steps) - 1} <- "
-          f"{part.info.path} steps {steps[0]}-{steps[-1]} ({len(steps)} of "
-          f"its {part.info.n_steps}), t = {times[steps[0]]:g} .. "
-          f"{times[steps[-1]]:g}, {how}")
+    return [
+        step_span(first_out, first_out + len(steps) - 1),
+        str(part.info.path),
+        f"{step_span(steps[0], steps[-1])} ({len(steps)} of "
+        f"{part.info.n_steps})",
+        time_span(times[steps[0]], times[steps[-1]]),
+        (f"copy {format_size(to_copy)} (other file system)"
+         if to_copy else "hard link"),
+    ]
+
+
+def describe_shipping(out: Path, data_dir: Path) -> None:
+    print("\nsending the merged output:")
+    paragraph(f"{out.name} needs {data_dir.name}, so send the two together, "
+              "for example:")
+    print(f"\n    rsync -a {shlex.quote(str(out))} "
+          f"{shlex.quote(str(data_dir))} HOST:DEST/")
 
 
 def run_merge(args: Namespace) -> None:
@@ -538,41 +635,55 @@ def run_merge(args: Namespace) -> None:
         doomed = (prepare_delete([info for info, _ in inputs], out)
                   if args.delete_inputs else [])
         for message in warnings:
-            print(f"warning: {message}", file=sys.stderr)
+            warn(message)
         times = merged_times(parts)
         data_dir = merge_data_dir(out)
-        print(f"merge {len(parts)} file(s) into {out} and {data_dir}: "
-              f"{len(times)} steps, t = {times[0]:g} .. {times[-1]:g}")
-        first_out = 0
+        print(f"merge {plural(len(parts), 'file')} into {out}: "
+              f"{plural(len(times), 'step')}, "
+              f"t = {time_span(times[0], times[-1])}\n")
+        cells, first_out = [], 0
         for part, to_copy in zip(parts, copy_bytes(parts, out)):
-            describe_part(part, first_out, to_copy)
+            cells.append(part_cells(part, first_out, to_copy))
             first_out += len(part.steps)
+        table = Table(["merged steps", "from", "input steps", "time",
+                       "per-step files"], cells)
+        for row in cells:
+            table.print(row)
         if args.dry_run:
+            if args.delete_inputs:
+                print("\ninputs to delete:")
             for (info, _), victims in zip(inputs, doomed):
-                print(f"  would delete {info.path} and {len(victims)} "
-                      f"per-step file(s) in {merge_data_dir(info.path)}")
-            print("dry run: nothing written or deleted")
+                item(f"{info.path} and "
+                     f"{plural(len(victims), 'per-step file')} in "
+                     f"{merge_data_dir(info.path)}")
+            describe_shipping(out, data_dir)
+            print("\ndry run: nothing written or deleted")
             return
         linked, copied, nbytes, error = write_merge(files[-1], parts, out,
                                                     args.overwrite)
     if copied:
-        print(f"warning: copied {copied} per-step file(s), "
-              f"{format_size(nbytes)}, as hard linking failed: "
-              f"{error.strerror or error}", file=sys.stderr)
-    print(f"wrote {out} ({format_size(out.stat().st_size)}) and {data_dir}: "
-          f"{linked} file(s) hard linked, {copied} copied")
-    print(f"  rsync -a {shlex.quote(str(out))} {shlex.quote(str(data_dir))} "
-          "HOST:DEST/")
-    if not args.delete_inputs:
-        return
-    # The inputs are closed by now; delete only after a full check of OUT.
-    verify_merge(out, parts)
-    for (info, _), victims in zip(inputs, doomed):
-        deleted, left = delete_input(info, victims)
-        folder = merge_data_dir(info.path)
-        kept = (f"removed {folder}" if left is None else
-                f"kept {folder}, which still holds {left!r}")
-        print(f"deleted {info.path} and {deleted} per-step file(s); {kept}")
+        warn(f"copied {plural(copied, 'per-step file')}, "
+             f"{format_size(nbytes)}, as hard linking failed: "
+             f"{error.strerror or error}")
+    how = ("all hard linked" if not copied else
+           "all copied" if not linked else
+           f"{linked} hard linked and {copied} copied")
+    print(f"\nwrote {out} ({format_size(out.stat().st_size)})")
+    print(f"wrote {data_dir}: {plural(linked + copied, 'per-step file')}, "
+          f"{how}")
+    if args.delete_inputs:
+        # The inputs are closed by now; delete only after a full check of
+        # OUT.
+        verify_merge(out, parts)
+        print("\ndeleted inputs:")
+        for (info, _), victims in zip(inputs, doomed):
+            deleted, left = delete_input(info, victims)
+            folder = merge_data_dir(info.path)
+            kept = (f"removed {folder}" if left is None else
+                    f"kept {folder}, which still holds {left!r}")
+            item(f"{info.path} and {plural(deleted, 'per-step file')}; "
+                 f"{kept}")
+    describe_shipping(out, data_dir)
 
 
 def on_signal(signum: int, frame) -> None:
