@@ -91,8 +91,8 @@ python3 scripts/python/vtkhdf_tools.py split results/field_0.vtkhdf --max-size 4
 
 Each chunk is written next to the input as `field_0_steps_<a>-<b>.vtkhdf`,
 holding steps `a` to `b` with their original times. Next to it,
-`field_0_steps_<a>-<b>.files` lists everything the chunk needs, and the tool
-prints the command that sends one chunk, for example:
+`field_0_steps_<a>-<b>.files` lists everything the chunk needs. After the list
+of chunks, the tool shows how to send one by passing its list to rsync:
 
 ```shell
 rsync -a --files-from=results/field_0_steps_000-049.files results/ HOST:DEST/
