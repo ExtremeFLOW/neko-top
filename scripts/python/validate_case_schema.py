@@ -369,8 +369,8 @@ def load_all(
 
 
 def strip_fortran_json(text: str) -> str:
-    """Reduce text to what json-fortran reads: strip `//`, `!` and `#` line
-    comments outside strings, and trailing commas."""
+    """Reduce text to plain JSON: strip `//` line comments outside strings,
+    and trailing commas."""
     out: list[str] = []
     in_string = False
     i, n = 0, len(text)
@@ -386,7 +386,7 @@ def strip_fortran_json(text: str) -> str:
         elif ch == '"':
             in_string = True
             out.append(ch)
-        elif ch in "!#" or text.startswith("//", i):
+        elif text.startswith("//", i):
             while i < n and text[i] != "\n":
                 i += 1
             continue
@@ -433,21 +433,7 @@ def parse_case(path: Path, strict_syntax: bool = False) -> Any:
     compatible loader, so anything only json5 accepts is an error.
     """
     text = Path(path).read_text(encoding="utf-8")
-    try:
-        data = json5.load(io.StringIO(text), allow_duplicate_keys=False)
-    except ValueError as exc:
-        hint = ""
-        try:
-            parse_fortran_json(text)
-        except ValueError:
-            pass
-        else:
-            hint = (
-                " (json-fortran accepts this file: a '!' or '#' comment is "
-                "not json5 syntax; pass --strict-syntax to check the file "
-                "the way json-fortran reads it)"
-            )
-        raise ValueError(f"{exc}{hint}") from exc
+    data = json5.load(io.StringIO(text), allow_duplicate_keys=False)
     if strict_syntax:
         try:
             parse_fortran_json(text)

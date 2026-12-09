@@ -319,21 +319,9 @@ def test_strict_syntax_accepts_what_json_fortran_reads(neko_dir, tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("comment", ["#", "!"])
-def test_line_comment_message(neko_dir, tmp_path, comment):
-    """json5 rejects `#` and `!` comments; the message says json-fortran
-    would read the file and what to pass to check it that way."""
-    text = GOOD_CASE.read_text()
-    case = write_case(tmp_path, f"{comment} a comment\n{text}")
-    result = run("--neko-schema-dir", neko_dir, case)
-    assert result.returncode == 1
-    assert "json-fortran accepts this file" in result.stdout
-    assert "--strict-syntax" in result.stdout
-
-
 def test_strip_keeps_comment_characters_inside_strings():
-    text = '{"a": "x // y ! z # w", // c\n "b": [1, 2,],}'
-    assert vcs.parse_fortran_json(text) == {"a": "x // y ! z # w", "b": [1, 2]}
+    text = '{"a": "x // y", // c\n "b": [1, 2,],}'
+    assert vcs.parse_fortran_json(text) == {"a": "x // y", "b": [1, 2]}
 
 
 def test_fortran_loader_rejects_nan_and_duplicates():

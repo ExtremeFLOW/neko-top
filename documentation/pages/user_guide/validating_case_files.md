@@ -56,7 +56,7 @@ FAIL examples/passive_scalar/passive_scalar.case
 |---|---|
 | `PATH...` | Case files, or directories searched recursively for `*.case`. At least one is required, except with `--print-dirs`. |
 | `--all-errors` | List every leaf error instead of only the best match. For a key that can be one of several types, the default reports the closest match only; `--all-errors` shows why each alternative failed. |
-| `--strict-syntax` | Also require that the file is accepted by a parser that follows json-fortran. The file is always read as JSON5, which allows more than json-fortran does. A comment started with `!` or `#`, for example, is accepted by json-fortran but is not JSON5 and is reported with a hint to use this option; `--strict-syntax` shows what json-fortran would reject that JSON5 accepts. |
+| `--strict-syntax` | Also require that the file is accepted by a parser that follows json-fortran. The file is always read as JSON5, which allows more than json-fortran does; `--strict-syntax` shows what json-fortran would reject that JSON5 accepts, such as an unquoted key. Comments start with `//` in either mode. |
 | `--neko-schema-dir DIR` | Neko's schema directory, see below. |
 | `--schema-dir DIR` | Neko-TOP's schema directory. By default the schemas next to the script are used (`documentation/schemas` of the source tree, or `schemas` beside the installed script), or `$NEKO_TOP_SCHEMA_DIR` if set. |
 | `--root {neko-top,neko}` | The root schema to validate against; `neko-top` (the default) is the collected Neko-TOP schema, `neko` is Neko's alone. |
