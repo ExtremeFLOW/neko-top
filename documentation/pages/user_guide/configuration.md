@@ -41,6 +41,7 @@ their own options in a nested object named after the type.
 | `max_iterations`      | Maximum number of outer optimization iterations.                       | Integer, `> 0`                     | `100`               |
 | `enable_output`       | Write the convergence log (`optimization_data.csv`) and the simulation output at every iteration. | `.true.` or `.false.` | `.true.`            |
 | `stop_design_change`  | Stop once the maximum design change drops strictly below this value.   | Real, `> 0`                        | machine epsilon     |
+| `tolerance`           | Stop once the KKT infinity-norm residual (`residumax`) drops strictly below this value. Only consulted by the `mma` optimizer (see \ref configuration-solver-steepest-descent-convergence). | Real, `> 0` | `1.0e-3` |
 | `max_runtime`         | Maximum wall-clock runtime, as a duration string (e.g. `1-12:00:00` for one day and twelve hours). Empty disables the limit. | String                | `""` (disabled)     |
 
 Restart and checkpoint keys (`restart_file`, `checkpoint.*`) are likewise read
@@ -50,13 +51,15 @@ the same way by every optimizer; see
 ### The Method of Moving Asymptotes (MMA) {#configuration-solver-mma}
 
 In a case file, MMA is configured in `optimization.solver`, with MMA-specific
-settings under `optimization.solver.mma`.
+settings under `optimization.solver.mma`. The exception is `tolerance`, which
+MMA reads from `optimization.solver` itself.
 
 ```json
 {
   "optimization": {
     "solver": {
       "type": "mma",
+      "tolerance": 1.0e-3,
       "mma": {
         // MMA options go here
       }
@@ -67,6 +70,7 @@ settings under `optimization.solver.mma`.
 
 | Json entry   | Description                                             | Admissible Values     | Default value                                      |
 | ------------ | ------------------------------------------------------- | --------------------- | -------------------------------------------------- |
+| `tolerance`  | Set in `optimization.solver`, not in `optimization.solver.mma`. Tolerance on the KKT residual at which the run stops. | Real                  | `1.0e-3`                                           |
 | `max_iter`   | Maximum number of iterations in the MMA subsolver.      | Integer, `> 0`        | `100`                                              |
 | `epsimin`    | Minimum barrier parameter used by MMA.                  | Real, `> 0`           | `1.0e-9 * sqrt(m + n_global)`                      |
 | `asyinit`    | Initial asymptote distance factor.                      | Real, `> 0`           | `0.2`                                              |
@@ -85,6 +89,11 @@ settings under `optimization.solver.mma`.
 | `auto_scale` | Enable adaptive scaling of constraints each iteration.  | `.true.` or `.false.` | `.false.`                                          |
 
 #### MMA configuration options
+- `tolerance` is the tolerance on the KKT residual: the run stops once the
+  max-norm of the residual is below it; see \ref MMA. It does not loosen the
+  constraint check on the final design, which runs whatever stops the run: a
+  constraint value above zero, however small, or a NaN, stops the run with an
+  error.
 - `subsolver` selects the interior-point variant used inside MMA (`dip`/`pdip`).
 - `backend` selects whether MMA update/KKT operations run on CPU or device
   routines.
@@ -107,6 +116,18 @@ settings under `optimization.solver.mma`.
 - `scale` sets the constraint scaling magnitude.
 - `auto_scale` enables adaptive scaling from the current constraint value at
   each iteration.
+
+\note **`tolerance` is not mesh- or scale-invariant.** MMA's regularization
+terms, its interior-point barrier floor, and `epsimin` are absolute
+constants (see \ref MMA-kkt-convergence "KKT Convergence" for the exact
+terms), so `residumax` for the same physical optimum changes with mesh
+resolution and with how the sensitivities reaching MMA are scaled. For
+example, `project_sensitivity` on a Brinkman design multiplies the
+sensitivity by `avg_B` (`design_brinkman.f90`), the mean nodal volume, which
+shrinks under mesh refinement. A `tolerance` tuned on one mesh or scaling is
+not guaranteed to remain appropriate after either changes; this is accepted
+behaviour, aligned with `topopt_in_petsc`'s own absolute constants, not a
+bug to work around.
 
 ### Steepest descent with move limits {#configuration-solver-steepest-descent}
 

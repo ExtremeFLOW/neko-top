@@ -225,7 +225,7 @@ below for their verification status.
 
 ---
 
-## KKT Convergence
+## KKT Convergence {#MMA-kkt-convergence}
 
 Convergence is evaluated using Karush-Kuhn-Tucker (KKT) conditions:
 
@@ -251,12 +251,6 @@ of
 
 The true bounds \f$ x^{\min}, x^{\max} \f$ are used, not the move limited ones.
 
-For the `dip` subsolver, the device backend also sets `residumax` to
-`residunorm` whenever the latter is NaN: the maximum reductions can
-drop a NaN, while the 2-norm keeps it, so a NaN in the design, the
-sensitivities or the constraint values never reads as convergence. The
-CPU backend does not have this guard.
-
 Since each subproblem is only solved down to the barrier parameter `epsimin`,
 the constraint term does not drop much below \f$ m \f$ times the last barrier
 level, which is the smallest power of ten above `epsimin` (between `epsimin`
@@ -264,6 +258,28 @@ and \f$ 10 \f$ `epsimin`). The tolerance should be set above that.
 
 For the `pdip` subsolver the residual is the full KKT system of the primal-dual
 method (Svanberg).
+
+On both backends and for both subsolvers, `residumax` is set to `residunorm`
+whenever the latter is NaN: the maximum reductions can drop a NaN, while the
+2-norm keeps it, so a NaN in the design, the sensitivities or the constraint
+values never reads as convergence.
+
+Whatever stops the run, the constraint values of the final design are then
+checked exactly, without a tolerance: a value above zero, however small, or a
+NaN, stops the run with an error. A run that stops at `max_iterations` can
+leave an active constraint slightly above zero, and then fails this check.
+
+\note The regularization terms in \f$ p_{0j} \f$/\f$ q_{0j} \f$ (see Convex
+Approximation above), the interior-point barrier floor, and `epsimin` are
+all absolute constants: none of them scale with the mesh or with the
+magnitude of the sensitivities handed to MMA. `residumax`/`residunorm`, and
+so the meaning of `optimization.solver.tolerance`, are therefore not
+invariant under mesh refinement or sensitivity scaling — the same physical
+optimum can report a different residual on a different mesh, or after the
+sensitivities reaching MMA are rescaled. This is a direct consequence of
+matching `topopt_in_petsc`'s absolute constants (see Relation to the
+topopt_in_petsc implementation below); a tolerance tuned for one mesh or
+scaling is not guaranteed to still be appropriate after either changes.
 
 ---
 
