@@ -356,6 +356,102 @@ Compared to a standard primal MMA subsolve:
   - and then performs a **dual ascent on** \f$\lambda\f$
 - DIP is cheaper per iteration
 
+### Safeguard of the dual Newton iteration {#MMA_dip_safeguard}
+
+The `dip` subsolver solves the dual problem by a Newton iteration on the
+multipliers \f$ \lambda \f$, on a sequence of barrier levels
+\f$ \varepsilon = 1, 0.1, 0.01, \dots \f$ down to `epsimin`. Each level runs
+at most `mma.max_iter` iterations and is accepted once the residual of the
+level is below \f$ 0.9 \varepsilon \f$. The safeguard described here acts
+inside the iteration of one level, on both the CPU and the device backend
+(where the Newton loop runs on the host and the scalar multiplier quantities
+are copied to the host when needed).
+
+**Motivation.** Where all design variables sit on their move limits
+\f$ \alpha_j, \beta_j \f$, the part of the dual Hessian that comes from
+\f$ x(\lambda) \f$ vanishes and the Newton step is limited only by the
+fraction-to-boundary rule. The iterates can then enter a limit cycle, so that
+the level ends at `mma.max_iter` with a multiplier that is far from the root;
+this was observed from the start value \f$ \lambda_0 = \max(1, c/2) \f$.
+Without a safeguard that multiplier was used silently, and it moves the whole
+design by the move limit.
+
+**Scalar dual equation.** Let \f$ \Psi(\lambda) \f$ denote the dual function,
+that is the Lagrangian of the previous section minimised over \f$ x, y, z \f$.
+For a single constraint (\f$ m = 1 \f$) the barrier level \f$ \varepsilon \f$
+asks for the root of
+\f[
+  G(\lambda) = \frac{d\Psi}{d\lambda} + \frac{\varepsilon}{\lambda} = 0 ,
+  \qquad \lambda > 0 ,
+\f]
+where \f$ d\Psi/d\lambda \f$ includes the contributions of \f$ y \f$ and
+\f$ z \f$. The dual function is concave, being a minimum over
+functions that are affine in \f$ \lambda \f$, so
+\f$ G' = \Psi'' - \varepsilon / \lambda^2 < 0 \f$: \f$ G \f$ is strictly
+decreasing and has a unique root on each level. The sign of \f$ G \f$ at any
+iterate therefore says on which side of the root that iterate lies. The
+right hand side of the Newton system is \f$ -G(\lambda) \f$, so the Newton
+direction has the sign of \f$ G \f$ and points towards the root.
+
+**Bracket and midpoint replacement.** For each level a bracket
+\f$ [\lambda_{lo}, \lambda_{hi}] \f$ of the root is kept, starting from
+\f$ [0, \infty) \f$ and re-established on every level, since \f$ G \f$
+depends on \f$ \varepsilon \f$. At every iteration, \f$ \lambda \f$ becomes the
+new lower end if \f$ G(\lambda) > 0 \f$ and the new upper end otherwise. A
+Newton trial \f$ \lambda + \Delta\lambda \f$ that falls outside the open
+bracket is replaced by the midpoint
+\f$ (\lambda_{lo} + \lambda_{hi}) / 2 \f$, and the step length is adjusted
+accordingly. Trials inside the bracket are used unchanged, so a well behaved
+Newton iteration is not altered. Since the Newton direction has the sign of
+\f$ G \f$, a trial can leave the bracket only once an upper end is known; the
+replacement is therefore only applied then. It is skipped when the Newton step
+is below the round-off of \f$ \lambda \f$ (the trial equals \f$ \lambda \f$)
+and when round-off in \f$ G \f$ has collapsed the bracket
+(\f$ \lambda_{lo} \ge \lambda_{hi} \f$). If the shortened step would make the
+slack multiplier \f$ \mu \f$ non-positive, its Newton step is set to zero;
+the midpoint lies between \f$ \lambda \f$ and the Newton trial, so this is
+kept only as a guard.
+
+**Forced bisection.** The bracket alone does not help if the iterates cycle or
+creep inside it. Once a level has used more than half of `mma.max_iter`
+iterations without converging, the Newton step is dropped for the rest of that
+level and \f$ \lambda \f$ is bisected instead:
+- while there is no upper end, \f$ \lambda \f$ is doubled (set to
+  \f$ 2 \lambda_{lo} \f$),
+- when \f$ \lambda_{lo} > 0 \f$, it is set to the geometric mean
+  \f$ \sqrt{\lambda_{lo}} \sqrt{\lambda_{hi}} \f$, because the root can lie
+  several decades away from the current value; for a narrow bracket this
+  equals the arithmetic mean to second order,
+- when \f$ \lambda_{lo} = 0 \f$, it is set to \f$ \lambda_{hi} / 2 \f$.
+
+In these iterations the slack multiplier is reset to its central path value,
+\f$ \mu = \varepsilon / \lambda \f$, because the Newton step for \f$ \mu \f$
+belongs to a different step in \f$ \lambda \f$. This makes the
+complementarity residual zero and leaves \f$ G(\lambda) \f$ as the residual
+that the bisection drives to zero. Levels that converge within half of
+`mma.max_iter` are not affected.
+
+**Warning for unconverged levels.** After each level, the level counts as
+unconverged if its residual is not at most \f$ 0.9 \varepsilon \f$, which
+includes a NaN residual. Once the subsolve has finished, if any level was
+unconverged a single warning is written to the log,
+`MMA dip: <n> eps levels at max_iter, res <r>, max lambda <l>`, with the
+number of such levels, and the residual and the largest multiplier of the
+last of them. The solver does not stop: the iteration continues with the
+current multiplier, and the next barrier level starts from it.
+
+**Scope.** The bracket, the midpoint replacement and the forced bisection
+exist only for a single constraint, as no scalar bracket exists for
+\f$ m > 1 \f$. For \f$ m > 1 \f$ the iteration is the plain Newton iteration,
+and only the warning applies. A warning for such a problem means that the
+multipliers used for the design update may not be a root of the dual equation.
+
+**Cost.** Bisection gains one binary digit of \f$ \lambda \f$ per iteration, so
+it is far slower than a converging Newton iteration. It is reached only after
+half of `mma.max_iter` iterations of a level, and the geometric mean reduces
+the number of iterations spent on locating the decade of the root. If a
+bisected level still ends at `mma.max_iter`, the warning above is issued.
+
 ### Relation to the topopt_in_petsc implementation
 
 The `dip` subsolver follows `MMA.cc` in the topopt_in_petsc code by Aage
