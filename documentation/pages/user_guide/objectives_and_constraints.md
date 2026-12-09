@@ -118,6 +118,7 @@ For example,
 ```json
 {
     "type": "scalar_mixing",
+    "phi_ref": 0.5,
     "weight": 1.0,
     "start_time": 2.5,
     "end_time": 6.0
@@ -237,7 +238,7 @@ and has the following input parameters:
 |------|--------------|-------------------|---------------|
 | `weight`| The weight used in the objective. | Real | `1.0` |
 | `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String | `""`|
-| `target_concentration` | \f$\phi_\text{ref}\f$ in the above equation. | Real | `0.5`|
+| `phi_ref` | \f$\phi_\text{ref}\f$ in the above equation. | Real | - |
 | `name`| The name that will appear in `objective_data.csv` | String | `Scalar Mixing`|
 | `start_time` | Start of the active time window for unsteady accumulation. | Real | `0.0` |
 | `end_time` | End of the active time window for unsteady accumulation. | Real | `+\infty` |
