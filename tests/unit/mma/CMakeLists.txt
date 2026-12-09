@@ -14,11 +14,13 @@
 # ranks must match the same solve spread over both, for both subsolvers and
 # both backends. It needs two ranks on every backend, for the same reason.
 #
-# mma_dip_bisection: the dual subsolver for a single constraint must converge
-# on a subproblem on which the plain Newton iteration on the multiplier cycles
-# between two plateaus of the dual derivative, and must log an epsilon level
-# that ends unconverged. The design variables are spread over two ranks, so
-# it is registered here like the other two-rank tests.
+# mma_dip_bisection: with the option dip_bisection, the dual subsolver for a
+# single constraint must converge on a subproblem on which the plain Newton
+# iteration on the multiplier cycles between two plateaus of the dual
+# derivative, and must log an epsilon level that ends unconverged. The option
+# must be off by default, and an error with pdip or more than one constraint.
+# The design variables are spread over two ranks, so it is registered here
+# like the other two-rank tests.
 #
 # mma_checkpoint_cpu_backend: saving an HDF5 checkpoint of a cpu-backend MMA
 # must not change its state, which on a device build lives only on the host.

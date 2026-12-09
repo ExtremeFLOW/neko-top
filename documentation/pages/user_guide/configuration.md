@@ -75,6 +75,7 @@ settings under `optimization.solver.mma`.
 | `move_limit` | Per-iteration move cap around current design variables. | Real                  | `0.2`                                              |
 | `backend`    | MMA execution backend.                                  | `"cpu"` or `"device"` | `"cpu"` (or `"device"` when `NEKO_BCKND_DEVICE=1`) |
 | `subsolver`  | Interior-point variant used in MMA subproblems.         | `"dip"` or `"pdip"`   | `"dip"`                                            |
+| `dip_bisection` | Bracket and bisection safeguard of `dip`, for `dip` with one constraint only. | `true` or `false` | `false`                               |
 | `xmin`       | Global lower bound applied to all design variables.     | Real                  | `0.0`                                              |
 | `xmax`       | Global upper bound applied to all design variables.     | Real                  | `1.0`                                              |
 | `a0`         | MMA scalar coefficient \f$a_0\f$.                       | Real                  | `1.0`                                              |
@@ -86,6 +87,9 @@ settings under `optimization.solver.mma`.
 
 #### MMA configuration options
 - `subsolver` selects the interior-point variant used inside MMA (`dip`/`pdip`).
+- `dip_bisection` enables the safeguard of the `dip` dual iteration described
+  in @ref MMA_dip_safeguard. It is an error with `pdip` or with more than one
+  constraint.
 - `backend` selects whether MMA update/KKT operations run on CPU or device
   routines.
 

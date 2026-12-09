@@ -285,6 +285,7 @@ The implementation is encapsulated in the `mma_t` type and includes the followin
 | `mma.d` | MMA param | `0.0` |
 | `mma.backend` | `cpu` or `device` | auto based on Neko backend |
 | `mma.subsolver` | Subsolver type | `dip` |
+| `mma.dip_bisection` | Safeguard the dual Newton iteration of `dip` by a bracket and bisection, see @ref MMA_dip_safeguard. Requires the subsolver `dip` and a single constraint; anything else is an error at setup | `false` |
 | `mma.scale` | Scaling factor applied to constraint functions \( f_i \) and their sensitivities. This does **not** affect the objective function \( f_0 \). It is used to improve numerical conditioning when constraint magnitudes and sensitivities differ significantly from those of the objective function. | `1.0` |
 | `mma.auto_scale` | If `true`, sensitivity and function values for the constraint \f$ f_i \f$ are scaled at each iteration with a different value such that we get \f$ f_1(x_k)= \f$`mma.scale`. This would be an adaptive scaling based on the value of the first constraint. | `false` |
 
@@ -357,6 +358,12 @@ Compared to a standard primal MMA subsolve:
 - DIP is cheaper per iteration
 
 ### Safeguard of the dual Newton iteration {#MMA_dip_safeguard}
+
+The safeguard is opt-in, through `mma.dip_bisection = true`. By default the
+`dip` subsolver runs the original dual iteration, without the bracket, the
+midpoint replacement and the forced bisection described below; only the
+warning for unconverged levels is always issued. The option is a setup error
+with the subsolver `pdip` and with more than one constraint (\f$ m > 1 \f$).
 
 The `dip` subsolver solves the dual problem by a Newton iteration on the
 multipliers \f$ \lambda \f$, on a sequence of barrier levels
@@ -442,9 +449,11 @@ current multiplier, and the next barrier level starts from it.
 
 **Scope.** The bracket, the midpoint replacement and the forced bisection
 exist only for a single constraint, as no scalar bracket exists for
-\f$ m > 1 \f$. For \f$ m > 1 \f$ the iteration is the plain Newton iteration,
-and only the warning applies. A warning for such a problem means that the
-multipliers used for the design update may not be a root of the dual equation.
+\f$ m > 1 \f$, which is why `mma.dip_bisection` is an error there. For
+\f$ m > 1 \f$, and with the option off, the iteration is the plain Newton
+iteration, and only the warning applies. A warning for such a problem means
+that the multipliers used for the design update may not be a root of the dual
+equation.
 
 **Cost.** Bisection gains one binary digit of \f$ \lambda \f$ per iteration, so
 it is far slower than a converging Newton iteration. It is reached only after
