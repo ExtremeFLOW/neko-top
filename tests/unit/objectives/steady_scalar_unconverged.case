@@ -18,6 +18,7 @@
             "scheme": "pnpn",
             "Re": 5.0,
             "output_control": "never",
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [
@@ -70,6 +71,7 @@
             "enabled": true,
             "Pe": 100.0,
             "output_control": "never",
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {
