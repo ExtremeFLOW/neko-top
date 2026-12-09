@@ -65,31 +65,33 @@ settings under `optimization.solver.mma`.
 }
 ```
 
-| Json entry   | Description                                             | Admissible Values     | Default value                                      |
-| ------------ | ------------------------------------------------------- | --------------------- | -------------------------------------------------- |
-| `max_iter`   | Maximum number of iterations in the MMA subsolver.      | Integer, `> 0`        | `100`                                              |
-| `epsimin`    | Minimum barrier parameter used by MMA.                  | Real, `> 0`           | `1.0e-9 * sqrt(m + n_global)`                      |
-| `asyinit`    | Initial asymptote distance factor.                      | Real, `> 0`           | `0.2`                                              |
-| `asyincr`    | Asymptote increase factor.                              | Real, `> 0`           | `1.05`                                             |
-| `asydecr`    | Asymptote decrease factor.                              | Real, `> 0`           | `0.65`                                             |
-| `move_limit` | Per-iteration move cap around current design variables. | Real                  | `0.2`                                              |
-| `backend`    | MMA execution backend.                                  | `"cpu"` or `"device"` | `"cpu"` (or `"device"` when `NEKO_BCKND_DEVICE=1`) |
-| `subsolver`  | Interior-point variant used in MMA subproblems.         | `"dip"` or `"pdip"`   | `"dip"`                                            |
-| `dip_bisection` | Bracket and bisection safeguard of `dip`, for `dip` with one constraint only. | `true` or `false` | `false`                               |
-| `xmin`       | Global lower bound applied to all design variables.     | Real                  | `0.0`                                              |
-| `xmax`       | Global upper bound applied to all design variables.     | Real                  | `1.0`                                              |
-| `a0`         | MMA scalar coefficient \f$a_0\f$.                       | Real                  | `1.0`                                              |
-| `a`          | MMA vector coefficient \f$a_i\f$ (applied uniformly).   | Real                  | `0.0`                                              |
-| `c`          | MMA vector coefficient \f$c_i\f$ (applied uniformly).   | Real                  | `1000.0`                                           |
-| `d`          | MMA vector coefficient \f$d_i\f$ (applied uniformly).   | Real                  | `0.0`                                              |
-| `scale`      | Constraint scaling target value.                        | Real, `> 0`           | `1.0`                                              |
-| `auto_scale` | Enable adaptive scaling of constraints each iteration.  | `.true.` or `.false.` | `.false.`                                          |
+| Json entry      | Description                                             | Admissible Values     | Default value                                      |
+| --------------- | ------------------------------------------------------- | --------------------- | -------------------------------------------------- |
+| `max_iter`      | Maximum number of iterations in the MMA subsolver.      | Integer, `> 0`        | `100`                                              |
+| `epsimin`       | Minimum barrier parameter used by MMA.                  | Real, `> 0`           | `1.0e-9 * sqrt(m + n_global)`                      |
+| `asyinit`       | Initial asymptote distance factor.                      | Real, `> 0`           | `0.2`                                              |
+| `asyincr`       | Asymptote increase factor.                              | Real, `> 0`           | `1.05`                                             |
+| `asydecr`       | Asymptote decrease factor.                              | Real, `> 0`           | `0.65`                                             |
+| `move_limit`    | Per-iteration move cap around current design variables. | Real                  | `0.2`                                              |
+| `backend`       | MMA execution backend.                                  | `"cpu"` or `"device"` | `"cpu"` (or `"device"` when `NEKO_BCKND_DEVICE=1`) |
+| `subsolver`     | Interior-point variant used in MMA subproblems.         | `"dip"` or `"pdip"`   | `"dip"`                                            |
+| `dip_bisection` | Bracket and bisection safeguard of the `dip` subsolver. | `true` or `false`     | `false`                                            |
+| `xmin`          | Global lower bound applied to all design variables.     | Real                  | `0.0`                                              |
+| `xmax`          | Global upper bound applied to all design variables.     | Real                  | `1.0`                                              |
+| `a0`            | MMA scalar coefficient \f$a_0\f$.                       | Real                  | `1.0`                                              |
+| `a`             | MMA vector coefficient \f$a_i\f$ (applied uniformly).   | Real                  | `0.0`                                              |
+| `c`             | MMA vector coefficient \f$c_i\f$ (applied uniformly).   | Real                  | `1000.0`                                           |
+| `d`             | MMA vector coefficient \f$d_i\f$ (applied uniformly).   | Real                  | `0.0`                                              |
+| `scale`         | Constraint scaling target value.                        | Real, `> 0`           | `1.0`                                              |
+| `auto_scale`    | Enable adaptive scaling of constraints each iteration.  | `.true.` or `.false.` | `.false.`                                          |
 
 #### MMA configuration options
 - `subsolver` selects the interior-point variant used inside MMA (`dip`/`pdip`).
 - `dip_bisection` enables the safeguard of the `dip` dual iteration described
-  in @ref MMA_dip_safeguard. It is an error with `pdip` or with more than one
-  constraint.
+  in @ref MMA_dip_safeguard. It requires the subsolver `dip` and a single
+  constraint, and is an error otherwise. It is not stored in the checkpoint
+  but read from the case file on restart, so it can be switched on at a
+  restart after the log has shown an `MMA dip:` warning.
 - `backend` selects whether MMA update/KKT operations run on CPU or device
   routines.
 

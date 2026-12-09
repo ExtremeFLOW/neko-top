@@ -32,6 +32,7 @@ module mma_dip_bisection
   use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
   use utils, only: throw_error, default_throw_error
   use logger, only: neko_log
+  use json_module, only: json_file
 
   implicit none
 
@@ -173,6 +174,32 @@ contains
 
   end subroutine bisection_off_by_default
 
+  !> The same through the case file: the option is off without the key and
+  !! on with the key set to true.
+  @test(npes=[2])
+  subroutine bisection_off_by_default_json(this)
+    class(test_mma_dip_bisection_case), intent(inout) :: this
+    integer :: off_before, on_before, off_default, on_default, on_set
+
+    off_before = count_marker('dip_bisect F')
+    on_before = count_marker('dip_bisect T')
+
+    call init_json(this, '{"mma": {}}')
+    off_default = count_marker('dip_bisect F')
+    on_default = count_marker('dip_bisect T')
+
+    call init_json(this, '{"mma": {"dip_bisection": true}}')
+    on_set = count_marker('dip_bisect T')
+
+    if (pe_rank .eq. 0) then
+       @assertTrue(off_before .ge. 0, message = "log file not readable")
+       @assertEqual(off_before + 1, off_default, message = "off without key")
+       @assertEqual(on_before, on_default, message = "not on without key")
+       @assertEqual(on_default + 1, on_set, message = "on with the key")
+    end if
+
+  end subroutine bisection_off_by_default_json
+
   !> The option with the subsolver pdip is an error, and pdip without it is
   !! not.
   @test(npes=[2])
@@ -220,6 +247,32 @@ contains
     n_errors = n_errors + 1
 
   end subroutine count_error
+
+  !> Initialise and free an MMA object with one constraint from the MMA
+  !! block of a case file, without a solve.
+  !! @param this The test case, owning the MMA objects.
+  !! @param case_text The case file, holding the MMA block.
+  subroutine init_json(this, case_text)
+    class(test_mma_dip_bisection_case), intent(inout) :: this
+    character(len=*), intent(in) :: case_text
+    type(json_file) :: json
+    real(kind=rp) :: scale
+    logical :: auto_scale
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call this%x%init(n)
+    this%x%x = x0
+    call this%x%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call json%load_from_string(case_text)
+
+    call this%mma%init_from_json(this%x, n, 1, json, scale, auto_scale)
+
+    call this%mma%free()
+    call this%x%free()
+    call json%destroy()
+
+  end subroutine init_json
 
   !> Initialise and free an MMA object on the cpu backend, without a solve.
   !! @param this The test case, owning the MMA objects.
