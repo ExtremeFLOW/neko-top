@@ -57,6 +57,7 @@
             "rho": 1.0,
             // Stokes flow, as in the paper; also applies to the adjoint.
             "advection": false,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
