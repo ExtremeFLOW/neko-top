@@ -122,6 +122,7 @@ contains
   end subroutine steady_simcomp_allocate
 
   !> Constructor from json.
+  !! @param this The steady simulation component.
   !! @param json The JSON object describing the component.
   !! @param case The case the component belongs to.
   subroutine steady_simcomp_init_from_json(this, json, case)
@@ -150,6 +151,7 @@ contains
   end subroutine steady_simcomp_init_from_json
 
   !> Actual constructor.
+  !! @param this The steady simulation component.
   !! @param tol The tolerance on the normed increments.
   !! @param log_frequency The number of time steps between logged rows.
   !! @param output_filename The file the convergence data are written to, by
