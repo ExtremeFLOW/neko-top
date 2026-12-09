@@ -66,6 +66,10 @@ the length of the run, so **a windowed objective does not change when the run
 is made longer**: an objective windowed to \f$[2.5, 6.0]\f$ reports the same
 value whether the simulation stops at \f$t = 6\f$ or continues to \f$t = 20\f$.
 
+The sample after the \f$n\f$-th timestep is taken at \f$t_0 + n \Delta t\f$,
+counted from the time \f$t_0\f$ the run starts from, rather than at a time
+summed step by step, whose round-off grows with the length of the run.
+
 A window that never overlaps the simulated interval accumulates nothing. The
 objective then reports zero and a warning is written to the log.
 
@@ -114,6 +118,7 @@ For example,
 ```json
 {
     "type": "scalar_mixing",
+    "phi_ref": 0.5,
     "weight": 1.0,
     "start_time": 2.5,
     "end_time": 6.0
@@ -233,7 +238,7 @@ and has the following input parameters:
 |------|--------------|-------------------|---------------|
 | `weight`| The weight used in the objective. | Real | `1.0` |
 | `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String | `""`|
-| `target_concentration` | \f$\phi_\text{ref}\f$ in the above equation. | Real | `0.5`|
+| `phi_ref` | \f$\phi_\text{ref}\f$ in the above equation. | Real | - |
 | `name`| The name that will appear in `objective_data.csv` | String | `Scalar Mixing`|
 | `start_time` | Start of the active time window for unsteady accumulation. | Real | `0.0` |
 | `end_time` | End of the active time window for unsteady accumulation. | Real | `+\infty` |
