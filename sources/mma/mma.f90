@@ -357,7 +357,33 @@ contains
     this%is_updated = .false.
   end subroutine mma_free
 
-  !> Initialize the mma object based on the attributes from the json file
+  !> Initialize the mma object from its components
+  !! @param this The mma object.
+  !! @param x The initial design variables, stored as the two previous
+  !! iterates.
+  !! @param n Number of design variables on this rank.
+  !! @param m Number of constraints.
+  !! @param a0 MMA parameter \f$ a_0 \f$, the coefficient of z in the
+  !! objective of the subproblem.
+  !! @param a MMA parameters \f$ a_i \f$, of size m, the coefficients of z
+  !! in the constraints.
+  !! @param c MMA parameters \f$ c_i \f$, of size m, the linear penalties
+  !! on y.
+  !! @param d MMA parameters \f$ d_i \f$, of size m, the quadratic
+  !! penalties on y.
+  !! @param xmin Lower bounds of the design variables, of size n.
+  !! @param xmax Upper bounds of the design variables, of size n.
+  !! @param max_iter Max iterations for the subproblem (default 100).
+  !! @param epsimin Smallest barrier parameter of the subsolvers, must be
+  !! positive (default 1e-9 * sqrt(m + n_global)).
+  !! @param asyinit Initial asymptote distance (default 0.2).
+  !! @param asyincr Asymptote expansion (default 1.05).
+  !! @param asydecr Asymptote contraction (default 0.65).
+  !! @param bcknd Backend, "cpu" or "device" (default "cpu" on a host
+  !! build, "device" on a device build).
+  !! @param subsolver Subsolver type (default "dip").
+  !! @param move_limit Move limit for updating the design variables
+  !! (default 0.2).
   !! @param dip_bisection Bracket and bisection safeguard in the dip
   !! subsolver, for a single constraint only (default false).
   subroutine mma_init_from_components(this, x, n, m, a0, a, c, d, xmin, xmax, &
