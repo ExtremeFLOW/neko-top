@@ -826,6 +826,9 @@ contains
 
   !> solve the subproblem defined by this%pij, this%qij, etc. using dual
   !! interior point method
+  !! @note For a single constraint the Newton iteration on the multiplier is
+  !! safeguarded by a bracket and bisection, and an epsilon level that ends
+  !! at max_iter is reported in the log, see @ref MMA_dip_safeguard.
   subroutine mma_subsolve_dip_device(this, designx_d)
     class(mma_t), intent(inout) :: this
     type(c_ptr), intent(in) :: designx_d
@@ -847,12 +850,11 @@ contains
 
     real(kind=rp) :: minimal_epsilon
 
-    ! Sign bracket [lambda_lo, lambda_hi] of the root of the dual derivative
-    ! (single constraint only), see the safeguard in the Newton loop
+    ! Bracket of the dual root (m = 1 only), see MMA_dip_safeguard
     real(kind=rp) :: lambda_lo, lambda_hi, lambda_trial
     logical :: has_upper, bisect_now
 
-    ! Bookkeeping of epsilon levels which end at max_iter unconverged
+    ! Epsilon levels that end at max_iter unconverged
     integer :: n_unconverged
     real(kind=rp) :: last_residual, last_lambda
 
@@ -948,8 +950,7 @@ contains
          call device_mma_dipsolvesub1(x%x_d, pjlambda%x_d, qjlambda%x_d, &
               low%x_d, upp%x_d, alpha%x_d, beta%x_d, this%n)
 
-         ! The bracketed function depends on epsi, so the bracket is
-         ! re-established on every epsilon level.
+         ! Reset the bracket on every epsilon level
          lambda_lo = 0.0_rp
          lambda_hi = huge(1.0_rp)
          has_upper = .false.
@@ -989,13 +990,7 @@ contains
             call device_add2(gradlambda%x_d, dummy_m%x_d, this%m)
             call device_cmult(gradlambda%x_d, -1.0_rp, this%m)
 
-            ! Safeguard for a single constraint. The right hand side is
-            ! -G(λ) with G(λ) = dΨ/dλ + epsi / λ, the derivative of the
-            ! barrier dual Ψ(λ) + epsi log(λ). G includes the y and z terms
-            ! and decreases strictly in λ, so its sign at the current λ
-            ! tightens a bracket of the root of this epsilon level.
-            ! For m > 1 no scalar bracket exists and the plain Newton
-            ! iteration below is kept unchanged.
+            ! Tighten the bracket of the root (m = 1), gradlambda = -G(λ)
             if (this%m .eq. 1) then
                call device_memcpy(gradlambda%x, gradlambda%x_d, this%m, &
                     DEVICE_TO_HOST, sync = .false.)
@@ -1076,27 +1071,14 @@ contains
                  this%m)])
             steg = 1.0_rp / steg
 
-            ! Where all design variables sit on their bounds the x part of
-            ! the Hessian vanishes and the undamped Newton iterates can
-            ! cycle. A Newton trial that leaves the bracket is therefore
-            ! replaced by the bracket midpoint; trials inside it are kept.
-            ! The Newton direction has the sign of G, so a trial can only
-            ! leave the bracket once an upper bound is known. The
-            ! safeguard is skipped for a step below the round-off of λ
-            ! and for a bracket that round-off in G has collapsed.
-            ! lambda%x already holds the current λ on the host.
+            ! Safeguarded step in λ (m = 1), see MMA_dip_safeguard
             bisect_now = .false.
             if (this%m .eq. 1) then
                call device_memcpy(dlambda%x, dlambda%x_d, this%m, &
                     DEVICE_TO_HOST, sync = .true.)
                lambda_trial = lambda%x(1) + steg * dlambda%x(1)
                if (2 * iter .gt. this%max_iter) then
-                  ! Progress safeguard: this level has used half of
-                  ! max_iter without converging (creeping or cycling
-                  ! inside the bracket), so bisect for the rest of it.
-                  ! The root may lie decades away from λ, hence the
-                  ! geometric mean once λ_lo > 0; it equals the
-                  ! arithmetic one to second order for a narrow bracket.
+                  ! Past half of max_iter: bisect the bracket
                   bisect_now = .true.
                   if (.not. has_upper) then
                      lambda_trial = 2.0_rp * lambda_lo
@@ -1108,15 +1090,12 @@ contains
                else if (has_upper .and. lambda_lo .lt. lambda_hi .and. &
                     (lambda_trial .lt. lambda%x(1) .or. &
                     lambda_trial .gt. lambda%x(1))) then
-                  ! The test that the trial differs from λ is deliberately
-                  ! exact, written with .lt./.gt. to avoid -Wcompare-reals.
+                  ! Exact test on purpose (.lt./.gt. avoids -Wcompare-reals)
                   if (.not. (lambda_trial .gt. lambda_lo .and. &
                        lambda_trial .lt. lambda_hi)) then
                      lambda_trial = 0.5_rp * (lambda_lo + lambda_hi)
                      steg = (lambda_trial - lambda%x(1)) / dlambda%x(1)
-                     ! The midpoint lies between λ and the Newton trial,
-                     ! so the step is shorter than the fraction to the
-                     ! boundary and μ stays positive; kept as a guard.
+                     ! Guard: keep μ positive
                      call device_memcpy(dmu%x, dmu%x_d, this%m, &
                           DEVICE_TO_HOST, sync = .false.)
                      call device_memcpy(mu%x, mu%x_d, this%m, &
@@ -1129,10 +1108,7 @@ contains
             end if
 
             if (bisect_now) then
-               ! The Newton step for μ belongs to a different step in λ.
-               ! Take the central path value instead: it is positive, makes
-               ! the complementarity residual zero and leaves G(λ) as the
-               ! residual, which the bisection drives to zero.
+               ! Bisection: μ on the central path
                call device_cfill(lambda%x_d, lambda_trial, this%m)
                call device_cfill(mu%x_d, epsi / lambda_trial, this%m)
             else
@@ -1202,8 +1178,7 @@ contains
          end do
        end associate
 
-       ! The level is unconverged if it ran out of iterations (or the
-       ! residual is NaN)
+       ! Count the level if unconverged (a NaN residual included)
        if (.not. (residumax .le. 0.9_rp * epsi)) then
           n_unconverged = n_unconverged + 1
           last_residual = residumax
@@ -1216,7 +1191,7 @@ contains
     end do outer
 
     if (n_unconverged .gt. 0) then
-       ! The log buffer holds 79 characters, hence the terse message
+       ! Warn once per subsolve (log buffer: 79 characters)
        write(log_buf, '(A,I0,A,ES10.2E3,A,ES12.4E3)') 'MMA dip: ', &
             n_unconverged, ' eps levels at max_iter, res ', last_residual, &
             ', max lambda ', last_lambda
