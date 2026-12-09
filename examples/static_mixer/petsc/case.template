@@ -27,6 +27,7 @@
             "output_control": "simulationtime",
             "output_value": 4e-2,
             "output_format": "vtkhdf",
+            "strict_convergence": true,
             "pressure_solver": {
                 "type": "gmres",
                 "preconditioner": { "type": "hsmg" },
@@ -88,6 +89,7 @@
             "name": "temperature",
             "enabled": true,
             "Pe": 1000.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {
