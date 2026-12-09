@@ -1196,24 +1196,25 @@ contains
     class(base_functional_t), intent(in) :: functional
     integer, parameter :: min_width = 256
     integer, parameter :: suffix_len = 32
-    character(len=:), allocatable :: headers(:)
     integer :: j, n, width
 
     n = functional%get_log_size()
     if (n .lt. 1) return
 
     width = max(min_width, len(functional%get_name()) + suffix_len)
-    allocate(character(len=width) :: headers(n))
-    call functional%get_log_headers(headers)
+    block
+      character(len=width) :: headers(n)
 
-    do j = 1, n
-       if (len_trim(headers(j)) .eq. width) then
-          call neko_log%warning("Log header may be truncated: " // headers(j))
-       end if
-       buff = buff // ", " // trim(headers(j))
-    end do
+      call functional%get_log_headers(headers)
 
-    deallocate(headers)
+      do j = 1, n
+         if (len_trim(headers(j)) .eq. width) then
+            call neko_log%warning("Log header may be truncated: " // &
+                 headers(j))
+         end if
+         buff = buff // ", " // trim(headers(j))
+      end do
+    end block
   end subroutine problem_append_log_headers
 
   !> Return the base log size (excluding iter and optimizer extras).
