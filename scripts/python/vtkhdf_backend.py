@@ -12,10 +12,15 @@ the originals:
   ndim and repr() make HDF5 open every per-step file. Only its dtype,
   is_virtual and creation property list are used, and step data is read
   from the source file directly;
-- bulk data only moves through copy_rows(), whose buffer is at most
-  BLOCK_BYTES; metadata reads are O(NSteps + number of parts);
+- bulk data is only read through copy_rows() and same_rows(), whose
+  buffers total at most BLOCK_BYTES, or copied whole by shutil.copy2
+  where a merge cannot hard link a per-step file; metadata reads are
+  O(NSteps + number of parts);
 - a split chunk copies only the mesh: its point data are virtual datasets
-  referencing the original per-step files, so it moves no field data.
+  referencing the original per-step files, so it moves no field data;
+- a merged file gets a per-step directory of its own, laid out as Neko
+  writes one, whose files are hard links to the originals (copies only
+  where the file system refuses a link) and are never opened for writing.
 """
 
 import contextlib
@@ -24,9 +29,10 @@ import math
 import os
 import re
 import secrets
+import shutil
 import stat
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -51,6 +57,10 @@ CHUNK_OVERHEAD = 1024**2
 """Fixed allowance for a chunk's HDF5 metadata in size estimates."""
 MAPPING_OVERHEAD = 256
 """Allowance per step and field for a VDS mapping (about 90 B)."""
+RESTART_NAME = re.compile(r"(.+)_([0-9]+)\.vtkhdf")
+"""Neko's name for the output of a run (re)started at global step N."""
+STEP_FILE = re.compile(r"[0-9]+\.h5")
+"""Name of a per-step file in a <name>.data directory."""
 
 StepSources = tuple[int, list[Path], int]
 """(step, distinct source files, their total bytes)."""
@@ -99,9 +109,9 @@ class FileInfo:
     """Validated metadata of an input file.
 
     A non-temporal file has n_steps == 1 and times None. part_counts maps
-    each NumberOf* dataset name to its P per-part entries. derived_from is
-    the file named by a chunk's or extract's source_file attribute,
-    resolved next to it, or None.
+    each NumberOf* dataset name to its P per-part entries. derived_from
+    holds the files named by a chunk's or extract's source_file attribute
+    or a merged file's source_files, resolved next to it.
     """
     path: Path
     vtk_type: str
@@ -116,7 +126,7 @@ class FileInfo:
     part_counts: dict[str, np.ndarray]
     fields: list[FieldInfo]
     warnings: list[str]
-    derived_from: Path | None = None
+    derived_from: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -243,10 +253,13 @@ def inspect(f: h5py.File, path: Path) -> FileInfo:
                         "relative VDS sources against it first, this tool "
                         "against the input's directory")
 
-    origin = f.attrs.get("source_file")
-    derived_from = None
-    if isinstance(origin, (bytes, str)) and origin:
-        derived_from = path.parent / os.fsdecode(origin)
+    origins = [f.attrs.get("source_file")]
+    many = f.attrs.get("source_files")
+    if isinstance(many, np.ndarray) and many.ndim == 1:
+        origins.extend(many.tolist())
+    derived_from = tuple(
+        path.parent / os.fsdecode(origin) for origin in origins
+        if isinstance(origin, (bytes, str)) and origin)
     return FileInfo(path, vtk_type, version, temporal, n_steps, times, n_parts,
                     n_points, n_cells, n_conn, part_counts, fields, warnings,
                     derived_from)
@@ -778,6 +791,393 @@ def prepare_split(f: h5py.File,
 
 
 # --------------------------------------------------------------------------
+# Merge planning
+
+
+@dataclass(frozen=True)
+class MergePart:
+    """One input of a merge.
+
+    first is the global step of its step 0, from its name
+    <stem>_<first>.vtkhdf; steps are its own steps the output takes, and
+    files their per-step files, one per step (set by prepare_merge).
+    """
+    info: FileInfo
+    first: int
+    steps: range
+    files: tuple[Path, ...] = ()
+
+
+def restart_name(path: Path) -> tuple[str, int] | None:
+    """(stem, first global step) of a file named <stem>_<N>.vtkhdf, as
+    Neko names the output of a run started or restarted at step N; None
+    for any other name."""
+    match = RESTART_NAME.fullmatch(path.name)
+    return (match[1], int(match[2])) if match else None
+
+
+def merge_inputs(args: list[Path]) -> list[tuple[Path, int]]:
+    """Resolve merge's FILE arguments to (file, first global step), ordered
+    by first step.
+
+    Files named <stem>_<N>.vtkhdf are taken as given. A single argument not
+    so named is a pattern: <dir>/<stem>, with or without .vtkhdf, stands
+    for every <dir>/<stem>_<N>.vtkhdf. Two files with the same N are an
+    error, as neither is the later restart.
+    """
+    if len(args) == 1 and restart_name(args[0]) is None:
+        found = find_restarts(args[0])
+    else:
+        found = []
+        for path in args:
+            parsed = restart_name(path)
+            if parsed is None:
+                raise VtkhdfError(f"{path} is not named <stem>_<step>.vtkhdf, "
+                                  "so its first step is unknown")
+            found.append((path, parsed[1]))
+    found.sort(key=lambda item: item[1])
+    for (a, n), (b, m) in zip(found, found[1:]):
+        if n == m:
+            raise VtkhdfError(f"{a} and {b} both start at step {n}")
+    return found
+
+
+def find_restarts(pattern: Path) -> list[tuple[Path, int]]:
+    """Every <dir>/<stem>_<N>.vtkhdf of a pattern <dir>/<stem>[.vtkhdf]."""
+    stem = pattern.name.removesuffix(".vtkhdf")
+    folder = pattern.parent
+    try:
+        names = os.listdir(folder)
+    except OSError as err:
+        raise VtkhdfError(f"{folder}: {err.strerror or err}") from None
+    found = []
+    for name in names:
+        parsed = restart_name(Path(name))
+        if parsed is not None and parsed[0] == stem:
+            found.append((folder / name, parsed[1]))
+    if not found:
+        raise VtkhdfError(f"no file {folder / stem}_<step>.vtkhdf found")
+    return found
+
+
+def merge_output(paths: list[Path]) -> Path:
+    """The default merge output <dir>/<stem>.vtkhdf: the inputs' common
+    directory and stem, without the step."""
+    stems = {restart_name(p)[0] for p in paths}
+    folders = {os.path.abspath(p.parent) for p in paths}
+    if len(stems) > 1 or len(folders) > 1:
+        raise VtkhdfError("the inputs do not share one directory and stem, "
+                          "so there is no default output: give one with -o")
+    return paths[0].parent / f"{stems.pop()}.vtkhdf"
+
+
+def plan_merge(
+    inputs: list[tuple[FileInfo, int]]
+) -> tuple[list[MergePart], list[str]]:
+    """Plan a merge of restarts: returns the parts and any warnings.
+
+    inputs are (file, first global step) with strictly increasing first
+    steps. A restart supersedes its predecessors from its first step on,
+    so each input gives its steps up to the next input's first step and
+    the last input all of its steps: a step several inputs hold comes from
+    the latest. Warns about global steps no input has, about superseded
+    steps no later input has (they are dropped), about a restart whose
+    first time is not nearest to that of the step it replaces, and about
+    merged times that do not increase.
+    """
+    for info, _ in inputs:
+        if not info.temporal:
+            raise VtkhdfError(f"{info.path} is not temporal (no Steps "
+                              "group): nothing to merge")
+    parts, warnings = [], []
+    for i, (info, first) in enumerate(inputs):
+        if i + 1 == len(inputs):
+            parts.append(MergePart(info, first, range(info.n_steps)))
+            break
+        nxt, start = inputs[i + 1]
+        keep = min(info.n_steps, start - first)
+        parts.append(MergePart(info, first, range(keep)))
+        end = first + info.n_steps
+        if end < start:
+            warnings.append(f"no input has global step(s) "
+                            f"{step_ranges(range(end, start))}: {info.path} "
+                            f"ends at step {end - 1} and {nxt.path} starts "
+                            f"at {start}")
+        elif not nearest_step(info.times, keep, nxt.times[0]):
+            warnings.append(f"{nxt.path} starts at t = {nxt.times[0]:g}, "
+                            f"but the step it replaces, step {keep} of "
+                            f"{info.path}, has t = {info.times[keep]:g}: "
+                            "the steps in the file names may not line up")
+    covered = set()
+    for part in parts:
+        covered.update(range(part.first, part.first + len(part.steps)))
+    for part in parts:
+        lost = [
+            part.first + s
+            for s in range(part.steps.stop, part.info.n_steps)
+            if part.first + s not in covered
+        ]
+        if lost:
+            warnings.append(f"{part.info.path}: global step(s) "
+                            f"{step_ranges(lost)} come after the restart at "
+                            f"step {part.first + part.steps.stop} and no "
+                            "later input has them; they are dropped")
+    times = merged_times(parts)
+    with np.errstate(invalid="ignore"):
+        bad = np.flatnonzero(~(np.diff(times) > 0))
+    if len(bad):
+        s = int(bad[0]) + 1
+        warnings.append(f"the merged times are not strictly increasing "
+                        f"(output step {s} has t = {times[s]:g} after "
+                        f"t = {times[s - 1]:g}); they are kept as they are")
+    return parts, warnings
+
+
+def nearest_step(times: np.ndarray, step: int, time: float) -> bool:
+    """True if time is at least as near to times[step] as to any other
+    finite time; also when either is non-finite, as inspect warns about
+    those already."""
+    if not (np.isfinite(time) and np.isfinite(times[step])):
+        return True
+    with np.errstate(invalid="ignore"):
+        dist = np.where(np.isfinite(times), np.abs(times - time), np.inf)
+    return bool(dist[step] <= dist.min())
+
+
+def step_ranges(steps) -> str:
+    """Ascending step numbers as ranges for a message, e.g. '3-5, 9'."""
+    runs: list[list[int]] = []
+    for s in steps:
+        if runs and s == runs[-1][1] + 1:
+            runs[-1][1] = s
+        else:
+            runs.append([s, s])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
+def merged_times(parts: list[MergePart]) -> np.ndarray:
+    """The times of a merge's output steps."""
+    return np.concatenate(
+        [part.info.times[part.steps.start:part.steps.stop] for part in parts])
+
+
+def same_rows(a: h5py.Dataset, b: h5py.Dataset) -> bool:
+    """True if two datasets have the same shape and values; read through
+    two reused buffers of at most BLOCK_BYTES together."""
+    if a.shape != b.shape:
+        return False
+    rows, row_shape = a.shape[0], a.shape[1:]
+    row_bytes = max(a.dtype.itemsize, b.dtype.itemsize) * math.prod(row_shape)
+    block = max(1, BLOCK_BYTES // (2 * row_bytes))
+    buf_a = np.empty((min(block, rows), ) + row_shape, dtype=a.dtype)
+    buf_b = np.empty((min(block, rows), ) + row_shape, dtype=b.dtype)
+    for done in range(0, rows, block):
+        n = min(block, rows - done)
+        a.read_direct(buf_a, np.s_[done:done + n], np.s_[:n])
+        b.read_direct(buf_b, np.s_[done:done + n], np.s_[:n])
+        if not np.array_equal(buf_a[:n], buf_b[:n]):
+            return False
+    return True
+
+
+def check_same_mesh(f: h5py.File, info: FileInfo, ref_f: h5py.File,
+                    ref: FileInfo) -> None:
+    """Refuse an input whose mesh, partitioning or point data fields differ
+    from the reference input's: a merged file holds one mesh, by which the
+    point data of every step must be ordered. The mesh is compared value
+    by value."""
+    pair = f"{info.path} and {ref.path}"
+    if info.n_parts != ref.n_parts or any(
+            not np.array_equal(info.part_counts[name], ref.part_counts[name])
+            for name in COUNT_DATASETS):
+        how = (f"{info.n_parts} and {ref.n_parts} parts"
+               if info.n_parts != ref.n_parts else
+               f"{ref.n_parts} parts of different sizes")
+        raise VtkhdfError(f"{pair} are partitioned differently ({how}; was "
+                          "the restart run on another number of ranks?), "
+                          "so they cannot share one mesh")
+    for name in MESH_DATASETS:
+        a, b = f["VTKHDF"][name], ref_f["VTKHDF"][name]
+        if a.dtype != b.dtype or not same_rows(a, b):
+            raise VtkhdfError(f"{pair} have different meshes (VTKHDF/{name} "
+                              "differs), so they cannot share one mesh")
+    mine = {fld.name: (fld.dtype, fld.row_shape, fld.dset)
+            for fld in info.fields}
+    theirs = {fld.name: (fld.dtype, fld.row_shape, fld.dset)
+              for fld in ref.fields}
+    if mine == theirs:
+        return
+    details = []
+    for path, have, lack in ((info.path, mine, theirs),
+                             (ref.path, theirs, mine)):
+        only = sorted(have.keys() - lack.keys())
+        if only:
+            details.append(f"only {path} has {', '.join(only)}")
+    changed = sorted(name for name in mine.keys() & theirs.keys()
+                     if mine[name] != theirs[name])
+    if changed:
+        details.append(f"{', '.join(changed)} differ in type, components "
+                       "or per-step dataset name")
+    raise VtkhdfError(f"{pair} have different point data fields: " +
+                      "; ".join(details))
+
+
+def merge_data_dir(out: Path) -> Path:
+    """The per-step directory of a merged file <name>.vtkhdf: <name>.data
+    next to it, as Neko names it."""
+    return out.with_name(f"{out.stem}.data")
+
+
+def stray_entry(folder: Path) -> str | None:
+    """The name of an entry of folder that is not a regular <j>.h5 file, as
+    a merge writes them, or None if there is none."""
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if not (STEP_FILE.fullmatch(entry.name)
+                    and entry.is_file(follow_symlinks=False)):
+                return entry.name
+    return None
+
+
+def is_merged_file(path: Path) -> bool:
+    """True if path is a file a merge wrote: one with source_files."""
+    try:
+        with open_input(path) as f:
+            return "source_files" in f.attrs
+    except VtkhdfError:
+        return False
+
+
+def check_merge_output(out: Path, overwrite: bool,
+                       protected: Protected) -> None:
+    """Check a merged file out with check_output, and its per-step
+    directory: refuse one that is one of the originals, has a name HDF5
+    would misread in a VDS pattern, or exists without overwrite.
+
+    With overwrite, an existing directory is deleted, so only one a merge
+    wrote is: out must exist and be a merged file (is_merged_file), and
+    the directory a real one holding only <j>.h5 files. Their removal
+    keeps the data of any original they are hard links to. A Neko run's
+    own <name>.data looks the same but has no merged <name>.vtkhdf.
+    """
+    check_output(out, overwrite, protected)
+    path = merge_data_dir(out)
+    if "%" in path.name:
+        raise VtkhdfError(f"output {path}: a name with '%' is not supported "
+                          "in a VDS pattern")
+    try:
+        path.name.encode("utf-8")
+    except UnicodeEncodeError:
+        raise VtkhdfError(f"output {path}: the name is not valid UTF-8: not "
+                          "supported in a VDS pattern") from None
+    real, ident = os.path.realpath(path), file_id(path)
+    if (real in protected.dirs or real in protected.files
+            or ident in protected.dir_ids or ident in protected.file_ids):
+        raise VtkhdfError(f"refusing to write {path}: it is an original "
+                          "the inputs depend on")
+    if not os.path.lexists(path):
+        return
+    if not overwrite:
+        raise VtkhdfError(f"output {path} already exists (use --overwrite "
+                          "to replace it)")
+    if path.is_symlink() or not path.is_dir():
+        raise VtkhdfError(f"refusing to replace {path}: it is not a "
+                          "directory")
+    if not is_merged_file(out):
+        raise VtkhdfError(f"refusing to replace {path}: {out} is not a "
+                          "merged file, so it may hold a run's original "
+                          "per-step files; remove it yourself")
+    stray = stray_entry(path)
+    if stray is not None:
+        raise VtkhdfError(f"refusing to replace {path}: it holds {stray!r}, "
+                          "not only <step>.h5 files as a merge writes them; "
+                          "remove it yourself")
+
+
+def copy_bytes(parts: list[MergePart], out: Path) -> list[int]:
+    """For each part, the bytes of its per-step files on another file
+    system than out's directory: those a merge will copy, as a hard link
+    cannot cross file systems. Other refusals show only when linking."""
+    device = os.stat(os.path.abspath(out.parent)).st_dev
+    result = []
+    for part in parts:
+        stats = [os.stat(p) for p in part.files]
+        result.append(sum(st.st_size for st in stats if st.st_dev != device))
+    return result
+
+
+def prepare_merge(files: list[h5py.File], inputs: list[tuple[FileInfo, int]],
+                  out: Path,
+                  overwrite: bool) -> tuple[list[MergePart], list[str]]:
+    """Validate everything a merge needs and plan it (plan_merge): returns
+    the parts, with their per-step files, and any warnings. Writes nothing.
+
+    inputs are (file, first global step) with strictly increasing first
+    steps, and files their open main files. The last input is the
+    reference whose mesh the output copies; every other one must have
+    the same mesh, partitioning and fields (check_same_mesh). The output
+    and its per-step directory are checked with check_merge_output, and
+    every per-step file it takes with check_sources, before anything is
+    written. All fields of a step must be in one
+    per-step file, as Neko writes them: it becomes the output's <j>.h5.
+    """
+    parts, warnings = plan_merge(inputs)
+    for info, _ in inputs:
+        inline = [fld.name for fld in info.fields if fld.kind == "inline"]
+        if inline:
+            raise VtkhdfError(f"{info.path}: point data {', '.join(inline)} "
+                              "are stored inline in the main file, not in "
+                              "per-step files, so they cannot be merged")
+    check_merge_output(out, overwrite,
+                       protected_paths(*(i for i, _ in inputs)))
+    ref_f, ref = files[-1], inputs[-1][0]
+    for f, (info, _) in zip(files[:-1], inputs[:-1]):
+        check_same_mesh(f, info, ref_f, ref)
+    resolved = []
+    for part in parts:
+        taken = []
+        for step, sources, _ in check_sources(part.info, part.steps):
+            if len(sources) != 1:
+                raise VtkhdfError(f"step {step} of {part.info.path} has its "
+                                  f"fields in {len(sources)} files; a merge "
+                                  "needs one per-step file per step")
+            taken.append(sources[0])
+        resolved.append(replace(part, files=tuple(taken)))
+    return resolved, warnings
+
+
+def prepare_delete(infos: list[FileInfo], out: Path) -> list[list[Path]]:
+    """Plan merge --delete-inputs: for each input, the existing per-step
+    files of all its steps, merged or not, to delete with it once the
+    merge is written and verified. Writes nothing.
+
+    Every per-step file of an input must lie in its own <stem>.data
+    directory, as Neko lays them out; a file elsewhere may belong to
+    another run, so then nothing is deleted.
+    """
+    out_dir = os.path.realpath(merge_data_dir(out))
+    result = []
+    for info in infos:
+        data_dir = merge_data_dir(info.path)
+        real_dir = os.path.realpath(data_dir)
+        if real_dir == out_dir:
+            raise VtkhdfError(f"--delete-inputs: {data_dir} is the output's "
+                              "per-step directory; not deleting anything")
+        files = []
+        for step in range(info.n_steps):
+            for source in step_files(info, step):
+                if os.path.realpath(source.parent) != real_dir:
+                    raise VtkhdfError(
+                        f"--delete-inputs: {info.path} has per-step file "
+                        f"{source} outside {data_dir}, so it may belong to "
+                        "another run; not deleting anything")
+                if os.path.lexists(source):
+                    files.append(source)
+        result.append(list(dict.fromkeys(files)))
+    return result
+
+
+# --------------------------------------------------------------------------
 # Writing
 
 
@@ -789,38 +1189,40 @@ def file_id(path: Path | str) -> tuple[int, int] | None:
     return st.st_dev, st.st_ino
 
 
-def protected_paths(info: FileInfo) -> Protected:
-    """The originals no output may replace.
+def protected_paths(*infos: FileInfo) -> Protected:
+    """The originals no output may replace, for one or more inputs.
 
-    Files: the input, every per-step file it references, the file it was
-    derived from (source_file) and the main file <stem>.vtkhdf of each
-    <stem>.data directory. Directories: those directly holding per-step
-    files, except the input's own, where outputs go by default; no output
-    may be written directly in them, so neither a step file the input
-    does not reference (another chunk's, or one past NSteps in a live
-    run) nor a new file lands among the originals.
+    Files: the inputs, every per-step file they reference, the files they
+    were derived from (source_file, source_files) and the main file
+    <stem>.vtkhdf of each <stem>.data directory. Directories: those
+    directly holding per-step files, except the inputs' own, where
+    outputs go by default; no output may be written directly in them, so
+    neither a step file an input does not reference (another chunk's, or
+    one past NSteps in a live run) nor a new file lands among the
+    originals.
     Both are kept as real paths and as (st_dev, st_ino), which also
     catches aliases realpath misses (hard links, case-insensitive file
     systems, bind mounts).
     """
-    files, dirs = {info.path}, set()
-    for step in range(info.n_steps):
-        for source in step_files(info, step):
-            files.add(source)
-            dirs.add(source.parent)
+    files, dirs = set(), set()
+    for info in infos:
+        files.add(info.path)
+        files.update(info.derived_from)
+        for step in range(info.n_steps):
+            for source in step_files(info, step):
+                files.add(source)
+                dirs.add(source.parent)
     for folder in dirs:
         if folder.name.endswith(".data"):
             files.add(folder.parent / (folder.name[:-5] + ".vtkhdf"))
-    if info.derived_from is not None:
-        files.add(info.derived_from)
-    input_dir = os.path.realpath(info.path.parent)
-    real_dirs = {os.path.realpath(d) for d in dirs} - {input_dir}
-    input_dir_id = file_id(input_dir)
+    input_dirs = {os.path.realpath(info.path.parent) for info in infos}
+    real_dirs = {os.path.realpath(d) for d in dirs} - input_dirs
+    input_dir_ids = set(map(file_id, input_dirs))
     return Protected(
         frozenset(os.path.realpath(p) for p in files),
         frozenset(filter(None, map(file_id, files))), frozenset(real_dirs),
         frozenset(i for i in map(file_id, real_dirs)
-                  if i is not None and i != input_dir_id))
+                  if i is not None and i not in input_dir_ids))
 
 
 def check_output(path: Path, overwrite: bool, protected: Protected) -> None:
@@ -942,13 +1344,14 @@ def fill_value(dtype: np.dtype):
     return None
 
 
-def write_steps(info: FileInfo, steps: range, dst_vtkhdf: h5py.Group) -> None:
-    """The chunk's Steps group: original times, P parts, zero offsets and
-    PointDataOffsets j * N for its k steps."""
-    k = len(steps)
+def write_steps(info: FileInfo, times: np.ndarray,
+                dst_vtkhdf: h5py.Group) -> None:
+    """The output's Steps group: the times of its k steps, P parts, zero
+    offsets and PointDataOffsets j * N."""
+    k = len(times)
     group = dst_vtkhdf.create_group("Steps")
     group.attrs.create("NSteps", k, dtype=np.int32)
-    group.create_dataset("Values", data=info.times[steps.start:steps.stop])
+    group.create_dataset("Values", data=times)
     group.create_dataset("NumberOfParts",
                          data=np.full(k, info.n_parts, dtype=np.int64))
     for name in STEP_OFFSETS:
@@ -960,36 +1363,65 @@ def write_steps(info: FileInfo, steps: range, dst_vtkhdf: h5py.Group) -> None:
                                info.n_points)
 
 
-def write_vds(info: FileInfo, field: FieldInfo, steps: range,
+def write_vds(info: FileInfo, field: FieldInfo, sources: list[tuple[str,
+                                                                     str]],
               src: h5py.Dataset, dst_group: h5py.Group) -> None:
     """A fixed-shape VDS whose mapping j covers rows [jN, (j+1)N) and
-    selects all of the source of step steps[j]; mappings are added in
-    ascending j because Neko's reader uses mapping index == step."""
+    selects all of dataset sources[j][1] in file sources[j][0]; mappings
+    are added in ascending j because Neko's reader uses mapping index ==
+    step."""
     n, rows = info.n_points, field.row_shape
-    shape = (len(steps) * n, ) + rows
-    dcpl = h5p.create(h5p.DATASET_CREATE)
-    # No timestamps in the object header, as h5py's create_dataset does,
-    # so that outputs are reproducible.
-    dcpl.set_obj_track_times(False)
-    fill = fill_value(field.dtype)
-    if fill is not None:
-        dcpl.set_fill_value(np.array(fill, dtype=field.dtype))
+    shape = (len(sources) * n, ) + rows
+    dcpl = vds_dcpl(field)
     vspace = h5s.create_simple(shape)
     src_space = h5s.create_simple((n, ) + rows)
-    for j, step in enumerate(steps):
-        source, dset, _ = step_source(info, field, step)
+    for j, (name, dset) in enumerate(sources):
         vspace.select_hyperslab((j * n, ) + (0, ) * len(rows),
                                 (1, ) * len(shape),
                                 block=(n, ) + rows)
-        dcpl.set_virtual(vspace,
-                         source_relpath(info, source).encode(), dset.encode(),
-                         src_space)
+        dcpl.set_virtual(vspace, name.encode(), dset.encode(), src_space)
     dsid = h5d.create(dst_group.id,
                       field.name.encode(),
                       src.id.get_type(),
                       h5s.create_simple(shape),
                       dcpl=dcpl)
     copy_attrs(src, h5py.Dataset(dsid))
+
+
+def write_printf_vds(info: FileInfo, field: FieldInfo, pattern: str,
+                     src: h5py.Dataset, dst_group: h5py.Group) -> None:
+    """Neko's VDS: one mapping of blocks of N rows from row 0, unlimited,
+    block b selecting all of dataset field.dset in file pattern with %b
+    replaced by b. Created with one step's rows, as Neko does: HDF5
+    derives the extent from the per-step files present."""
+    n, rows = info.n_points, field.row_shape
+    dcpl = vds_dcpl(field)
+    vspace = h5s.create_simple((n, ) + rows, (h5s.UNLIMITED, ) + rows)
+    vspace.select_hyperslab((0, ) * (1 + len(rows)),
+                            (h5s.UNLIMITED, ) + (1, ) * len(rows),
+                            stride=(n, ) + rows,
+                            block=(n, ) + rows)
+    dcpl.set_virtual(vspace, pattern.encode(), field.dset.encode(),
+                     h5s.create_simple((n, ) + rows))
+    dsid = h5d.create(dst_group.id,
+                      field.name.encode(),
+                      src.id.get_type(),
+                      h5s.create_simple((n, ) + rows,
+                                        (h5s.UNLIMITED, ) + rows),
+                      dcpl=dcpl)
+    copy_attrs(src, h5py.Dataset(dsid))
+
+
+def vds_dcpl(field: FieldInfo) -> h5p.PropDCID:
+    """Creation properties of an output VDS: fill_value's fill and no
+    timestamps in the object header, as h5py's create_dataset does, so
+    that outputs are reproducible."""
+    dcpl = h5p.create(h5p.DATASET_CREATE)
+    dcpl.set_obj_track_times(False)
+    fill = fill_value(field.dtype)
+    if fill is not None:
+        dcpl.set_fill_value(np.array(fill, dtype=field.dtype))
+    return dcpl
 
 
 def write_chunk(f: h5py.File,
@@ -1008,24 +1440,208 @@ def write_chunk(f: h5py.File,
                           "referenced by a chunk")
     check_output(out, overwrite,
                  protected if protected is not None else protected_paths(info))
-    src_root = f["VTKHDF"]
+    sources = {
+        fld.name: [(source_relpath(info, step_source(info, fld, s)[0]),
+                    fld.dset) for s in steps]
+        for fld in info.fields
+    }
     with atomic_output(out, overwrite) as tmp, h5py.File(tmp, "w") as dst:
-        root = dst.create_group("VTKHDF")
-        copy_attrs(src_root, root)
-        copy_mesh(src_root, root)
-        write_part_counts(info, root, len(steps))
-        write_steps(info, steps, root)
-        point_data = root.create_group("PointData")
-        for fld in info.fields:
-            write_vds(info, fld, steps, src_root["PointData"][fld.name],
-                      point_data)
-        if len(steps) == 1:
-            root.create_group("FieldData").create_dataset(
-                "Time", data=info.times[steps.start:steps.stop])
+        write_temporal(
+            dst, f, info, info.times[steps.start:steps.stop],
+            lambda fld, src, group: write_vds(info, fld, sources[fld.name],
+                                              src, group))
         dst.attrs["source_file"] = np.bytes_(os.fsencode(info.path.name))
         dst.attrs["source_steps"] = np.array([steps[0], steps[-1]],
                                              dtype=np.int64)
     return list(dict.fromkeys(p for s in steps for p in step_files(info, s)))
+
+
+def write_temporal(
+        dst: h5py.File, f: h5py.File, info: FileInfo, times: np.ndarray,
+        write_field: Callable[[FieldInfo, h5py.Dataset, h5py.Group],
+                              None]) -> None:
+    """Fill dst, a new file, as a temporal VTKHDF file over per-step files:
+    the mesh of f, Steps for the k times, and each field's point data as
+    the VDS write_field(field, input dataset, PointData group) creates;
+    FieldData/Time only when k == 1, as VTK reads a 1-step file as
+    static."""
+    src_root = f["VTKHDF"]
+    root = dst.create_group("VTKHDF")
+    copy_attrs(src_root, root)
+    copy_mesh(src_root, root)
+    write_part_counts(info, root, len(times))
+    write_steps(info, times, root)
+    point_data = root.create_group("PointData")
+    for fld in info.fields:
+        write_field(fld, src_root["PointData"][fld.name], point_data)
+    if len(times) == 1:
+        root.create_group("FieldData").create_dataset("Time", data=times)
+
+
+@contextlib.contextmanager
+def atomic_merge_output(out: Path, data_dir: Path,
+                        overwrite: bool) -> Iterator[tuple[Path, Path]]:
+    """Yield a new, empty temporary file and directory next to out and
+    data_dir, which the caller fills; on success move both into place,
+    the directory first, replacing an existing output with overwrite; on
+    any error delete them and put back any directory they replaced.
+    Names are unique (pid and random) and created exclusively, so only
+    what this call created is ever deleted, and a replaced data_dir
+    (see check_merge_output).
+    """
+    token = f"{os.getpid()}-{secrets.token_hex(4)}"
+    tmp = out.with_name(f".{out.name}.tmp-{token}")
+    tmp_dir = data_dir.with_name(f".{data_dir.name}.tmp-{token}")
+    old_dir = data_dir.with_name(f".{data_dir.name}.old-{token}")
+    os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+    made = moved_old = placed = False
+    try:
+        os.mkdir(tmp_dir)
+        made = True
+        yield tmp, tmp_dir
+        if not overwrite and (os.path.lexists(out)
+                              or os.path.lexists(data_dir)):
+            raise VtkhdfError(f"output {out} or {data_dir} appeared while "
+                              "writing; not replaced")
+        if os.path.lexists(data_dir):
+            if (data_dir.is_symlink() or not data_dir.is_dir()
+                    or stray_entry(data_dir) is not None):
+                raise VtkhdfError(f"output {data_dir} changed while "
+                                  "writing; not replaced")
+            os.rename(data_dir, old_dir)
+            moved_old = True
+        os.rename(tmp_dir, data_dir)
+        placed = True
+        os.replace(tmp, out)
+    except BaseException:
+        if placed:
+            with contextlib.suppress(OSError):
+                os.rename(data_dir, tmp_dir)
+        if moved_old:
+            with contextlib.suppress(OSError):
+                os.rename(old_dir, data_dir)
+        if made:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        with contextlib.suppress(FileNotFoundError):
+            tmp.unlink()
+        raise
+    if moved_old:
+        try:
+            shutil.rmtree(old_dir)
+        except OSError as err:
+            raise VtkhdfError(f"wrote {out}, but could not remove the "
+                              f"replaced {data_dir}, now {old_dir}: "
+                              f"{err}") from None
+
+
+def link_or_copy(source: Path, dest: Path) -> OSError | None:
+    """Hard link dest to source or, where the file system refuses (another
+    file system, no hard links, not permitted), copy source with its
+    permissions and times, as shutil.copy2. Returns the link's error if
+    it copied, else None. A link shares the original's data, so neither
+    must ever be opened for writing."""
+    try:
+        os.link(source, dest)
+    except OSError as err:
+        shutil.copy2(source, dest)
+        return err
+    return None
+
+
+def write_merge(
+        f: h5py.File, parts: list[MergePart], out: Path,
+        overwrite: bool) -> tuple[int, int, int, OSError | None]:
+    """Write a merge planned by prepare_merge, laid out as Neko writes a
+    run: out holds the mesh and attributes of f, the latest input, and
+    printf VDS over <name>.data/%b.h5 (merge_data_dir), whose <j>.h5 is
+    the per-step file of output step j, hard linked or else copied
+    (link_or_copy). source_files (the inputs relative to out's directory)
+    and source_steps (the first and last step taken from each) record
+    its origin. Returns (files linked, files copied, bytes copied, the
+    first link error or None)."""
+    sources = [path for part in parts for path in part.files]
+    times = merged_times(parts)
+    if len(sources) != len(times):
+        raise VtkhdfError("internal: the merge parts have no per-step files; "
+                          "plan them with prepare_merge")
+    data_dir = merge_data_dir(out)
+    check_merge_output(out, overwrite,
+                       protected_paths(*(part.info for part in parts)))
+    ref = parts[-1].info
+    pattern = f"{data_dir.name}/%b.h5"
+    names = [
+        os.fsencode(
+            os.path.relpath(os.path.abspath(part.info.path),
+                            os.path.abspath(out.parent))) for part in parts
+    ]
+    linked = copied = nbytes = 0
+    first_error = None
+    with atomic_merge_output(out, data_dir, overwrite) as (tmp, tmp_dir):
+        for j, source in enumerate(sources):
+            error = link_or_copy(source, tmp_dir / f"{j}.h5")
+            if error is None:
+                linked += 1
+                continue
+            copied += 1
+            nbytes += source.stat().st_size
+            first_error = first_error or error
+        with h5py.File(tmp, "w") as dst:
+            write_temporal(
+                dst, f, ref, times,
+                lambda fld, src, group: write_printf_vds(
+                    ref, fld, pattern, src, group))
+            dst.attrs["source_files"] = np.array(names, dtype=np.bytes_)
+            dst.attrs["source_steps"] = np.array(
+                [[part.steps[0], part.steps[-1]] for part in parts],
+                dtype=np.int64)
+    return linked, copied, nbytes, first_error
+
+
+def verify_merge(out: Path, parts: list[MergePart]) -> None:
+    """Check a written merge before its inputs are deleted: out must read
+    as a temporal file of the planned steps and times, every per-step file
+    must hold its fields in the right shapes (check_sources), and output
+    step j's file must be the size of the input step file it came from."""
+    sources = [path for part in parts for path in part.files]
+    with open_input(out) as f:
+        info = inspect(f, out)
+    if (not info.temporal or info.n_steps != len(sources)
+            or not np.array_equal(info.times, merged_times(parts),
+                                  equal_nan=True)):
+        raise VtkhdfError(f"not deleting the inputs: {out} does not hold "
+                          "the planned steps and times")
+    try:
+        checked = check_sources(info, range(info.n_steps))
+    except VtkhdfError as err:
+        raise VtkhdfError(f"not deleting the inputs: {err}") from None
+    for (step, files, _), source in zip(checked, sources):
+        if len(files) != 1 or os.stat(files[0]).st_size != os.stat(
+                source).st_size:
+            raise VtkhdfError(f"not deleting the inputs: step {step} of "
+                              f"{out} is not the size of {source}")
+
+
+def delete_input(info: FileInfo, files: list[Path]) -> tuple[int, str | None]:
+    """Delete an input of a verified merge: its main file first, so that it
+    no longer looks like a run, then the per-step files prepare_delete
+    planned (any already gone are skipped), then its <stem>.data
+    directory if that is empty. Returns the number of per-step files
+    deleted and, if the directory was kept, the name of an entry left in
+    it."""
+    info.path.unlink()
+    deleted = 0
+    for path in files:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+            deleted += 1
+    data_dir = merge_data_dir(info.path)
+    if not data_dir.is_dir():
+        return deleted, None
+    with os.scandir(data_dir) as entries:
+        left = next((entry.name for entry in entries), None)
+    if left is None:
+        data_dir.rmdir()
+    return deleted, left
 
 
 def write_manifest(path: Path, entries: list[str], overwrite: bool) -> None:
