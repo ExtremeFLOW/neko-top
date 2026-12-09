@@ -573,7 +573,7 @@ contains
   !! index 4, followed by 5 and 6. The write log of each run is checked in
   !! full, so a missing, repeated or shifted index fails.
   @test(npes=[2])
-  subroutine restart_does_not_rewrite_checkpointed_output(this)
+  subroutine restart_keeps_checkpointed_output(this)
     class(test_sd_checkpoint), intent(inout) :: this
     type(stub_design_t) :: des
     type(problem_t) :: prob
@@ -649,7 +649,7 @@ contains
          'restart: output counter must be the checkpointed iteration')
     @assertEqual(3, des%n_writes, 'restart: number of design writes')
     @assertEqual([k + 1, k + 2, k + 3], des%written(1:des%n_writes), &
-         'restart: write indices must start after the checkpointed one')
+         'restart: write indices must follow the checkpoint')
 
     call opt%free()
     deallocate(opt)
@@ -657,6 +657,6 @@ contains
     call des%free()
     call nekotop_continuation%free()
 
-  end subroutine restart_does_not_rewrite_checkpointed_output
+  end subroutine restart_keeps_checkpointed_output
 
 end module steepest_descent_checkpoint

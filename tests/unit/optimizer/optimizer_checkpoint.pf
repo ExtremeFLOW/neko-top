@@ -230,7 +230,7 @@ contains
   !! restart, as a restart that wrote iteration k again would put back the
   !! same data under the same name.
   @test(npes=[1])
-  subroutine restart_does_not_rewrite_checkpointed_output(this)
+  subroutine restart_keeps_checkpointed_output(this)
     class(test_optimizer_checkpoint), intent(inout) :: this
     type(json_file) :: parameters
 
@@ -326,7 +326,7 @@ contains
 
     call parameters%destroy()
 
-  end subroutine restart_does_not_rewrite_checkpointed_output
+  end subroutine restart_keeps_checkpointed_output
 
   ! ========================================================================== !
   ! Utilities for the restart test
