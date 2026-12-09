@@ -382,6 +382,7 @@ contains
     call parameters%destroy()
 
     call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
 
     call x_a%init(n)
     call des%get_values(x_a)
@@ -461,6 +462,7 @@ contains
     call parameters%destroy()
 
     call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
 
     call x_b%init(n)
     call des%get_values(x_b)
@@ -487,6 +489,7 @@ contains
     call des%free()
     call x_a%free()
     call x_b%free()
+    call nekotop_continuation%free()
 
   end subroutine restart_matches_original_run
 

@@ -66,6 +66,10 @@ the length of the run, so **a windowed objective does not change when the run
 is made longer**: an objective windowed to \f$[2.5, 6.0]\f$ reports the same
 value whether the simulation stops at \f$t = 6\f$ or continues to \f$t = 20\f$.
 
+The sample after the \f$n\f$-th timestep is taken at \f$t_0 + n \Delta t\f$,
+counted from the time \f$t_0\f$ the run starts from, rather than at a time
+summed step by step, whose round-off grows with the length of the run.
+
 A window that never overlaps the simulated interval accumulates nothing. The
 objective then reports zero and a warning is written to the log.
 

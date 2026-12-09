@@ -123,8 +123,6 @@ contains
     character(len=:), allocatable :: mask_name
     character(len=:), allocatable :: scalar_name
 
-    call nekotop_continuation%json_get_or_register(json, 'weight', &
-         this%weight, weight, 1.0_rp)
     call json_get_or_default(json, "mask_name", mask_name, "")
     call json_get(json, "phi_ref", phi_ref)
     call json_get_or_default(json, "name", name, "Scalar Mixing")
@@ -133,8 +131,14 @@ contains
     call json_get_or_default(json, "end_time", end_time, huge(0.0_dp))
 
     ! initialize
-    call this%init_from_attributes(design, simulation, weight, name, &
+    call this%init_from_attributes(design, simulation, 1.0_rp, name, &
          mask_name, phi_ref, scalar_name, start_time, end_time)
+
+    ! The weight is registered last, as init_from_attributes frees the
+    ! objective and freeing deregisters the weight.
+    call nekotop_continuation%json_get_or_register(json, 'weight', &
+         this%weight, weight, 1.0_rp)
+    this%weight = weight
   end subroutine scalar_mixing_init_json_sim
 
   !> The actual constructor.

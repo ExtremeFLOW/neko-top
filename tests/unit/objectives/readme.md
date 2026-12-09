@@ -25,14 +25,16 @@ they take about 6 s.
   reads the log it leaves.
 - `step_count.pf`: the pFUnit test for `end_time_step_count` alone, which
   checks where a run stops rather than what its objectives report.
+- `adjoint_sample_steps.pf`: the pFUnit test for `adjoint_sample_steps`
+  alone, which checks the steps at which the adjoint samples an objective.
 
 Only the objectives declared in the case file are checked. `problem_t` appends
 an internal augmented-Lagrangian objective of its own, which the driver skips.
 
 The drivers call `problem_t%compute` and never `compute_sensitivity`, so no
-adjoint is solved. That is what keeps these affordable as unit tests. The one
-exception is `end_time_step_count`, below, which solves a single adjoint of a
-ten-step run with its own driver.
+adjoint is solved. That is what keeps these affordable as unit tests. The two
+exceptions are `end_time_step_count` and `adjoint_sample_steps`, below, each
+of which solves a single adjoint of a ten-step run with its own driver.
 
 ## The scalar setup, restored from the example
 
@@ -69,8 +71,12 @@ defaults for pointers still null. No `makeneko` is involved.
 
 The split uses a logistic profile in `z`, as the example did, but with a
 steepness of 20 rather than 200. The example ran 32x8x8 at polynomial order 5;
-these tests run 8x4x4 at order 3, thirteen points across the split, where 200
-would be a step function in all but name and would ring.
+these tests run 12x6x6 at order 3, nineteen points across the split, where 200
+would still be close to a step function and would ring. (The mesh was raised
+from 8x4x4/thirteen points when the time-window cases moved to the regime of
+`examples/unsteady_mixer`, `Re = 200` and `Pe = 1000` with `dt = 0.005` and
+`f_max = 100`, for the sharper advected front `Pe = 1000` produces — a
+reasoned margin, not a swept minimum.)
 
 For that profile a completely unmixed scalar gives a `scalar_mixing` objective
 of `0.1000`, and a uniformly mixed one gives `0`. The time-window cases
@@ -160,6 +166,53 @@ The adjoint wrote joblimit00000.chkp, so it judged the run to have stopped short
 The file name is built the way the adjoint builds it, so a change to Neko's
 checkpoint naming cannot leave the test looking for the wrong file, and any
 copy left by an earlier failure is deleted before the adjoint runs.
+
+## `adjoint_sample_steps`
+
+The sample-step guard. The adjoint must accumulate an objective's
+sensitivity, and gate its forcing, at exactly the steps the forward run
+sampled the objective at. The test runs `time_window_run_length.case` moved
+to `start_time = 0.0125`, off the grid of its `dt = 0.005`, for ten steps,
+once forward and once backward. Its pFUnit test, `adjoint_sample_steps.pf`,
+adds three objectives of its own that do nothing but record the steps they
+are sampled at, and the time of every sample. Their windows hold the first
+two steps, steps 5 to 7 and the last three steps, with every boundary half a
+step from a sample. On the forward run each window must hold the steps whose
+time `start_time + n * dt` lies in it, and the adjoint must sample exactly
+those. It costs about a second.
+
+This is the property that was broken before. The adjoint took the time of a
+sample to be the length of the run less its own time, which starts at
+`start_time`, so it gated a sample at `t` as if it were at
+`t - 2 * start_time`, four steps early here. Against that code the test fails
+with
+
+```
+The adjoint sampled window 1 at steps 5 6 7, the forward run at 1 2
+```
+
+and it sampled the other two windows at step 10 and at no step. Counting the
+adjoint's time in steps, but from zero rather than from `start_time`, still
+fails, two and a half steps off: it samples the first window at steps 2 to 5.
+
+A non-zero start time is what this test needs to tell the two apart. The
+other way the old sample time went wrong, the round-off of a time summed over
+a long run, is checked by `tests/unit/problem/sample_time.pf` instead, which
+needs no simulation for its million steps.
+
+The times are compared too, bit for bit: both runs must sample step `n`, held
+by the window or not, at exactly `start_time + n * dt`. The objectives record
+the forward run's time where they accumulate their value, and the adjoint's
+where it gates their forcing, which it does at the time it accumulates their
+sensitivity at. Ten steps are far too few for the round-off of a time summed
+step by step to move a sample across a boundary half a step away, so the
+steps alone cannot tell such a time from one counted in steps. With the
+forward run put back on the simulation's own summed time the steps all pass,
+and the test fails at seven of the ten steps with
+
+```
+The forward run sampled step 2 at t =  2.25000000000000026E-02 instead of  2.24999999999999992E-02
+```
 
 ## `steady_scalar_unconverged` and `steady_scalar_unconverged_simtime`
 

@@ -153,15 +153,19 @@ contains
     real(kind=rp) :: weight
     real(kind=dp) :: start_time, end_time
 
-    call nekotop_continuation%json_get_or_register(json, 'weight', &
-         this%weight, weight, 1.0_rp)
     call json_get_or_default(json, "mask_name", mask_name, "")
     call json_get_or_default(json, "name", name, "Viscous dissipation")
     call json_get_or_default(json, "start_time", start_time, 0.0_dp)
     call json_get_or_default(json, "end_time", end_time, huge(0.0_dp))
 
-    call this%init_from_attributes(design, simulation, weight, name, &
+    call this%init_from_attributes(design, simulation, 1.0_rp, name, &
          mask_name, start_time, end_time)
+
+    ! The weight is registered last, as init_from_attributes frees the
+    ! objective and freeing deregisters the weight.
+    call nekotop_continuation%json_get_or_register(json, 'weight', &
+         this%weight, weight, 1.0_rp)
+    this%weight = weight
   end subroutine viscous_dissipation_init_json_sim
 
   !> The actual constructor.
