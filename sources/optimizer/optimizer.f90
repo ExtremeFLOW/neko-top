@@ -1012,8 +1012,9 @@ contains
     call neko_log%section('Optimizer loading checkpoint')
     call profiler_start_region('Optimizer load checkpoint')
 
-    ! Check that the provided inputs are a valid combination. The check is
-    ! kept apart from the assignment, so that every path defines file_full.
+    ! Check that the provided inputs are a valid combination. file_full is
+    ! set first, so that the error path defines it too.
+    file_full = ''
     if (present(filename) .and. (present(path) .or. present(basename) .or. &
          present(format) .or. present(iteration))) then
        call neko_error('optimizer: Cannot specify both filename and ' // &
