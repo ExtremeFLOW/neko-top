@@ -43,7 +43,6 @@ module objective
   use time_state, only: time_state_t
   use source_term, only: source_term_t
   use source_term_handler, only: source_term_handler_t
-  use source_term_handler_ext, only: remove_source_term
   use utils, only: neko_error
   use logger, only: neko_log
   use continuation_scheduler, only: nekotop_continuation
@@ -186,7 +185,7 @@ contains
     ! to the weight and the forcing scale, through the adjoint forcing, nor
     ! the continuation scheduler to the weight, deregistered below.
     if (associated(this%forcing_handler)) then
-       call remove_source_term(this%forcing_handler, this%forcing_term)
+       call this%forcing_handler%remove_source_term(this%forcing_term)
     end if
     nullify(this%forcing_handler)
     nullify(this%forcing_term)
