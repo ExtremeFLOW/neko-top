@@ -845,7 +845,7 @@ contains
 
   !> solve the subproblem defined by this%pij, this%qij, etc using a pure Dual
   !! interior point method.
-  !! @note With mma.dip_bisection, the Newton iteration on the multiplier of
+  !! @note With mma.bisection, the Newton iteration on the multiplier of
   !! a single constraint is safeguarded by a bracket and bisection. An
   !! epsilon level that ends at max_iter is reported in the log, see
   !! @ref MMA_dip_safeguard.
@@ -917,7 +917,7 @@ contains
 
     ! Bracket of the dual root (m = 1 only), see MMA_dip_safeguard
     real(kind=rp) :: lambda_lo, lambda_hi, lambda_trial
-    logical :: has_upper, bisect_now, bisection
+    logical :: has_upper, bisect_now
 
     ! Epsilon levels that end at max_iter unconverged
     integer :: n_unconverged
@@ -928,7 +928,6 @@ contains
     ! initial value for the parameters in the subsolve based on
     ! page 15 of "https://people.kth.se/~krille/mmagcmma.pdf"
 
-    bisection = this%dip_bisection
     epsi = 1.0_rp !100
     n_unconverged = 0
     last_residual = 0.0_rp
@@ -1023,7 +1022,7 @@ contains
             gradlambda = - gradlambda - epsi / lambda
 
             ! Tighten the bracket of the root (m = 1), gradlambda = -G(λ)
-            if (bisection) then
+            if (this%bisection) then
                if (gradlambda(1) .lt. 0.0_rp) then
                   lambda_lo = max(lambda_lo, lambda(1))
                else
@@ -1125,7 +1124,7 @@ contains
 
             ! Safeguarded step in λ (m = 1), see MMA_dip_safeguard
             bisect_now = .false.
-            if (bisection) then
+            if (this%bisection) then
                lambda_trial = lambda(1) + steg * dlambda(1)
                if (2 * iter .gt. this%max_iter) then
                   ! Past half of max_iter: bisect the bracket

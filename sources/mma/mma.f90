@@ -101,7 +101,7 @@ module mma
      type(scratch_registry_t) :: scratch
      character(len=:), allocatable :: subsolver, bcknd
      !> Bracket and bisection safeguard in the dip subsolver (m = 1)
-     logical :: dip_bisection = .false.
+     logical :: bisection = .false.
 
      ! Internal dummy variables for MMA
      type(vector_t) :: p0j, q0j
@@ -265,7 +265,7 @@ contains
     ! For reading the values from json and then set the value for the arrays
     real(kind=rp) :: a0 , xmax_const, xmin_const, a_const, c_const, d_const
     real(kind=rp) :: move_limit
-    logical :: dip_bisection
+    logical :: bisection
 
     integer :: max_iter, n_global, ierr
     real(kind=rp) :: epsimin, asyinit, asyincr, asydecr
@@ -294,7 +294,7 @@ contains
 
     call json_get_or_default(json, 'mma.backend', bcknd, bcknd_default)
     call json_get_or_default(json, 'mma.subsolver', subsolver, subsolver_default)
-    call json_get_or_default(json, 'mma.dip_bisection', dip_bisection, &
+    call json_get_or_default(json, 'mma.bisection', bisection, &
          dip_bisection_default)
 
     call json_get_or_default(json, 'mma.xmin', xmin_const, xmin_default)
@@ -320,7 +320,7 @@ contains
 
     call this%init(x, n, m, a0, a, c, d, xmin, xmax, &
          max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
-         move_limit, dip_bisection)
+         move_limit, bisection)
 
   end subroutine mma_init_from_json
 
@@ -389,11 +389,11 @@ contains
   !! @param subsolver Subsolver type (default "dip").
   !! @param move_limit Move limit for updating the design variables
   !! (default 0.2).
-  !! @param dip_bisection Bracket and bisection safeguard in the dip
+  !! @param bisection Bracket and bisection safeguard in the dip
   !! subsolver, for a single constraint only (default false).
   subroutine mma_init_from_components(this, x, n, m, a0, a, c, d, xmin, xmax, &
        max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
-       move_limit, dip_bisection)
+       move_limit, bisection)
     ! ----------------------------------------------------- !
     ! Initializing the mma object and all the parameters    !
     ! required for MMA method. (a_i, c_i, d_i, ...)         !
@@ -422,7 +422,7 @@ contains
     real(kind=rp), intent(in), optional :: epsimin, asyinit, asyincr, asydecr
     real(kind=rp), intent(in), optional :: move_limit
     character(len=*), intent(in), optional :: bcknd, subsolver
-    logical, intent(in), optional :: dip_bisection
+    logical, intent(in), optional :: bisection
     character(len=256) :: log_msg
     integer :: i, ierr
 
@@ -520,7 +520,7 @@ contains
 
     ! Set default subsolver
     if (.not. present(subsolver)) this%subsolver = subsolver_default
-    this%dip_bisection = dip_bisection_default
+    this%bisection = dip_bisection_default
 
     ! Assign values from inputs when present
     if (present(max_iter)) this%max_iter = max_iter
@@ -531,7 +531,7 @@ contains
     if (present(move_limit)) this%move_limit = move_limit
     if (present(bcknd)) this%bcknd = bcknd
     if (present(subsolver)) this%subsolver = subsolver
-    if (present(dip_bisection)) this%dip_bisection = dip_bisection
+    if (present(bisection)) this%bisection = bisection
 
     ! The backend selects the implementation of the update and the KKT check
     if (this%bcknd .ne. "cpu" .and. this%bcknd .ne. "device") then
@@ -545,19 +545,17 @@ contains
     end if
 
     ! The safeguard exists in the dip subsolver for a single constraint only
-    if (this%dip_bisection .and. this%subsolver .ne. "dip") then
-       call neko_error("MMA: dip_bisection requires subsolver 'dip'.")
+    if (this%bisection .and. this%subsolver .ne. "dip") then
+       call neko_error("MMA: DIP bisection requires subsolver 'dip'.")
     end if
-    if (this%dip_bisection .and. this%m .ne. 1) then
-       call neko_error("MMA: dip_bisection requires a single constraint.")
+    if (this%bisection .and. this%m .ne. 1) then
+       call neko_error("MMA: DIP bisection requires a single constraint.")
     end if
 
     call neko_log%section('MMA Parameters')
 
     call neko_log%message('backend    ' // trim(this%bcknd))
     call neko_log%message('subsolver  ' // trim(this%subsolver))
-    write(log_msg, '(A10,1X,L1)') 'dip_bisect', this%dip_bisection
-    call neko_log%message(log_msg)
 
     write(log_msg, '(A10,1X,I0)') 'n         ', this%n_global
     call neko_log%message(log_msg)
@@ -565,6 +563,11 @@ contains
     call neko_log%message(log_msg)
     write(log_msg, '(A10,1X,I0)') 'max_iter  ', this%max_iter
     call neko_log%message(log_msg)
+
+    if (trim(this%subsolver) == 'dip') then
+       write(log_msg, '(A10,1X,L1)') 'DIP bisect', this%bisection
+       call neko_log%message(log_msg)
+    end if
 
     write(log_msg, '(A10,1X,E11.5)') 'epsimin   ', this%epsimin
     call neko_log%message(log_msg)

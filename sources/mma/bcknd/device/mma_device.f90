@@ -826,7 +826,7 @@ contains
 
   !> solve the subproblem defined by this%pij, this%qij, etc. using dual
   !! interior point method
-  !! @note With mma.dip_bisection, the Newton iteration on the multiplier of
+  !! @note With mma.bisection, the Newton iteration on the multiplier of
   !! a single constraint is safeguarded by a bracket and bisection. An
   !! epsilon level that ends at max_iter is reported in the log, see
   !! @ref MMA_dip_safeguard.
@@ -853,7 +853,7 @@ contains
 
     ! Bracket of the dual root (m = 1 only), see MMA_dip_safeguard
     real(kind=rp) :: lambda_lo, lambda_hi, lambda_trial
-    logical :: has_upper, bisect_now, bisection
+    logical :: has_upper, bisect_now
 
     ! Epsilon levels that end at max_iter unconverged
     integer :: n_unconverged
@@ -882,7 +882,6 @@ contains
     ! initial value for the parameters in the subsolve based on
     ! page 15 of "https://people.kth.se/~krille/mmagcmma.pdf"
 
-    bisection = this%dip_bisection
     epsi = 1.0_rp !100
     n_unconverged = 0
     last_residual = 0.0_rp
@@ -993,7 +992,7 @@ contains
             call device_cmult(gradlambda%x_d, -1.0_rp, this%m)
 
             ! Tighten the bracket of the root (m = 1), gradlambda = -G(λ)
-            if (bisection) then
+            if (this%bisection) then
                call device_memcpy(gradlambda%x, gradlambda%x_d, this%m, &
                     DEVICE_TO_HOST, sync = .false.)
                call device_memcpy(lambda%x, lambda%x_d, this%m, &
@@ -1075,7 +1074,7 @@ contains
 
             ! Safeguarded step in λ (m = 1), see MMA_dip_safeguard
             bisect_now = .false.
-            if (bisection) then
+            if (this%bisection) then
                call device_memcpy(dlambda%x, dlambda%x_d, this%m, &
                     DEVICE_TO_HOST, sync = .true.)
                lambda_trial = lambda%x(1) + steg * dlambda%x(1)
