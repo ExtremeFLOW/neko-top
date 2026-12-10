@@ -126,6 +126,13 @@ jobs:
       hdf5-version: ${{ needs.prepare.outputs.hdf5-version }}
       neko-top-version: ${{ github.head_ref || github.ref_name }}
 
+  check_examples:
+    name: Examples
+    needs: prepare
+    uses: ./.github/workflows/check_examples.yml
+    with:
+      neko-version: ${{ needs.prepare.outputs.neko-version }}
+
   # -------------------------------------------------------------------------- #
   # Check if all previous jobs passed. If any of the previous jobs failed, the
   # Complete job will fail and print out the failed jobs.
@@ -142,6 +149,7 @@ jobs:
       # Neko-TOP library checks
       - check_compile
       - check_scripts
+      - check_examples
 
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -152,6 +160,7 @@ jobs:
       documentation_status: ${{ needs.check_documentation.result }}
       compile_status: ${{ needs.check_compile.result }}
       scripts_status: ${{ needs.check_scripts.result }}
+      examples_status: ${{ needs.check_examples.result }}
 
     steps:
       - name: Check status of previous jobs
@@ -192,6 +201,11 @@ jobs:
 
           if [ "$scripts_status" != "success" ]; then
             fail+=("\t- Scripts check: $scripts_status")
+            success=false
+          fi
+
+          if [ "$examples_status" != "success" ]; then
+            fail+=("\t- Examples check: $examples_status")
             success=false
           fi
 
