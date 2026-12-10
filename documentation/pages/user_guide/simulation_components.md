@@ -88,9 +88,7 @@ since the fluid is then only frozen once the scalar has converged too.
 
 The remaining keys of Neko's simulation-component base (`preprocess_control`,
 `preprocess_value`, `output_control`, `output_value`, `order`) are read as well;
-see the Neko documentation. Setting `"is_user": true` on a component makes
-Neko's factory return before allocating anything, so a `steady` entry with
-`is_user` is silently never created.
+see the Neko documentation.
 
 Rows of the convergence file are thus sparser than `log_frequency` suggests
 when `compute_value` does not divide it. Rows are written while the fluid is

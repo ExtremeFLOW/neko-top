@@ -139,7 +139,7 @@ integrated on the over-integration (Gauss-Legendre) points when
 choice would make the computed sensitivity something other than the gradient of
 the objective, so there is no separate switch for this term: the key
 `case.adjoint_scalar.dealias_coupling_term`, which used to provide one, has been
-removed, and a case file that still sets it is rejected. With
+removed: the code ignores it, and the case-file schema rejects it. With
 dealiasing on, the coupling term uses the adjoint fluid's own over-integration
 points, \f$\lfloor 3(N+2)/2 \rfloor\f$ per direction for polynomial order
 \f$N\f$, and ignores `case.numerics.dealiased_polynomial_order`; it is the

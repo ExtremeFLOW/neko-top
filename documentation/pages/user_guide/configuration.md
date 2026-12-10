@@ -401,9 +401,8 @@ whatever the forward problem does. Setting any of the keys explicitly overrides
 that default for that contribution alone. `case.numerics.dealias` has to be
 present in the case file: the design, the `brinkman_dissipation` objective and
 the augmented Lagrangian read it without a fallback (`json_get`), so it is
-required even where all five keys are written out, and a case file without it
-stops the set-up with a missing-parameter error. `case.adjoint_scalar.dealias_coupling_term` defaults to
-`case.numerics.dealias`, and to `true` when neither is present.
+required even where all four keys are written out, and a case file without it
+stops the set-up with a missing-parameter error.
 
 \note **This is a behavioural change, and it is not limited to the adjoint.**
 These keys previously defaulted to `true` in isolation, regardless of
@@ -425,8 +424,9 @@ its own (see \ref configuration-adjoint-dealias-coupling "Scalar coupling term"
 below). Case files which set `case.numerics.dealias` to `true`, or which
 already set the four keys explicitly, are unaffected by this default change.
 A case file that still sets the now-removed
-`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: it
-stops with an error instead of running with its old behaviour.
+`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: the
+code ignores the key, so the run follows `case.numerics.dealias` instead of
+the old setting, and the case-file schema rejects it.
 
 \note The key controlling the augmented Lagrangian sensitivity was previously
 read from the root-level path `adjoint_fluid.dealias_sensitivity`, a sibling of
@@ -443,8 +443,9 @@ over-integrated exactly when that advection is, that is when
 `case.numerics.dealias` is `true`. Any other choice would make the computed
 sensitivity something other than the gradient of the objective. The key
 `case.adjoint_scalar.dealias_coupling_term`, which used to switch this term
-separately, has therefore been removed, and a case file that still sets it is
-rejected with an error. Delete the key from such a case file.
+separately, has therefore been removed. The code ignores it, and the case-file
+schema rejects a case file that still sets it. Delete the key from such a case
+file.
 
 ## Adjoint scalar solver settings {#configuration-adjoint-scalar-solver}
 
