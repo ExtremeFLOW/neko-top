@@ -826,9 +826,10 @@ contains
 
   !> solve the subproblem defined by this%pij, this%qij, etc. using dual
   !! interior point method
-  !! @note For a single constraint the Newton iteration on the multiplier is
-  !! safeguarded by a bracket and bisection, and an epsilon level that ends
-  !! at max_iter is reported in the log, see @ref MMA_dip_safeguard.
+  !! @note With mma.bisection, the Newton iteration on the multiplier of
+  !! a single constraint is safeguarded by a bracket and bisection. An
+  !! epsilon level that ends at max_iter is reported in the log, see
+  !! @ref MMA_dip_safeguard.
   subroutine mma_subsolve_dip_device(this, designx_d)
     class(mma_t), intent(inout) :: this
     type(c_ptr), intent(in) :: designx_d
@@ -991,7 +992,7 @@ contains
             call device_cmult(gradlambda%x_d, -1.0_rp, this%m)
 
             ! Tighten the bracket of the root (m = 1), gradlambda = -G(λ)
-            if (this%m .eq. 1) then
+            if (this%bisection) then
                call device_memcpy(gradlambda%x, gradlambda%x_d, this%m, &
                     DEVICE_TO_HOST, sync = .false.)
                call device_memcpy(lambda%x, lambda%x_d, this%m, &
@@ -1073,7 +1074,7 @@ contains
 
             ! Safeguarded step in λ (m = 1), see MMA_dip_safeguard
             bisect_now = .false.
-            if (this%m .eq. 1) then
+            if (this%bisection) then
                call device_memcpy(dlambda%x, dlambda%x_d, this%m, &
                     DEVICE_TO_HOST, sync = .true.)
                lambda_trial = lambda%x(1) + steg * dlambda%x(1)

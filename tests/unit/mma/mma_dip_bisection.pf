@@ -1,5 +1,5 @@
 !> Unit tests for the bisection safeguard of the MMA dual subsolver ("dip"),
-!! for a single constraint.
+!! for a single constraint, enabled by the option bisection.
 !!
 !! The subsolver starts its Newton iteration on the multiplier of the
 !! constraint at lambda = max(1, c / 2). Where every design variable sits on
@@ -17,7 +17,9 @@
 !! the iteration starts at lambda = c / 2 = 500, on the far plateau. The
 !! tests check the design update against the closed-form solution, and that
 !! an unconverged epsilon level is reported in the log while a converged
-!! solve is not.
+!! solve is not, both with the option on. They also check that the option is
+!! off by default, from the parameter line in the log, and that it is a setup
+!! error with another subsolver or with more than one constraint.
 module mma_dip_bisection
   use pfunit
   use num_types, only: rp
@@ -28,6 +30,9 @@ module mma_dip_bisection
   use vector, only: vector_t
   use matrix, only: matrix_t
   use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
+  use utils, only: throw_error, default_throw_error
+  use logger, only: neko_log
+  use json_module, only: json_file
 
   implicit none
 
@@ -65,6 +70,8 @@ module mma_dip_bisection
   real(kind=rp), parameter :: tol = 1.0e-8_rp
   !> Marker of the subsolver warning in the log file.
   character(len=*), parameter :: marker = 'MMA dip: '
+  !> Number of errors raised since the last reset.
+  integer :: n_errors = 0
 
 contains
 
@@ -81,6 +88,9 @@ contains
   !! as a failed assertion returns from the test before such a call.
   subroutine tearDown(this)
     class(test_mma_dip_bisection_case), intent(inout) :: this
+
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
 
     if (.not. this%built) return
     call this%mma%free()
@@ -136,7 +146,167 @@ contains
   end subroutine unconverged_level_is_reported_device
 
   ! ========================================================================== !
+  ! The option
+
+  !> The option is off unless it is set, as the parameter log shows.
+  @test(npes=[2])
+  subroutine bisection_off_by_default(this)
+    class(test_mma_dip_bisection_case), intent(inout) :: this
+    integer :: off_before, on_before, off_default, on_default, on_set
+
+    off_before = count_marker('DIP bisect F')
+    on_before = count_marker('DIP bisect T')
+
+    call build_problem(this, 'cpu', 140.0_rp, 0.03_rp, 100)
+    off_default = count_marker('DIP bisect F')
+    on_default = count_marker('DIP bisect T')
+    call tearDown(this)
+
+    call build_problem(this, 'cpu', 140.0_rp, 0.03_rp, 100, .true.)
+    on_set = count_marker('DIP bisect T')
+
+    if (pe_rank .eq. 0) then
+       @assertTrue(off_before .ge. 0, message = "log file not readable")
+       @assertEqual(off_before + 1, off_default, message = "off by default")
+       @assertEqual(on_before, on_default, message = "not on by default")
+       @assertEqual(on_default + 1, on_set, message = "on when set")
+    end if
+
+  end subroutine bisection_off_by_default
+
+  !> The same through the case file: the option is off without the key and
+  !! on with the key set to true.
+  @test(npes=[2])
+  subroutine bisection_off_by_default_json(this)
+    class(test_mma_dip_bisection_case), intent(inout) :: this
+    integer :: off_before, on_before, off_default, on_default, on_set
+
+    off_before = count_marker('DIP bisect F')
+    on_before = count_marker('DIP bisect T')
+
+    call init_json(this, '{"mma": {}}')
+    off_default = count_marker('DIP bisect F')
+    on_default = count_marker('DIP bisect T')
+
+    call init_json(this, '{"mma": {"bisection": true}}')
+    on_set = count_marker('DIP bisect T')
+
+    if (pe_rank .eq. 0) then
+       @assertTrue(off_before .ge. 0, message = "log file not readable")
+       @assertEqual(off_before + 1, off_default, message = "off without key")
+       @assertEqual(on_before, on_default, message = "not on without key")
+       @assertEqual(on_default + 1, on_set, message = "on with the key")
+    end if
+
+  end subroutine bisection_off_by_default_json
+
+  !> The option with the subsolver pdip is an error, and pdip without it is
+  !! not.
+  @test(npes=[2])
+  subroutine bisection_with_pdip_is_error(this)
+    class(test_mma_dip_bisection_case), intent(inout) :: this
+
+    n_errors = 0
+    throw_error => count_error
+    call init_only(this, 1, 'pdip', .false.)
+    @assertEqual(0, n_errors, message = "errors for pdip without the option")
+    call init_only(this, 1, 'pdip', .true.)
+    @assertEqual(1, n_errors, message = "errors for pdip with the option")
+    call init_only(this, 1, 'dip', .true.)
+    @assertEqual(1, n_errors, message = "errors for dip with the option")
+
+  end subroutine bisection_with_pdip_is_error
+
+  !> The option with two constraints is an error, and two constraints
+  !! without it are not.
+  @test(npes=[2])
+  subroutine bisection_two_constraints_is_error(this)
+    class(test_mma_dip_bisection_case), intent(inout) :: this
+
+    n_errors = 0
+    throw_error => count_error
+    call init_only(this, 2, 'dip', .false.)
+    @assertEqual(0, n_errors, message = "errors for m = 2 without the option")
+    call init_only(this, 2, 'dip', .true.)
+    @assertEqual(1, n_errors, message = "errors for m = 2 with the option")
+
+  end subroutine bisection_two_constraints_is_error
+
+  ! ========================================================================== !
   ! Helpers
+
+  !> Count an error in place of stopping.
+  !! @param filename The file that raised the error.
+  !! @param line_number The line that raised the error.
+  !! @param message The error message, if any.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+
+  end subroutine count_error
+
+  !> Initialise and free an MMA object with one constraint from the MMA
+  !! block of a case file, without a solve.
+  !! @param this The test case, owning the MMA objects.
+  !! @param case_text The case file, holding the MMA block.
+  subroutine init_json(this, case_text)
+    class(test_mma_dip_bisection_case), intent(inout) :: this
+    character(len=*), intent(in) :: case_text
+    type(json_file) :: json
+    real(kind=rp) :: scale
+    logical :: auto_scale
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call this%x%init(n)
+    this%x%x = x0
+    call this%x%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call json%load_from_string(case_text)
+
+    call this%mma%init_from_json(this%x, n, 1, json, scale, auto_scale)
+
+    call this%mma%free()
+    call this%x%free()
+    call json%destroy()
+
+  end subroutine init_json
+
+  !> Initialise and free an MMA object on the cpu backend, without a solve.
+  !! @param this The test case, owning the MMA objects.
+  !! @param m The number of constraints.
+  !! @param subsolver The MMA subsolver, 'dip' or 'pdip'.
+  !! @param bisection The value of the option.
+  subroutine init_only(this, m, subsolver, bisection)
+    class(test_mma_dip_bisection_case), intent(inout) :: this
+    integer, intent(in) :: m
+    character(len=*), intent(in) :: subsolver
+    logical, intent(in) :: bisection
+    integer :: n
+    real(kind=rp), allocatable :: xmin(:), xmax(:)
+    real(kind=rp), dimension(m) :: a, cc, d
+
+    n = n_global / this%getNumProcesses()
+    call this%x%init(n)
+    this%x%x = x0
+    allocate(xmin(n), xmax(n))
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+    a = 0.0_rp
+    cc = c
+    d = 1.0_rp
+
+    call this%mma%init_from_components(this%x, n, m, 1.0_rp, a, cc, d, &
+         xmin, xmax, bcknd = 'cpu', subsolver = subsolver, &
+         bisection = bisection)
+
+    call this%mma%free()
+    call this%x%free()
+    deallocate(xmin, xmax)
+
+  end subroutine init_only
 
   !> Solve the subproblem for several constraint values and step sizes of
   !! the multiplier root, and compare the new design with the closed form.
@@ -152,7 +322,7 @@ contains
 
     do i = 1, size(lj)
        do k = 1, size(fvals)
-          call build_problem(this, bcknd, lj(i), fvals(k), 100)
+          call build_problem(this, bcknd, lj(i), fvals(k), 100, .true.)
           call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
           call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
 
@@ -187,23 +357,22 @@ contains
     integer :: before, after_converged, after_short
 
     ! All ranks take part in the solves, the log is read on rank 0 only
-    before = count_marker()
+    before = count_marker(marker)
 
-    call build_problem(this, bcknd, 140.0_rp, 0.03_rp, 100)
+    call build_problem(this, bcknd, 140.0_rp, 0.03_rp, 100, .true.)
     call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
-    after_converged = count_marker()
+    after_converged = count_marker(marker)
     call tearDown(this)
 
     ! Two iterations per epsilon level cannot converge
-    call build_problem(this, bcknd, 140.0_rp, 0.03_rp, 2)
+    call build_problem(this, bcknd, 140.0_rp, 0.03_rp, 2, .true.)
     call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
-    after_short = count_marker()
+    after_short = count_marker(marker)
 
     if (pe_rank .eq. 0) then
        @assertTrue(before .ge. 0, message = "log file not readable")
        @assertEqual(before, after_converged, message = "no warning, converged")
-       @assertEqual(after_converged + 1, after_short, &
-            message = "one warning, max_iter 2")
+       @assertEqual(after_converged + 1, after_short, message = "one warning, max_iter 2")
     end if
 
   end subroutine check_warning
@@ -237,11 +406,13 @@ contains
   !! @param lj The multiplier at which the design variables switch bound.
   !! @param fval The constraint value at the starting design.
   !! @param max_iter The iterations allowed per epsilon level.
-  subroutine build_problem(this, bcknd, lj, fval, max_iter)
+  !! @param bisection The value of the option, left unset if absent.
+  subroutine build_problem(this, bcknd, lj, fval, max_iter, bisection)
     class(test_mma_dip_bisection_case), intent(inout) :: this
     character(len=*), intent(in) :: bcknd
     real(kind=rp), intent(in) :: lj, fval
     integer, intent(in) :: max_iter
+    logical, intent(in), optional :: bisection
     integer, parameter :: m = 1
     integer :: n
     real(kind=rp), allocatable :: xmin(:), xmax(:)
@@ -273,23 +444,28 @@ contains
 
     call this%mma%init_from_components(this%x, n, m, 1.0_rp, a, cc, d, &
          xmin, xmax, max_iter = max_iter, asyinit = asyinit, &
-         move_limit = move_limit, bcknd = bcknd, subsolver = 'dip')
+         move_limit = move_limit, bcknd = bcknd, subsolver = 'dip', &
+         bisection = bisection)
 
     deallocate(xmin, xmax)
 
   end subroutine build_problem
 
-  !> Count the subsolver warnings in the log file, which is written by
-  !! rank 0 only.
-  !! @return The number of lines holding the marker, or -1 on the other
+  !> Count the lines of the log file holding a text. The log file is
+  !! written by rank 0 only.
+  !! @param text The text to look for.
+  !! @return The number of lines holding the text, or -1 on the other
   !! ranks and if there is no log file.
-  function count_marker() result(n_found)
+  function count_marker(text) result(n_found)
+    character(len=*), intent(in) :: text
     integer :: n_found
     character(len=512) :: fname, line
     integer :: unit, ios, length
 
     n_found = -1
     if (pe_rank .ne. 0) return
+    ! The parameter lines are buffered until a flush
+    call neko_log%flush()
     call get_environment_variable('NEKO_LOG_FILE', fname, length)
     if (length .le. 0) return
 
@@ -301,7 +477,7 @@ contains
     do
        read(unit, '(A)', iostat = ios) line
        if (ios .ne. 0) exit
-       if (index(line, marker) .gt. 0) n_found = n_found + 1
+       if (index(line, text) .gt. 0) n_found = n_found + 1
     end do
     close(unit)
 
