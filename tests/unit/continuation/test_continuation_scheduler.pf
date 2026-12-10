@@ -140,6 +140,40 @@ contains
     call json%destroy()
   end subroutine read_p
 
+  !> Read the schedule of the first parameter of a scheduler from the values
+  !! it takes over the iterations, as the scheduler keeps the schedule itself
+  !! private. Consecutive equal values are taken as one step, so the schedule
+  !! must not repeat a value. The values are left as they are unless there
+  !! are as many as they hold.
+  !! @param sched The scheduler.
+  !! @param values The values the parameter steps through.
+  !! @param iterations The iterations of its first value.
+  subroutine schedule_of(sched, values, iterations)
+    type(continuation_scheduler_t), intent(inout) :: sched
+    real(kind=rp), intent(inout) :: values(:)
+    integer, intent(inout) :: iterations
+    !> More iterations than the schedules of these tests take.
+    integer, parameter :: n_samples = 16
+    real(kind=rp) :: samples(n_samples)
+    real(kind=rp), allocatable :: steps(:)
+    integer :: k
+
+    do k = 1, n_samples
+       call sched%update(k)
+       samples(k) = sched%get_value(1)
+    end do
+
+    steps = [samples(1)]
+    iterations = n_samples
+    do k = 2, n_samples
+       if (samples(k) .ne. samples(k - 1)) then
+          if (size(steps) .eq. 1) iterations = k - 1
+          steps = [steps, samples(k)]
+       end if
+    end do
+    if (size(steps) .eq. size(values)) values = steps
+  end subroutine schedule_of
+
   @test(npes=[1])
   subroutine test_real_constant_is_a_scalar(this)
     class(continuation_scheduler_tc), intent(inout) :: this
@@ -174,10 +208,7 @@ contains
     n_params = sched%get_n_params()
     values = -1.0_rp
     iterations = -1
-    if (n_params .eq. 1) then
-       values = sched%params(1)%values
-       iterations = sched%params(1)%iterations_per_value
-    end if
+    if (n_params .eq. 1) call schedule_of(sched, values, iterations)
     ! Two iterations per value: iterations 2, 3 and 5 take values 1, 2, 4.
     call sched%update(2)
     after(1) = target
@@ -185,6 +216,7 @@ contains
     after(2) = target
     call sched%update(5)
     after(3) = target
+    call sched%deregister(target)
     call sched%free()
 
     @assertFalse(raised, 'A vector constant raised an error')
@@ -267,10 +299,8 @@ contains
     n_params = sched%get_n_params()
     values = -1.0_rp
     iterations = -1
-    if (n_params .eq. 1) then
-       values = sched%params(1)%values
-       iterations = sched%params(1)%iterations_per_value
-    end if
+    if (n_params .eq. 1) call schedule_of(sched, values, iterations)
+    call sched%deregister(target)
     call sched%free()
 
     @assertFalse(raised, 'A vector constant raised an error')

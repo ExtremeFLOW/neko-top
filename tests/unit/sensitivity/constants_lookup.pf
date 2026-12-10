@@ -225,13 +225,17 @@ contains
     end select
     res%n_params = nekotop_continuation%get_n_params()
     do i = 1, res%n_params
-       if (nekotop_continuation%get_param_name(i) .eq. 'weight') then
-          res%weights = nekotop_continuation%params(i)%values
-          res%weight_iterations = &
-               nekotop_continuation%params(i)%iterations_per_value
+       if (trim(nekotop_continuation%get_name(i)) .eq. 'weight') then
+          call weight_schedule(i, res%weights, res%weight_iterations)
        end if
     end do
     if (.not. allocated(res%weights)) allocate(res%weights(0))
+    ! Sampling the schedule moved the weight; put it back where it was
+    if (continuation_iteration .gt. 0) then
+       call nekotop_continuation%update(continuation_iteration)
+    else
+       call nekotop_continuation%update(1)
+    end if
     call mma_residual(parameters, des, res%mma_residual)
 
     ! What the run computes
@@ -262,6 +266,37 @@ contains
     call neko_scratch_registry%init()
     call neko_const_registry%init()
   end subroutine run_case
+
+  !> Read the schedule of a continuation parameter from the values it
+  !! takes over the iterations, as the scheduler keeps the schedule itself
+  !! private. Consecutive equal values are taken as one step, so the
+  !! schedule must not repeat a value.
+  !! @param i The index of the parameter in the scheduler.
+  !! @param values The values the parameter steps through.
+  !! @param iterations The iterations of its first value.
+  subroutine weight_schedule(i, values, iterations)
+    integer, intent(in) :: i
+    real(kind=rp), allocatable, intent(inout) :: values(:)
+    integer, intent(inout) :: iterations
+    !> More iterations than the schedule of the case takes.
+    integer, parameter :: n_samples = 16
+    real(kind=rp) :: samples(n_samples)
+    integer :: k
+
+    do k = 1, n_samples
+       call nekotop_continuation%update(k)
+       samples(k) = nekotop_continuation%get_value(i)
+    end do
+
+    values = [samples(1)]
+    iterations = n_samples
+    do k = 2, n_samples
+       if (samples(k) .ne. samples(k - 1)) then
+          if (size(values) .eq. 1) iterations = k - 1
+          values = [values, samples(k)]
+       end if
+    end do
+  end subroutine weight_schedule
 
   !> Initialise MMA from the solver settings of the case, as the MMA
   !! optimizer does for a problem with one constraint, and return its largest
