@@ -107,13 +107,33 @@ which first checks that the Python packages import and that
 |---|---|
 | `test_files.py` | Every schema is well-formed draft 2020-12, its `$id` matches its path, its references resolve and it uses only keywords that Neko's own checker supports. |
 | `test_factories.py` | The type names a schema accepts equal the labels of the `select case` in the Fortran factory that builds that family. |
-| `test_tables.py` | Table-driven rows, each a fixture with a few edits: values the code accepts, values on which it aborts, and the other families of rule. |
-| `test_case_files.py` | Every `examples/**/*.case` and `tests/**/*.case` of the repository against the schemas. |
+| `test_tables.py` | Table-driven rows, each a fixture with a few edits: values the code accepts, values on which it aborts, and the other families of rule. Checked against Neko-TOP's part of the root only. |
+| `test_case_files.py` | Every `examples/**/*.case` and `tests/**/*.case` of the repository: against Neko's root, and against Neko-TOP's part of the root. |
 | `test_validator_cli.py` | The exit codes and the schema-directory discovery of the validator. |
 
 The fixtures `tests/schema/fixtures/topopt_steady.case`,
 `topopt_unsteady.case` and `neko_driver.case` are the valid bases that the table
 rows edit.
+
+### Neko's schemas and Neko-TOP's {#testing-schema-layers}
+
+A Neko-TOP case is a Neko case. The root schema is
+`allOf: [Neko's root, Neko-TOP's part]`, so a file that the Neko-TOP root
+accepts is always accepted by Neko's root, and the tests keep the two apart:
+
+- **Neko's layer.** `test_case_files.py` validates every case file of the
+  repository, the fixtures included, against Neko's own root. There is no list
+  of exceptions and no expected error. When a change of Neko's schemas makes
+  one of these tests fail, update the case file; the tests stay as they are.
+- **Neko-TOP's layer.** The table rows of `test_tables.py` and the case files
+  in `test_case_files.py` are checked against Neko-TOP's part of the
+  root alone (the `top_validator` fixture of `conftest.py`). They hold rules of
+  Neko-TOP only, so no rule of Neko's schemas is repeated in them.
+
+Keep it that way when adding tests: do not assert what Neko's schemas accept or
+reject for a key that Neko owns, and do not inspect the contents of Neko's
+schema files. The one thing the suite requires of Neko's schemas is the
+registered-type fallback (see \ref validating_case_files_neko).
 
 ### Adding or changing a type {#testing-schema-factories}
 
@@ -156,7 +176,7 @@ rows red, so the rows are what keeps a rule from silently disappearing:
   `LOOKUP_KEYS` holds the other keys that go through the lookup.
 - `OPTIMIZING_RESTRICTIONS`: for a restriction that applies only with an
   `optimization` object. Each row is checked twice: rejected with
-  `optimization`, accepted without it (and accepted by Neko's own root).
+  `optimization`, accepted without it.
 - `REGISTERED_BY_NEKO_TOP`: for the types that Neko-TOP registers in Neko's
   unions.
 
@@ -172,17 +192,23 @@ and confirm that its rows fail.
 
 ### Case files of the repository {#testing-schema-known}
 
-`test_case_files.py` puts every case file in exactly one of three places: it
-is valid; it is in `EXPECTED_REJECTED`, a fixture built to make the code abort,
-which the schema must reject at the path of that abort; or it is in
-`KNOWN_FAILURES`, which names the set of paths at which the schema rejects it and
-the reason (the code reads something other than the file says, or the file uses
-a key nothing reads). The `KNOWN_FAILURES` entries are *strict* expected
-failures: a file that becomes valid, or that fails at other paths, turns its
-test red. Fixing such a case file therefore means removing its entry in the
-same change, and adding a new case file that does not pass means either fixing
-the file or adding a documented entry. The list of the files that fail today is
-described, for users, in \ref validating_case_files_known.
+`test_case_files.py` checks every case file that git tracks below `examples/`
+and `tests/`. Each must pass Neko's own root and Neko-TOP's part of the root
+(see \ref testing-schema-layers). There is no list of known failures: a case
+file that a schema rejects is fixed, or the schema is, if the code does read
+what the file says. Two kinds of file are treated differently, and neither is
+a list of files waiting to be fixed:
+
+- **Abort fixtures.** `EXPECTED_REJECTED` names the fixtures built to make the
+  code abort. They are left out of both checks, and the schema must reject each
+  at the path of its abort.
+- **Custom drivers.** A case whose nearest `CMakeLists.txt` sets `DRIVER_TYPE`
+  to `"custom"` (or names a `DRIVER` file) is read by a driver of its own, which
+  the Neko-TOP schemas do not describe. It is checked against Neko's root only.
+  The validator makes the same distinction (see
+  \ref validating_case_files_drivers), so nothing is listed in the tests. A
+  test directory with a driver of its own sets `DRIVER_TYPE` in its
+  `CMakeLists.txt` for this purpose, as `tests/regression/mma` does.
 
 ## Keeping test executables in sync {#testing-build-fixtures}
 

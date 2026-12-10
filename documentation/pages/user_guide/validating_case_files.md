@@ -40,11 +40,11 @@ OK   tests/schema/fixtures/topopt_steady.case
 Validated 1 file(s).
 ```
 
-and a failing one, for example an objective with the key `phi_ref` that nothing
+and a failing one, for example an objective with a key `phi_ref` that nothing
 reads (see \ref objectives_and_constraints):
 
 ```
-FAIL examples/passive_scalar/passive_scalar.case
+FAIL my_case.case
      {'type': 'scalar_mixing', 'mask_name': 'objective_domain', 'phi_ref': 0.5, 'weight': 1.0} is not valid under any of the given schemas
      at $.optimization.objectives[0]
 1 of 1 file(s) failed validation.
@@ -101,13 +101,11 @@ In this workspace `NEKO_DIR` is normally set by `prepare.env` (see
 \attention Neko-TOP's schemas rely on a feature of Neko's: the
 registered-type fallback of its schemas, by which a user-registered type (here
 the `steady` simulation component of Neko-TOP) is admitted by Neko's union of
-simulation components. Neko's schemas contain it from the Neko change that adds
-it (the Neko branch `worktree-docs-schema-code-key-audit`, until its pull
-request is merged and released). With an older Neko the validator finds the
+simulation components. With an older Neko the validator finds the
 directory but then detects, by checking that a `steady` component is accepted,
 that the schemas are too old; it reports so and exits with code `3`, and the
 schema tests of the test suite are skipped (see \ref testing-schema). Build and
-install a Neko that contains the change, or point `--neko-schema-dir` at its
+install a Neko that contains the feature, or point `--neko-schema-dir` at its
 `doc/schemas` directory, to validate.
 
 ## What the schemas check {#validating_case_files_scope}
@@ -171,15 +169,25 @@ The rules that were considered and left out for that reason are listed with
 their code behaviour in the schema tests (`ACCEPTED_AFTER_THE_TRIM` in
 `tests/schema/test_tables.py`).
 
-## Case files of the repository that fail today {#validating_case_files_known}
+## Examples with a driver of their own {#validating_case_files_drivers}
 
-Not every case file shipped in `examples/` and `tests/` passes. Several use a
-key that no code reads (for instance `phi_ref` for the scalar-mixing objective,
-`optimization.domain` in place of `optimization.design.domain`, or
-`state_recovery.enabled`), combine a `steady` component with `"unsteady": true`,
-or belong to a driver of its own that has no `optimization.design`. They run
-today because the code ignores the surplus keys, and the schema rejects them on
-purpose. They are listed, each with the paths at which it fails and the reason,
-in `KNOWN_FAILURES` in `tests/schema/test_case_files.py`, and are to be corrected
-in the case files themselves. See \ref testing-schema for how that list is
-enforced.
+The Neko-TOP schemas describe what the topology optimization drivers read. An
+example that brings a driver of its own (`examples/mma`, `examples/1d_beam`
+and `examples/heat_compliance`) reads its case file with its own code, for
+instance an `optimization` object that holds a `solver` and no `design`. The
+validator recognises such a case by the `CMakeLists.txt` of its example: when
+the nearest `CMakeLists.txt` at or above the case file sets `DRIVER_TYPE` to
+`"custom"`, or names a `DRIVER` file, the case is validated against Neko's
+schemas only, and its line says so:
+
+```
+OK   examples/mma/mma.case (custom driver: Neko's schema only)
+```
+
+## Case files of the repository {#validating_case_files_known}
+
+Every case file shipped in `examples/` and `tests/` is expected to pass, and
+the test suite checks it (see \ref testing-schema-known). The exception is a
+handful of fixtures under `tests/unit` that are built to make the code abort:
+the schema rejects them on purpose, at the setting that causes the abort. They
+are listed in `EXPECTED_REJECTED` in `tests/schema/test_case_files.py`.
