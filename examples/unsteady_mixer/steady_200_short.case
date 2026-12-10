@@ -24,10 +24,7 @@
                 "type": "gmres",
                 "preconditioner": {
                     "type": "phmg",
-                    "pcoarsening_schedule": [ 3, 2, 1 ],
-                    "coarse_grid": {
-                        "solver": "tamg"
-                    }
+                    "pcoarsening_schedule": [ 3, 2, 1 ]
                 },
                 "absolute_tolerance": 1e-7,
                 "max_iterations": 800
@@ -200,7 +197,7 @@
             {
                 "type": "scalar_mixing",
                 "mask_name": "objective_domain",
-                "phi_ref": 0.5,
+                "target_concentration": 0.5,
                 "weight": 10.8336275609
             },
             {
