@@ -1,5 +1,5 @@
 !> Unit tests for the bisection safeguard of the MMA dual subsolver ("dip"),
-!! for a single constraint, enabled by the option dip_bisection.
+!! for a single constraint, enabled by the option bisection.
 !!
 !! The subsolver starts its Newton iteration on the multiplier of the
 !! constraint at lambda = max(1, c / 2). Where every design variable sits on
@@ -188,7 +188,7 @@ contains
     off_default = count_marker('dip_bisect F')
     on_default = count_marker('dip_bisect T')
 
-    call init_json(this, '{"mma": {"dip_bisection": true}}')
+    call init_json(this, '{"mma": {"bisection": true}}')
     on_set = count_marker('dip_bisect T')
 
     if (pe_rank .eq. 0) then
@@ -278,12 +278,12 @@ contains
   !! @param this The test case, owning the MMA objects.
   !! @param m The number of constraints.
   !! @param subsolver The MMA subsolver, 'dip' or 'pdip'.
-  !! @param dip_bisection The value of the option.
-  subroutine init_only(this, m, subsolver, dip_bisection)
+  !! @param bisection The value of the option.
+  subroutine init_only(this, m, subsolver, bisection)
     class(test_mma_dip_bisection_case), intent(inout) :: this
     integer, intent(in) :: m
     character(len=*), intent(in) :: subsolver
-    logical, intent(in) :: dip_bisection
+    logical, intent(in) :: bisection
     integer :: n
     real(kind=rp), allocatable :: xmin(:), xmax(:)
     real(kind=rp), dimension(m) :: a, cc, d
@@ -300,7 +300,7 @@ contains
 
     call this%mma%init_from_components(this%x, n, m, 1.0_rp, a, cc, d, &
          xmin, xmax, bcknd = 'cpu', subsolver = subsolver, &
-         dip_bisection = dip_bisection)
+         bisection = bisection)
 
     call this%mma%free()
     call this%x%free()
@@ -407,13 +407,13 @@ contains
   !! @param lj The multiplier at which the design variables switch bound.
   !! @param fval The constraint value at the starting design.
   !! @param max_iter The iterations allowed per epsilon level.
-  !! @param dip_bisection The value of the option, left unset if absent.
-  subroutine build_problem(this, bcknd, lj, fval, max_iter, dip_bisection)
+  !! @param bisection The value of the option, left unset if absent.
+  subroutine build_problem(this, bcknd, lj, fval, max_iter, bisection)
     class(test_mma_dip_bisection_case), intent(inout) :: this
     character(len=*), intent(in) :: bcknd
     real(kind=rp), intent(in) :: lj, fval
     integer, intent(in) :: max_iter
-    logical, intent(in), optional :: dip_bisection
+    logical, intent(in), optional :: bisection
     integer, parameter :: m = 1
     integer :: n
     real(kind=rp), allocatable :: xmin(:), xmax(:)
@@ -446,7 +446,7 @@ contains
     call this%mma%init_from_components(this%x, n, m, 1.0_rp, a, cc, d, &
          xmin, xmax, max_iter = max_iter, asyinit = asyinit, &
          move_limit = move_limit, bcknd = bcknd, subsolver = 'dip', &
-         dip_bisection = dip_bisection)
+         bisection = bisection)
 
     deallocate(xmin, xmax)
 
