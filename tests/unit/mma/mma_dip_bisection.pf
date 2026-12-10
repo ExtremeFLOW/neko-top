@@ -372,8 +372,7 @@ contains
     if (pe_rank .eq. 0) then
        @assertTrue(before .ge. 0, message = "log file not readable")
        @assertEqual(before, after_converged, message = "no warning, converged")
-       @assertEqual(after_converged + 1, after_short, &
-            message = "one warning, max_iter 2")
+       @assertEqual(after_converged + 1, after_short, message = "one warning, max_iter 2")
     end if
 
   end subroutine check_warning
