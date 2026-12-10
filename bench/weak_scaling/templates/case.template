@@ -28,10 +28,7 @@
                 "type": "gmres",
                 "preconditioner": {
                     "type": "phmg",
-                    "pcoarsening_schedule": [3, 1],
-                    "coarse_grid":{
-                        "solver": "tamg"
-                    }
+                    "pcoarsening_schedule": [3, 1]
                 },
                 "absolute_tolerance": 1e-5,
                 "max_iterations": 800
