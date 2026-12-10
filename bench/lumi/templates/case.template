@@ -21,6 +21,7 @@
             "scheme": "pnpn",
             "Re": 1000.0,
             "output_control": "never",
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
@@ -60,6 +61,7 @@
             "name": "temperature",
             "enabled": true,
             "Pe": 1000.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {

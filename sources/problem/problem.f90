@@ -53,7 +53,7 @@ module problem
   use json_module, only: json_file
   use json_utils, only: json_extract_item, json_get, json_get_or_default
   use simulation_m, only: simulation_t
-  use logger, only: neko_log, LOG_SIZE
+  use logger, only: neko_log
   use math, only: copy
   use time_state, only: time_state_t
   use vector_math, only: vector_add2, vector_cfill
@@ -223,6 +223,9 @@ module problem
      procedure, pass(this) :: get_n_objectives => problem_get_num_objectives
      !> Return the number of constraints.
      procedure, pass(this) :: get_n_constraints => problem_get_num_constraints
+     !> Return the name of a constraint.
+     procedure, pass(this), public :: get_constraint_name => &
+          problem_get_constraint_name
 
      !> Return the logfile header
      procedure, pass(this) :: get_log_header => problem_get_log_header
@@ -612,16 +615,14 @@ contains
   !! @param this The problem.
   subroutine problem_check_objective_windows(this)
     class(problem_t), intent(inout) :: this
-    character(len=LOG_SIZE) :: log_buf
     integer :: i
 
     do i = 1, this%n_objectives
        if (this%objective_list(i)%objective%value_weight .gt. 0.0_xp) cycle
 
-       write (log_buf, '(A,A,A)') "Objective '", &
-            this%objective_list(i)%objective%get_name(), &
-            "' was never sampled; its time window misses the run."
-       call neko_log%warning(trim(log_buf))
+       call neko_log%warning("Objective '" // &
+            this%objective_list(i)%objective%get_name() // &
+            "' was never sampled; its time window misses the run.")
     end do
   end subroutine problem_check_objective_windows
 
@@ -1055,13 +1056,33 @@ contains
   !!
   !! This function constructs the sensitivity of the constraint values from the
   !! individual constraints.
+  !!
+  !! **Layout**: row \f$i\f$ of `sensitivity` holds the sensitivity of
+  !! constraint \f$i\f$, so the matrix is `(n_constraints, n_design)` and
+  !! *not* the other way round. That is asserted on below rather than assumed,
+  !! because a transposed allocation is silent at `n_constraints == 1` -- the
+  !! two shapes hold the same number of entries and the single row spans the
+  !! whole allocation -- and becomes memory corruption the moment a second
+  !! constraint is added. A caller got this wrong for exactly that reason.
+  !!
   !! @param[in] this The problem to update the objectives with.
-  !! @param[inout] sensitivity The matrix of all constraint sensitivities.
+  !! @param[inout] sensitivity The matrix of all constraint sensitivities,
+  !!        shaped `(n_constraints, n_design)`.
   subroutine problem_get_constraint_sensitivities(this, sensitivity)
     class(problem_t), intent(inout) :: this
-    type(matrix_t), target, intent(inout) :: sensitivity
-    real(kind=rp), pointer :: row(:)
-    integer :: i
+    type(matrix_t), intent(inout) :: sensitivity
+    character(len=128) :: shape_str
+    integer :: i, j
+
+    if (sensitivity%get_nrows() .ne. this%n_constraints .or. &
+         sensitivity%get_ncols() .ne. this%n_design) then
+       write(shape_str, '(A,I0,A,I0,A,I0,A,I0,A)') &
+            ' expected (', this%n_constraints, ', ', this%n_design, &
+            '), got (', sensitivity%get_nrows(), ', ', &
+            sensitivity%get_ncols(), ')'
+       call neko_error('get_constraint_sensitivities: the destination ' // &
+            'matrix must be (n_constraints, n_design);' // trim(shape_str))
+    end if
 
     ! Copy all constraint sensitivities to host, sync on last one
     do i = 1, this%n_constraints
@@ -1069,11 +1090,14 @@ contains
             DEVICE_TO_HOST, sync = i .eq. this%n_constraints)
     end do
 
+    ! Written element-wise rather than through a contiguous row pointer: a
+    ! row of a column-major matrix is strided, so remapping it onto a
+    ! contiguous array is non-conforming and aliases the neighbouring rows.
     do i = 1, this%n_constraints
-       row(1:this%n_design) => sensitivity%x(i, :)
-
-       call copy(row, this%constraint_list(i)%constraint%sensitivity%x, &
-            this%n_design)
+       do j = 1, this%n_design
+          sensitivity%x(i, j) = &
+               this%constraint_list(i)%constraint%sensitivity%x(j)
+       end do
     end do
 
     call sensitivity%copy_from(HOST_TO_DEVICE, sync = .true.)
@@ -1098,6 +1122,27 @@ contains
 
     n = this%n_constraints
   end function problem_get_num_constraints
+
+  !> Return the name of a constraint.
+  !!
+  !! The constraint list is private, so a caller selecting a constraint by
+  !! the name it was given in the case file has no other way to resolve it.
+  !!
+  !! @param[in] this The problem object.
+  !! @param[in] i 1-based index of the constraint, in case-file order.
+  !! @return The constraint's name.
+  function problem_get_constraint_name(this, i) result(name)
+    class(problem_t), intent(in) :: this
+    integer, intent(in) :: i
+    character(len=25) :: name
+
+    if (i .lt. 1 .or. i .gt. this%n_constraints) then
+       call neko_error('get_constraint_name: constraint index out of range')
+    end if
+
+    name = this%constraint_list(i)%constraint%name
+
+  end function problem_get_constraint_name
 
   !> Return the header for the problem.
   !! @param[in] this The problem object.
@@ -1147,24 +1192,27 @@ contains
   subroutine problem_append_log_headers(buff, functional)
     character(len=:), allocatable, intent(inout) :: buff
     class(base_functional_t), intent(in) :: functional
-    integer, parameter :: width = 256
-    character(len=width), allocatable :: headers(:)
-    integer :: j, n
+    integer, parameter :: min_width = 256
+    integer, parameter :: suffix_len = 32
+    integer :: j, n, width
 
     n = functional%get_log_size()
     if (n .lt. 1) return
 
-    allocate(headers(n))
-    call functional%get_log_headers(headers)
+    width = max(min_width, len(functional%get_name()) + suffix_len)
+    block
+      character(len=width) :: headers(n)
 
-    do j = 1, n
-       if (len_trim(headers(j)) .eq. width) then
-          call neko_log%warning("Log header may be truncated: " // headers(j))
-       end if
-       buff = buff // ", " // trim(headers(j))
-    end do
+      call functional%get_log_headers(headers)
 
-    deallocate(headers)
+      do j = 1, n
+         if (len_trim(headers(j)) .eq. width) then
+            call neko_log%warning("Log header may be truncated: " // &
+                 headers(j))
+         end if
+         buff = buff // ", " // trim(headers(j))
+      end do
+    end block
   end subroutine problem_append_log_headers
 
   !> Return the base log size (excluding iter and optimizer extras).
