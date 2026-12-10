@@ -928,7 +928,7 @@ contains
     ! initial value for the parameters in the subsolve based on
     ! page 15 of "https://people.kth.se/~krille/mmagcmma.pdf"
 
-    bisection = this%dip_bisection .and. this%m .eq. 1
+    bisection = this%dip_bisection
     epsi = 1.0_rp !100
     n_unconverged = 0
     last_residual = 0.0_rp
