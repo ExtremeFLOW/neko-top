@@ -9,6 +9,10 @@ The Neko-TOP schemas extend Neko's, so the registry holds the schemas of both
 projects, each keyed by its declared `$id`. Neko's schemas are not copied: they
 are read from a Neko install (or source tree) found at run time.
 
+A case file of an example with a driver of its own (`DRIVER_TYPE "custom"` in
+the CMakeLists.txt of its directory) is read by code the Neko-TOP schemas do
+not describe, so it is validated against Neko's root only.
+
 Exit codes: 0 all files valid, 1 a file failed (or Neko-TOP's own schemas
 are broken, see TopSchemaError), 2 usage error, 3 Neko's schemas are missing
 or too old for Neko-TOP's.
@@ -20,6 +24,7 @@ import argparse
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -471,6 +476,44 @@ def validate_instance(
     return [(e.json_path, e.message) for e in errors]
 
 
+# --------------------------------------------------------------------------- #
+# The driver of a case file, from the CMakeLists.txt of its example
+# --------------------------------------------------------------------------- #
+_CMAKE_COMMENT = re.compile(r"#.*")
+_DRIVER_TYPE = re.compile(
+    r"\bset\s*\(\s*DRIVER_TYPE\s+\"?([\w-]+)\"?\s*\)", re.IGNORECASE)
+_DRIVER_FILE = re.compile(r"\bset\s*\(\s*DRIVER\s", re.IGNORECASE)
+
+
+def driver_type(case_file: Path) -> str | None:
+    """The `DRIVER_TYPE` of the example a case file belongs to, or None.
+
+    Read from the nearest CMakeLists.txt at or above the directory of the
+    case file (see cmake/NekoTopBuildExamples.cmake for the types). As in
+    `build_example`, a `DRIVER` file makes the type `custom` whatever
+    `DRIVER_TYPE` says.
+    """
+    for directory in Path(case_file).resolve().parents:
+        cmake = directory / "CMakeLists.txt"
+        if not cmake.is_file():
+            continue
+        try:
+            text = _CMAKE_COMMENT.sub("", cmake.read_text())
+        except OSError:
+            return None
+        if _DRIVER_FILE.search(text):
+            return "custom"
+        found = _DRIVER_TYPE.search(text)
+        return found.group(1).lower() if found else None
+    return None
+
+
+def has_custom_driver(case_file: Path) -> bool:
+    """Whether the case file is read by a driver of its own, which the
+    Neko-TOP schemas do not describe."""
+    return driver_type(case_file) == "custom"
+
+
 def iter_case_files(paths: list[str]) -> list[Path]:
     files: set[Path] = set()
     for raw in paths:
@@ -537,6 +580,7 @@ def main(argv: list[str] | None = None) -> int:
         print("No case files found.", file=sys.stderr)
         return EXIT_USAGE
 
+    neko_only = make_validator(loaded.registry, loaded.schemas, "neko")
     failures = 0
     for case_file in case_files:
         try:
@@ -546,12 +590,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL {case_file}")
             print(f"     {exc}")
             continue
-        errors = validate_instance(loaded.validator, data, args.all_errors)
+        validator, note = loaded.validator, ""
+        if args.root == "neko-top" and has_custom_driver(case_file):
+            validator, note = neko_only, " (custom driver: Neko's schema only)"
+        errors = validate_instance(validator, data, args.all_errors)
         if not errors:
-            print(f"OK   {case_file}")
+            print(f"OK   {case_file}{note}")
             continue
         failures += 1
-        print(f"FAIL {case_file}")
+        print(f"FAIL {case_file}{note}")
         for json_path, message in errors:
             print(f"     {message}")
             print(f"     at {json_path}")
