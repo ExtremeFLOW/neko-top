@@ -113,7 +113,7 @@ install a Neko that contains the feature, or point `--neko-schema-dir` at its
 The schemas encode **structure and aborts**. For every key they check:
 
 - that the key exists (a key that nothing reads is rejected, so a misspelling
-  such as `phi_ref` for `target_concentration` does not pass silently), and
+  such as `target_concentration` for `phi_ref` does not pass silently), and
   where it sits: nesting is part of the check, so a `domain` under
   `optimization` instead of under `optimization.design` is reported;
 - its JSON type, including real versus integer, and whether a constants name

@@ -84,6 +84,10 @@ the length of the run, so **a windowed objective does not change when the run
 is made longer**: an objective windowed to \f$[2.5, 6.0]\f$ reports the same
 value whether the simulation stops at \f$t = 6\f$ or continues to \f$t = 20\f$.
 
+The sample after the \f$n\f$-th timestep is taken at \f$t_0 + n \Delta t\f$,
+counted from the time \f$t_0\f$ the run starts from, rather than at a time
+summed step by step, whose round-off grows with the length of the run.
+
 A window that never overlaps the simulated interval accumulates nothing. The
 objective then reports zero and a warning is written to the log.
 
@@ -104,11 +108,9 @@ The two paths agree wherever they are asking the same question. Once a problem
 has reached a steady state, an unsteady objective averaged over a window inside
 the converged part of the run reports what the steady path reports for the same
 problem: the field no longer changes, so its average over the window is its
-converged value. `tests/unit/objectives/steady_unsteady_converged` is exactly
-this check, and it holds to the iterative solvers' own round-off. Note that
-`steady_simcomp` freezes the fluid on convergence but not the scalar, so set
-`scalar_coupled` when a scalar objective is involved, or the objective may be
-evaluated on a scalar that has not settled.
+converged value. The `steady` simulation component, which drives a steady
+problem to convergence and freezes the fluid there, belongs to the steady path
+alone: an unsteady problem that declares it stops with an error at setup.
 
 They also agree trivially at the end of any run, converged or not: an unsteady
 objective windowed to the final timestep alone reports exactly what the steady
@@ -134,6 +136,7 @@ For example,
 ```json
 {
     "type": "scalar_mixing",
+    "phi_ref": 0.5,
     "weight": 1.0,
     "start_time": 2.5,
     "end_time": 6.0
@@ -253,15 +256,11 @@ and has the following input parameters:
 |------|--------------|-------------------|---------------|
 | `weight`| The weight used in the objective. An array is stepped through by continuation, see \ref objectives_weight_continuation. | Real or array of reals | `1.0` |
 | `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String | `""`|
-| `target_concentration` | \f$\phi_\text{ref}\f$ in the above equation. | Real | `0.5`|
+| `phi_ref` | \f$\phi_\text{ref}\f$ in the above equation. | Real | - |
 | `scalar_name` | The name of the primal scalar the objective is evaluated on. | String | `"s"` |
 | `name`| The name that will appear in `optimization_data.csv` | String | `Scalar Mixing`|
 | `start_time` | Start of the active time window for unsteady accumulation. | Real | `0.0` |
 | `end_time` | End of the active time window for unsteady accumulation. | Real | `+\infty` |
-
-\attention The key for the target concentration is `target_concentration`. The
-code reads no key named `phi_ref`, so a case file that writes `phi_ref` still
-runs, silently, with the default `0.5`, and the schema rejects the key.
 
 \note The objective needs an adjoint scalar: without `case.adjoint_scalar`
 the set-up stops with "adjoint passive scalar not initialized". See

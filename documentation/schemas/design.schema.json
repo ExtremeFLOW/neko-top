@@ -57,8 +57,7 @@
       "$comment": "sources/design/design_types/design_brinkman.f90:273-319",
       "type": "object",
       "required": [
-        "type",
-        "mapping"
+        "type"
       ],
       "properties": {
         "type": {
@@ -149,7 +148,7 @@
           ]
         },
         "mapping": {
-          "description": "Mapping cascade from the design to the Brinkman amplitude (required: without it a null pointer is dereferenced, mapping_handler.f90:644).",
+          "description": "Mapping cascade from the design to the Brinkman amplitude. Without it the cascade is empty: the amplitude is the design made continuous (design_brinkman.f90:328-330).",
           "type": "array",
           "items": {
             "$ref": "urn:neko-top:schema:mapping#/$defs/mapping"

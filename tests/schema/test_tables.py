@@ -292,6 +292,8 @@ ACCEPTED_BY_THE_CODE = [
     # time_window_tester.f90:128,137
     ("time_window_test_unsteady", U,
      {"optimization.time_window_test": {"tolerance": 1.0e-10}}),
+    # design_brinkman.f90:328-330: without a mapping the cascade is empty.
+    ("design_without_mapping", S, {"optimization.design.mapping": DEL}),
 ]
 
 # --------------------------------------------------------------------------- #
@@ -452,15 +454,19 @@ REJECTED_AS_THE_CODE_ABORTS = [
     # objective_factory.f90:81
     ("objective_unknown_type", S,
      {"optimization.objectives[0].type": "drag"}, "objectives[0]"),
-    # scalar_mixing_objective_function.f90:129: phi_ref is not read.
-    ("scalar_mixing_phi_ref", S,
-     {"optimization.objectives[0].phi_ref": 0.5}, "objectives[0]"),
-    # target_concentration is read for scalar_mixing only.
-    ("viscous_dissipation_target_concentration", S,
-     {"optimization.objectives[1].target_concentration": 0.5},
+    # scalar_mixing_objective_function.f90:128: target_concentration is not
+    # read, and phi_ref is read without a default.
+    ("scalar_mixing_target_concentration", S,
+     {"optimization.objectives[0].target_concentration": 0.5},
+     "objectives[0]"),
+    ("scalar_mixing_without_phi_ref", S,
+     {"optimization.objectives[0].phi_ref": DEL}, "objectives[0]"),
+    # phi_ref is read for scalar_mixing only.
+    ("viscous_dissipation_phi_ref", S,
+     {"optimization.objectives[1].phi_ref": 0.5},
      "objectives[1]"),
     ("objective_target_integer", S,
-     {"optimization.objectives[0].target_concentration": 1}, "objectives[0]"),
+     {"optimization.objectives[0].phi_ref": 1}, "objectives[0]"),
     # continuation_scheduler.f90:132-138,155: without `weight` the key
     # weight_iterations is never read.
     ("objective_weight_iterations_without_weight", S,
@@ -496,9 +502,6 @@ REJECTED_AS_THE_CODE_ABORTS = [
     # design.f90:262: simple always aborts in the shipped drivers.
     ("design_simple", S,
      {"optimization.design": {"type": "simple"}}, "optimization.design"),
-    # mapping_handler.f90:644: no mapping, null pointer.
-    ("design_without_mapping", S,
-     {"optimization.design.mapping": DEL}, "optimization.design"),
     # design_brinkman.f90:302,307
     ("design_point_zone_without_zone", S,
      {"optimization.design.domain": {"type": "point_zone"}},
@@ -853,9 +856,10 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"case.adjoint_scalar.enabled": "yes"}, "adjoint_scalar.enabled"),
     ("adjoint_scalar_advection_string", S,
      {"case.adjoint_scalar.advection": "yes"}, "adjoint_scalar.advection"),
-    ("adjoint_scalar_dealias_coupling_string", S,
-     {"case.adjoint_scalar.dealias_coupling_term": "yes"},
-     "adjoint_scalar.dealias_coupling_term"),
+    # The key is no longer read: the coupling term follows
+    # case.numerics.dealias.
+    ("adjoint_scalar_dealias_coupling_removed", S,
+     {"case.adjoint_scalar.dealias_coupling_term": True}, "adjoint_scalar"),
     # adjoint_case.f90:452-480 and neko src/common/json_utils.f90:599
     ("adjoint_output_value_simulationtime_without_value", S,
      {"case.adjoint_fluid.output_control": "simulationtime"}, "adjoint_fluid"),
@@ -934,8 +938,8 @@ NUMERIC_KEYS = [
      0.0, "t0"),
     ("objective_end_time", S, "optimization.objectives[0].end_time",
      1.0, "t1"),
-    ("mixing_target_concentration", S,
-     "optimization.objectives[0].target_concentration", 0.5, "target"),
+    ("mixing_phi_ref", S,
+     "optimization.objectives[0].phi_ref", 0.5, "target"),
     ("mma_scale", S, "optimization.solver.mma.scale", 10.0, "scale"),
     ("mma_xmax", S, "optimization.solver.mma.xmax", 1.0, "xmax"),
     ("mma_epsimin", S, "optimization.solver.mma.epsimin", 1.0e-9, "eps"),
@@ -1249,7 +1253,7 @@ OPTIMIZING_RESTRICTIONS = [
       "case.adjoint_scalars": [{"primal_name": "s"}],
       "optimization.objectives[0]": {"type": "viscous_dissipation"}},
      "adjoint_scalars"),
-    # scalar_mixing_objective_function.f90:171
+    # scalar_mixing_objective_function.f90:175
     ("scalar_mixing_without_adjoint_scalar", S,
      {"case.scalar.enabled": False, "case.adjoint_scalar.enabled": False},
      "adjoint_scalar"),
@@ -1276,8 +1280,6 @@ OPTIMIZING_RESTRICTIONS = [
 # --------------------------------------------------------------------------- #
 # Round 2 of the code audit.
 # --------------------------------------------------------------------------- #
-_VOLUME = {"type": "volume", "mask_name": "optimization_domain",
-           "limit": 0.1, "mapping": [{"type": "linear", "f_max": 1.0}]}
 _NO_SCALAR = {"case.scalar": DEL, "case.adjoint_scalar": DEL,
               "optimization.objectives[0]": {"type": "viscous_dissipation"}}
 _NO_ADJOINT_SCALAR_OBJECTIVE = {"optimization.objectives[0]":
@@ -1463,13 +1465,6 @@ REJECTED_AS_THE_CODE_ABORTS += [
     ("time_window_test_without_objectives_key", U,
      {"optimization.time_window_test": {"tolerance": 1.0e-10},
       "optimization.objectives": DEL}, "optimization"),
-    # problem_tester.f90:96-108: two constraints abort the sensitivity tester.
-    ("fd_test_two_constraints", S,
-     {"optimization.fd_test_tolerance": 1.0e-3,
-      "optimization.constraints[1]": _VOLUME}, "constraints"),
-    ("fd_test_continuation_iteration_two_constraints", S,
-     {"optimization.fd_test_continuation_iteration": 1,
-      "optimization.constraints[1]": _VOLUME}, "constraints"),
     # json_get_or_default checks the JSON type of what it reads.
     ("fd_test_continuation_iteration_real", S,
      {"optimization.fd_test_continuation_iteration": 2.0},
@@ -1687,7 +1682,7 @@ REJECTED_AS_THE_CODE_ABORTS += [
     ("unsteady_with_steady_is_user_false", U,
      {"case.simulation_components": [{"type": "steady", "is_user": False}]},
      "simulation_components"),
-    # scalar_mixing_objective_function.f90:171: needs an enabled adjoint
+    # scalar_mixing_objective_function.f90:175: needs an enabled adjoint
     # scalar, so also an absent one.
     ("scalar_mixing_without_adjoint_scalar", S,
      {"case.adjoint_scalar": DEL}, "$.case"),

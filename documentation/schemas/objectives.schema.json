@@ -65,10 +65,11 @@
     },
     "scalarMixingObjective": {
       "description": "Scalar mixing; needs an adjoint scalar (see the case-file root).",
-      "$comment": "sources/problem/objectives/scalar_mixing_objective_function.f90:126-134. The key `phi_ref` that some case files carry is not read.",
+      "$comment": "sources/problem/objectives/scalar_mixing_objective_function.f90:127-142. `phi_ref` is read without a default, so a case file without it aborts.",
       "type": "object",
       "required": [
-        "type"
+        "type",
+        "phi_ref"
       ],
       "properties": {
         "type": {
@@ -98,8 +99,8 @@
           "description": "End of the evaluation window; used only by unsteady runs. Default: no end.",
           "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
         },
-        "target_concentration": {
-          "description": "Target scalar concentration. Default 0.5.",
+        "phi_ref": {
+          "description": "Target scalar concentration. Required: there is no default.",
           "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
         },
         "scalar_name": {

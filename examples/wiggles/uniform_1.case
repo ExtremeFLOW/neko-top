@@ -61,6 +61,7 @@
             "name": "Scalar",
             "enabled": true,
             "Pe": 1000.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {
@@ -204,7 +205,7 @@
             {
                 "type": "scalar_mixing",
                 "mask_name": "objective_domain",
-                "target_concentration": 0.5,
+                "phi_ref": 0.5,
                 "weight": 1.0
             },
             {

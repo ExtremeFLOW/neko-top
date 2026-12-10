@@ -43,12 +43,113 @@
           "additionalProperties": false
         },
         "fd_test_tolerance": {
-          "description": "Read only by the sensitivity test drivers (unit: tests/unit/sensitivity/problem_tester.f90:75, default 1.0e-5; regression: tests/regression/sensitivity/problem_tester.f90:75, default 1.0e-3). Tolerance on the finite-difference error at the smallest perturbation; above 0, because the tester aborts when abs(error) > tolerance (tests/shared/sensitivity.f90:199), which a zero or negative value always does. The sensitivity test drivers accept a single constraint at most (see the rule on `constraints`).",
+          "description": "Read only by the sensitivity test drivers (unit: tests/unit/sensitivity/problem_tester.f90:75, default 1.0e-5; regression: tests/regression/sensitivity/problem_tester.f90:75, default 1.0e-3). Tolerance on the finite-difference error at the smallest perturbation; above 0, because the tester aborts when abs(error) > tolerance (tests/shared/sensitivity.f90:199), which a zero or negative value always does.",
           "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
         },
         "fd_test_continuation_iteration": {
           "description": "Read only by the sensitivity test driver (tests/unit/sensitivity/problem_tester.f90:79): continuation iteration to test at. Default 0.",
           "type": "integer"
+        },
+        "fd_test_strict": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:373-374): apply the strict finite-difference criterion. Default false.",
+          "type": "boolean"
+        },
+        "fd_test_order": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:378-379): the truncation order the strict criterion expects. Default 1, or 2 with a central difference. Above 0 (:391-393 aborts otherwise), and larger than `fd_test_order_tolerance` (:410-416).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_order_tolerance": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:380-382): half-width of the accepted band around `fd_test_order`. Above 0 (:394-397 aborts otherwise), and smaller than `fd_test_order` (:410-416).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_plateau_fraction": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:383-385): how flat, as a fraction of the tolerance, a window must be to bound the bias. Above 0 (:398-401 aborts otherwise).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_perturbations": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:260-284), unless NEKO_TOP_FD_PERTURBATIONS is set: the perturbations of the sweep. The unit driver reads it only with `fd_test_strict`. Not empty (:270-272), and every entry above 0 (:283-286).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+          }
+        },
+        "fd_test_central_difference": {
+          "description": "Read only by the regression sensitivity test driver (tests/shared/sensitivity.f90:333-335), unless NEKO_TOP_FD_CENTRAL is set: take a central difference. Default false.",
+          "type": "boolean"
+        },
+        "fd_test_mode": {
+          "description": "Read only by the regression sensitivity test driver (tests/shared/sensitivity.f90:455-485), unless NEKO_TOP_FD_MODE is set: `dof` perturbs a single design degree of freedom, `directional` the whole design along one direction. Compared without regard to case; anything else aborts. Default `dof`.",
+          "type": "string",
+          "pattern": "^[Dd][Oo][Ff]$|^[Dd][Ii][Rr][Ee][Cc][Tt][Ii][Oo][Nn][Aa][Ll]$"
+        },
+        "fd_test_targets": {
+          "description": "Read only by the regression sensitivity test driver (tests/shared/sensitivity.f90:540-660): the functionals whose sensitivity is checked. Default the objective total without constraints, else constraint 1. Not empty when given.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "description": "`objective`, the weighted total of every objective, or `constraint`, which needs exactly one of `index` and `name`. Compared without regard to case.",
+                "type": "string"
+              },
+              "index": {
+                "description": "1-based index of the constraint, in case-file order.",
+                "$ref": "urn:neko:schema:common#/$defs/positiveInteger"
+              },
+              "name": {
+                "description": "Name of the constraint.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "pattern": "^[Oo][Bb][Jj][Ee][Cc][Tt][Ii][Vv][Ee]$"
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "index"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "name"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "pattern": "^[Cc][Oo][Nn][Ss][Tt][Rr][Aa][Ii][Nn][Tt]$"
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "index"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "name"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
         },
         "time_window_test": {
           "description": "Read only by the time-window test driver (tests/unit/objectives/time_window_tester.f90:107-147).",
@@ -106,30 +207,6 @@
             "properties": {
               "constraints": {
                 "maxItems": 0
-              }
-            }
-          }
-        },
-        {
-          "$comment": "tests/unit/sensitivity/problem_tester.f90:96-108 and tests/regression/sensitivity/problem_tester.f90:88-100 abort ('Specify a) a single constraint b) multiple objectives') for two or more constraints. Only the cases that carry a key read by these drivers alone are caught; the drivers also run cases without either key.",
-          "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "fd_test_tolerance"
-                ]
-              },
-              {
-                "required": [
-                  "fd_test_continuation_iteration"
-                ]
-              }
-            ]
-          },
-          "then": {
-            "properties": {
-              "constraints": {
-                "maxItems": 1
               }
             }
           }

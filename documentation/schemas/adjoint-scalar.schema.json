@@ -112,10 +112,11 @@
           "description": "Advection of the adjoint scalar. Default true.",
           "type": "boolean"
         },
-        "dealias_coupling_term": {
-          "description": "Dealias the coupling term of the adjoint momentum equation. Default `case.numerics.dealias`, else true.",
+        "strict_convergence": {
+          "description": "Stop the run when an adjoint scalar solve does not converge. Default `case.scalar.strict_convergence`, else false (adjoint_scalar_scheme.f90:321-325).",
           "type": "boolean"
         },
+        "dealias_coupling_term": false,
         "boundary_conditions": {
           "description": "Adjoint scalar boundary conditions; every labelled zone of the mesh needs exactly one.",
           "type": "array",

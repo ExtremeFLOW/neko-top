@@ -28,6 +28,28 @@ if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
 endif()
 
 # ============================================================================ #
+# mma_optimizer_feasibility: the constraint check on the final design of the
+# MMA optimizer accepts constraint values that are not positive, and rejects
+# any value above zero and a NaN. A pure function, so no mesh, no case file
+# and no HDF5.
+
+add_pfunit_ctest(mma_optimizer_feasibility
+    TEST_SOURCES mma_optimizer_feasibility.pf
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+add_dependencies(Unit mma_optimizer_feasibility)
+set_tests_properties(mma_optimizer_feasibility PROPERTIES
+    LABELS "unit;optimizer"
+    TIMEOUT 120
+)
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(mma_optimizer_feasibility PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+# ============================================================================ #
 # steepest_descent_convergence: trajectory, pinning, zero-gradient and CSV
 # continuation-column checks, via the real optimizer (optimizer_factory).
 # No HDF5. Two ranks with an uneven split, since neko_init()'s setUp does a
@@ -51,6 +73,32 @@ set_tests_properties(steepest_descent_convergence PROPERTIES
 )
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     target_compile_options(steepest_descent_convergence PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+# ============================================================================ #
+# optimizer_reinit: an MMA optimizer freed and initialised again from JSON
+# must not carry over the runtime estimate or the design-change norm of its
+# first run. A stub design, so no mesh, case file or HDF5. A directory of its
+# own, since the optimizer looks for checkpoints to restart from.
+
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/optimizer_reinit)
+
+add_pfunit_ctest(optimizer_reinit
+    TEST_SOURCES optimizer_reinit.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/optimizer_reinit
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+add_dependencies(Unit optimizer_reinit)
+set_tests_properties(optimizer_reinit PROPERTIES
+    LABELS "unit;optimizer"
+    ENVIRONMENT "NEKO_LOG_FILE=optimizer_reinit.log"
+    TIMEOUT 120
+)
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(optimizer_reinit PRIVATE
         $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
     )
 endif()

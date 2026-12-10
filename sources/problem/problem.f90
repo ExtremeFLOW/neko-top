@@ -47,11 +47,13 @@ module problem
   use augmented_lagrangian_objective, only: augmented_lagrangian_objective_t
   use vector, only: vector_t
   use matrix, only: matrix_t
+  use field, only: field_t
+  use field_math, only: field_copy
   use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
   use json_module, only: json_file
   use json_utils, only: json_extract_item, json_get, json_get_or_default
   use simulation_m, only: simulation_t
-  use logger, only: neko_log, LOG_SIZE
+  use logger, only: neko_log
   use math, only: copy
   use time_state, only: time_state_t
   use vector_math, only: vector_add2, vector_cfill
@@ -64,6 +66,7 @@ module problem
   use utils, only: neko_error
   implicit none
   private
+  public :: time_after_steps
 
   !> The abstract problem type.
   type, public :: problem_t
@@ -75,10 +78,28 @@ module problem
      integer :: n_objectives = 0
      !> Number of constraints in the problem.
      integer :: n_constraints = 0
+     !> The time the last unsteady forward run started from: the start time
+     !! of the case, or the time of the checkpoint a restarted run read.
+     real(kind=dp) :: run_start_time = 0.0_dp
      !> Length of the last unsteady forward run. It is summed step by step
      !! as the functionals sum `value_weight`, so that it equals that of a
      !! functional without a time window bit for bit.
      real(kind=xp) :: run_time = 0.0_xp
+     !> The velocity the last unsteady forward run started from. Its first
+     !! step applies the design's Brinkman force to it, but the state
+     !! recovery holds only the states after each step.
+     type(field_t) :: u_initial
+     !> See `u_initial`.
+     type(field_t) :: v_initial
+     !> See `u_initial`.
+     type(field_t) :: w_initial
+     !> During the unsteady adjoint run, the velocity of the primal step after
+     !! the restored one. It advects the adjoint scalar.
+     type(field_t) :: u_next
+     !> See `u_next`.
+     type(field_t) :: v_next
+     !> See `u_next`.
+     type(field_t) :: w_next
 
      !> The objective of the problem.
      class(objective_wrapper_t), allocatable, dimension(:) :: objective_list
@@ -202,6 +223,9 @@ module problem
      procedure, pass(this) :: get_n_objectives => problem_get_num_objectives
      !> Return the number of constraints.
      procedure, pass(this) :: get_n_constraints => problem_get_num_constraints
+     !> Return the name of a constraint.
+     procedure, pass(this), public :: get_constraint_name => &
+          problem_get_constraint_name
 
      !> Return the logfile header
      procedure, pass(this) :: get_log_header => problem_get_log_header
@@ -240,7 +264,14 @@ contains
     this%n_design = 0
     this%n_objectives = 0
     this%n_constraints = 0
+    this%run_start_time = 0.0_dp
     this%run_time = 0.0_xp
+    call this%u_initial%free()
+    call this%v_initial%free()
+    call this%w_initial%free()
+    call this%u_next%free()
+    call this%v_next%free()
+    call this%w_next%free()
 
     ! Free the objective list
     if (allocated(this%objective_list)) then
@@ -525,12 +556,23 @@ contains
     type(time_step_controller_t) :: dt_controller
     type(json_file) :: dt_params
     real(kind=dp) :: loop_start
+    type(time_state_t) :: sample_time
 
     call json_get(simulation%neko_case%params, 'case.time', dt_params)
     call dt_controller%init(dt_params)
 
     call simulation%reset()
     call simulation_init(simulation%neko_case, dt_controller)
+
+    ! Keep the velocity the first step starts from, for the adjoint run
+    if (.not. allocated(this%u_initial%x)) then
+       call this%u_initial%init(simulation%fluid%dm_Xh, "u_initial")
+       call this%v_initial%init(simulation%fluid%dm_Xh, "v_initial")
+       call this%w_initial%init(simulation%fluid%dm_Xh, "w_initial")
+    end if
+    call field_copy(this%u_initial, simulation%fluid%u)
+    call field_copy(this%v_initial, simulation%fluid%v)
+    call field_copy(this%w_initial, simulation%fluid%w)
 
     ! Reset the objective value to zero
     call this%reset_objectives()
@@ -543,14 +585,20 @@ contains
     loop_start = MPI_WTIME()
     simulation%n_timesteps = 0
     this%run_time = 0.0_xp
+    ! A restart from a checkpoint moves the time, but not the start time
+    this%run_start_time = simulation%neko_case%time%t
     do while (.not. simulation%neko_case%time%is_done())
        simulation%n_timesteps = simulation%n_timesteps + 1
        ! step forward
        call simulation_step(simulation%neko_case, dt_controller, loop_start)
        this%run_time = this%run_time + &
             real(simulation%neko_case%time%dt, kind=xp)
-       ! accumulate objective value
-       call this%accumulate_objectives(design, simulation%neko_case%time)
+       ! accumulate objective value, at the time the adjoint run gives the
+       ! same sample, see `time_after_steps`
+       sample_time = simulation%neko_case%time
+       sample_time%t = time_after_steps(this%run_start_time, &
+            simulation%neko_case%time%dt, simulation%n_timesteps)
+       call this%accumulate_objectives(design, sample_time)
        ! save a checkpoint
        call simulation%state_recover%save()
     end do
@@ -569,22 +617,20 @@ contains
   !! @param this The problem.
   subroutine problem_check_objective_windows(this)
     class(problem_t), intent(inout) :: this
-    character(len=LOG_SIZE) :: log_buf
     integer :: i
 
     do i = 1, this%n_objectives
        if (this%objective_list(i)%objective%value_weight .gt. 0.0_xp) cycle
 
-       write (log_buf, '(A,A,A)') "Objective '", &
-            this%objective_list(i)%objective%get_name(), &
-            "' was never sampled; its time window misses the run."
-       call neko_log%warning(trim(log_buf))
+       call neko_log%warning("Objective '" // &
+            this%objective_list(i)%objective%get_name() // &
+            "' was never sampled; its time window misses the run.")
     end do
   end subroutine problem_check_objective_windows
 
   !> Run the adjoint backwards
   subroutine problem_run_backward_unsteady(this, simulation, design)
-    class(problem_t), intent(inout) :: this
+    class(problem_t), target, intent(inout) :: this
     class(simulation_t), intent(inout) :: simulation
     class(design_t), intent(inout) :: design
     type(time_step_controller_t) :: dt_controller
@@ -594,11 +640,32 @@ contains
     real(kind=dp) :: total_time
     integer :: i, j
     type(time_state_t) :: accumulation_time
+    logical :: have_scalar
+
+    if (.not. allocated(this%u_initial%x)) then
+       call neko_error("The unsteady adjoint needs the initial velocity " // &
+            "of a forward run of this problem.")
+    end if
 
     call json_get(simulation%neko_case%params, 'case.time', dt_params)
     call dt_controller%init(dt_params)
 
     call simulation_adjoint_init(simulation%adjoint_case, dt_controller)
+
+    ! Primal step i + 1 advects the scalar of step i with the new velocity of
+    ! step i + 1. The adjoint scalar step after restoring step i transposes
+    ! that advection, so it is advected with the velocity kept before the
+    ! restore rather than with the restored one.
+    have_scalar = allocated(simulation%adjoint_case%adjoint_scalars)
+    if (have_scalar) then
+       if (.not. allocated(this%u_next%x)) then
+          call this%u_next%init(simulation%fluid%dm_Xh, "u_next")
+          call this%v_next%init(simulation%fluid%dm_Xh, "v_next")
+          call this%w_next%init(simulation%fluid%dm_Xh, "w_next")
+       end if
+       call set_adjoint_scalar_velocity(simulation, this%u_next, &
+            this%v_next, this%w_next)
+    end if
 
     ! Reset the sensitivity value to zero
     call this%reset_objective_sensitivities()
@@ -618,11 +685,22 @@ contains
     call profiler_start_region("Adjoint simulation")
 
     do i = simulation%n_timesteps, 1, -1
+       ! Keep the velocity of the step after the one to restore. Before the
+       ! first restore it is that of the last step, which advects only the
+       ! zero terminal adjoint scalar.
+       if (have_scalar) then
+          call field_copy(this%u_next, simulation%fluid%u)
+          call field_copy(this%v_next, simulation%fluid%v)
+          call field_copy(this%w_next, simulation%fluid%w)
+       end if
        ! restore primal field
        call simulation%state_recover%restore(i)
        ! accumulate objective sensitivity
        accumulation_time = simulation%adjoint_case%time
-       accumulation_time%t = total_time - simulation%adjoint_case%time%t
+       ! at the time the forward run sampled the restored state at, after i
+       ! of its steps, rather than one derived from the adjoint's own time
+       accumulation_time%t = time_after_steps(this%run_start_time, &
+            simulation%neko_case%time%dt, i)
        call this%accumulate_objective_sensitivities(design, accumulation_time)
        ! The step's forcings consume the same primal sample, so each
        ! objective gates and scales its forcing by its own window there.
@@ -630,10 +708,47 @@ contains
           call this%objective_list(j)%objective%update_forcing_scale( &
                accumulation_time, this%run_time)
        end do
-       ! step the adjoint backwards
+       ! Step the adjoint backwards over forward step i, at the time that
+       ! step started from. The steps are all of the same length, so that
+       ! time is counted in steps from zero rather than taken off the length
+       ! of the run: the round-off of that difference can leave the last
+       ! step just before zero, outside the window of every source term
+       ! that starts there.
        call simulation_adjoint_step(simulation%adjoint_case, dt_controller, &
-            cfl, loop_start, total_time)
+            cfl, loop_start, forward_time = &
+            real(i - 1, kind=dp) * simulation%adjoint_case%time%dt)
     end do
+
+    ! Each sample above pairs the restored velocity of step i with the
+    ! adjoint velocity of the adjoint step before it: the design coupling
+    ! term of primal step i + 1, whose Brinkman force acts on the velocity of
+    ! step i. That leaves out primal step 1, whose force acts on the initial
+    ! velocity, so its term, the initial velocity against the adjoint
+    ! velocity of the last adjoint step, is added here, at the start time of
+    ! the run. It takes over the time step of the sample at the end of the
+    ! run, which pairs the last velocity with the zero terminal adjoint
+    ! velocity and adds nothing else. The copy overwrites the restored first
+    ! state, which nothing reads after this.
+    call field_copy(simulation%fluid%u, this%u_initial)
+    call field_copy(simulation%fluid%v, this%v_initial)
+    call field_copy(simulation%fluid%w, this%w_initial)
+    accumulation_time = simulation%adjoint_case%time
+    accumulation_time%t = 0.0_dp
+    do j = 1, this%n_objectives
+       select type (o => this%objective_list(j)%objective)
+       class is (augmented_lagrangian_objective_t)
+          call o%accumulate_sensitivity(design, accumulation_time, &
+               count_time = .false.)
+       end select
+    end do
+
+    ! Point the adjoint scalars back at the primal velocity, so that they do
+    ! not keep pointing at the velocity fields of this problem, which the
+    ! drivers free before the simulation
+    if (have_scalar) then
+       call set_adjoint_scalar_velocity(simulation, simulation%fluid%u, &
+            simulation%fluid%v, simulation%fluid%w)
+    end if
 
     ! Leave every forcing scale at one, as the steady path assumes
     do j = 1, this%n_objectives
@@ -645,6 +760,26 @@ contains
     call simulation_adjoint_finalize(simulation%adjoint_case)
 
   end subroutine problem_run_backward_unsteady
+
+  !> Point the velocity that advects the adjoint scalars at the given fields.
+  !! @param simulation The simulation.
+  !! @param u The x-component of the velocity.
+  !! @param v The y-component of the velocity.
+  !! @param w The z-component of the velocity.
+  subroutine set_adjoint_scalar_velocity(simulation, u, v, w)
+    class(simulation_t), intent(inout) :: simulation
+    type(field_t), target, intent(inout) :: u, v, w
+    integer :: i
+
+    associate(fields => &
+         simulation%adjoint_case%adjoint_scalars%adjoint_scalar_fields)
+      do i = 1, size(fields)
+         fields(i)%u => u
+         fields(i)%v => v
+         fields(i)%w => w
+      end do
+    end associate
+  end subroutine set_adjoint_scalar_velocity
 
   ! ========================================================================== !
   ! Update the objectives and constraints
@@ -925,13 +1060,33 @@ contains
   !!
   !! This function constructs the sensitivity of the constraint values from the
   !! individual constraints.
+  !!
+  !! **Layout**: row \f$i\f$ of `sensitivity` holds the sensitivity of
+  !! constraint \f$i\f$, so the matrix is `(n_constraints, n_design)` and
+  !! *not* the other way round. That is asserted on below rather than assumed,
+  !! because a transposed allocation is silent at `n_constraints == 1` -- the
+  !! two shapes hold the same number of entries and the single row spans the
+  !! whole allocation -- and becomes memory corruption the moment a second
+  !! constraint is added. A caller got this wrong for exactly that reason.
+  !!
   !! @param[in] this The problem to update the objectives with.
-  !! @param[inout] sensitivity The matrix of all constraint sensitivities.
+  !! @param[inout] sensitivity The matrix of all constraint sensitivities,
+  !!        shaped `(n_constraints, n_design)`.
   subroutine problem_get_constraint_sensitivities(this, sensitivity)
     class(problem_t), intent(inout) :: this
-    type(matrix_t), target, intent(inout) :: sensitivity
-    real(kind=rp), pointer :: row(:)
-    integer :: i
+    type(matrix_t), intent(inout) :: sensitivity
+    character(len=128) :: shape_str
+    integer :: i, j
+
+    if (sensitivity%get_nrows() .ne. this%n_constraints .or. &
+         sensitivity%get_ncols() .ne. this%n_design) then
+       write(shape_str, '(A,I0,A,I0,A,I0,A,I0,A)') &
+            ' expected (', this%n_constraints, ', ', this%n_design, &
+            '), got (', sensitivity%get_nrows(), ', ', &
+            sensitivity%get_ncols(), ')'
+       call neko_error('get_constraint_sensitivities: the destination ' // &
+            'matrix must be (n_constraints, n_design);' // trim(shape_str))
+    end if
 
     ! Copy all constraint sensitivities to host, sync on last one
     do i = 1, this%n_constraints
@@ -939,11 +1094,14 @@ contains
             DEVICE_TO_HOST, sync = i .eq. this%n_constraints)
     end do
 
+    ! Written element-wise rather than through a contiguous row pointer: a
+    ! row of a column-major matrix is strided, so remapping it onto a
+    ! contiguous array is non-conforming and aliases the neighbouring rows.
     do i = 1, this%n_constraints
-       row(1:this%n_design) => sensitivity%x(i, :)
-
-       call copy(row, this%constraint_list(i)%constraint%sensitivity%x, &
-            this%n_design)
+       do j = 1, this%n_design
+          sensitivity%x(i, j) = &
+               this%constraint_list(i)%constraint%sensitivity%x(j)
+       end do
     end do
 
     call sensitivity%copy_from(HOST_TO_DEVICE, sync = .true.)
@@ -968,6 +1126,27 @@ contains
 
     n = this%n_constraints
   end function problem_get_num_constraints
+
+  !> Return the name of a constraint.
+  !!
+  !! The constraint list is private, so a caller selecting a constraint by
+  !! the name it was given in the case file has no other way to resolve it.
+  !!
+  !! @param[in] this The problem object.
+  !! @param[in] i 1-based index of the constraint, in case-file order.
+  !! @return The constraint's name.
+  function problem_get_constraint_name(this, i) result(name)
+    class(problem_t), intent(in) :: this
+    integer, intent(in) :: i
+    character(len=25) :: name
+
+    if (i .lt. 1 .or. i .gt. this%n_constraints) then
+       call neko_error('get_constraint_name: constraint index out of range')
+    end if
+
+    name = this%constraint_list(i)%constraint%name
+
+  end function problem_get_constraint_name
 
   !> Return the header for the problem.
   !! @param[in] this The problem object.
@@ -1017,24 +1196,27 @@ contains
   subroutine problem_append_log_headers(buff, functional)
     character(len=:), allocatable, intent(inout) :: buff
     class(base_functional_t), intent(in) :: functional
-    integer, parameter :: width = 256
-    character(len=width), allocatable :: headers(:)
-    integer :: j, n
+    integer, parameter :: min_width = 256
+    integer, parameter :: suffix_len = 32
+    integer :: j, n, width
 
     n = functional%get_log_size()
     if (n .lt. 1) return
 
-    allocate(headers(n))
-    call functional%get_log_headers(headers)
+    width = max(min_width, len(functional%get_name()) + suffix_len)
+    block
+      character(len=width) :: headers(n)
 
-    do j = 1, n
-       if (len_trim(headers(j)) .eq. width) then
-          call neko_log%warning("Log header may be truncated: " // headers(j))
-       end if
-       buff = buff // ", " // trim(headers(j))
-    end do
+      call functional%get_log_headers(headers)
 
-    deallocate(headers)
+      do j = 1, n
+         if (len_trim(headers(j)) .eq. width) then
+            call neko_log%warning("Log header may be truncated: " // &
+                 headers(j))
+         end if
+         buff = buff // ", " // trim(headers(j))
+      end do
+    end block
   end subroutine problem_append_log_headers
 
   !> Return the base log size (excluding iter and optimizer extras).
@@ -1064,4 +1246,30 @@ contains
     end if
 
   end function problem_get_log_size
+
+  !> The time of an unsteady run after a number of its time steps.
+  !!
+  !! The time is counted in steps from the time the run starts from, rather
+  !! than summed step by step as the simulation's own time is. The round-off
+  !! of that sum grows with the number of steps, and after a few hundred
+  !! thousand of them it reaches the tolerance of `1e-6 * dt` that the time
+  !! windows of the functionals allow. A window boundary on a step could then
+  !! be decided differently by the forward run and by the adjoint run, which
+  !! sums a time of its own. Both therefore take the time of a sample from
+  !! here.
+  !! @note All the steps are of the same length: `simulation_t` rejects a
+  !! variable time step for an unsteady problem. With a variable one the time
+  !! after each step would have to be recorded instead.
+  !! @param start_time The time the run starts from.
+  !! @param dt The time step.
+  !! @param n_steps The number of time steps taken.
+  !! @return The time after `n_steps` time steps.
+  pure function time_after_steps(start_time, dt, n_steps) result(t)
+    real(kind=dp), intent(in) :: start_time
+    real(kind=dp), intent(in) :: dt
+    integer, intent(in) :: n_steps
+    real(kind=dp) :: t
+
+    t = start_time + real(n_steps, kind=dp) * dt
+  end function time_after_steps
 end module problem

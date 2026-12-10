@@ -54,17 +54,18 @@ module mma_optimizer
   use profiler, only: profiler_start_region, profiler_end_region
   use logger, only: neko_log
   use vector_math, only: vector_cmult, vector_absval, vector_sub2, &
-       vector_glmax, vector_glsubnorm
+       vector_glmax
   use matrix_math, only: matrix_cmult
   use device, only: device_memcpy, DEVICE_TO_HOST
   use scratch_registry, only: neko_scratch_registry
   use comm, only: pe_rank, NEKO_COMM
   use mpi_f08, only: MPI_Barrier
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
 
   implicit none
   private
 
-  public :: mma_optimizer_t
+  public :: mma_optimizer_t, mma_optimizer_feasible
 
   ! Concrete type for MMA optimizer
   type, extends(optimizer_t) :: mma_optimizer_t
@@ -140,6 +141,8 @@ contains
 
     call this%init_from_components(problem, design, max_iterations, tolerance, &
          enable_output, solver_parameters, simulation)
+
+    call solver_parameters%destroy()
 
   end subroutine mma_optimizer_init_from_json
 
@@ -379,11 +382,9 @@ contains
 
     converged = this%mma%get_residumax() .lt. this%tolerance
 
-    ! Compute L2 norm of design change
-    this%norm2_design_change = vector_glsubnorm(x, x_old)
-
-    ! Compute maximum absolute change
+    ! Compute the norm and the maximum absolute value of the design change
     call vector_sub2(x_old, x)
+    this%norm_design_change = design%norm(x_old)
     call vector_absval(x_old)
     this%max_design_change = vector_glmax(x_old)
 
@@ -395,6 +396,12 @@ contains
   end function mma_optimizer_step
 
   !> Validate the solution for the MMA optimizer
+  !! @details Every constraint value of the final design must be at most
+  !! zero; see `mma_optimizer_feasible`. A value above zero, however small,
+  !! or a NaN, stops the run with an error.
+  !! @param this The MMA optimizer.
+  !! @param problem The problem.
+  !! @param design The design.
   subroutine mma_optimizer_validate(this, problem, design)
     class(mma_optimizer_t), intent(inout) :: this
     class(problem_t), intent(in) :: problem
@@ -402,6 +409,7 @@ contains
 
     type(vector_t), pointer :: constraint_values
     integer :: ind
+    character(len=256) :: msg
 
     call neko_scratch_registry%request(constraint_values, ind, &
          problem%get_n_constraints(), .false.)
@@ -409,15 +417,36 @@ contains
     call problem%get_constraint_values(constraint_values)
     call constraint_values%copy_from(DEVICE_TO_HOST, sync = .true.)
 
-    if (any(constraint_values%x .gt. 0.0_rp)) then
+    ! MAXVAL drops a NaN, and comparing one raises IEEE_INVALID, so a NaN is
+    ! caught before either
+    if (any(ieee_is_nan(constraint_values%x))) then
        call neko_error('MMA optimizer validation failed: ' // &
-            'Constraints are not satisfied.')
+            'Constraints are not satisfied. A constraint value is NaN.')
+    else if (.not. mma_optimizer_feasible(constraint_values%x)) then
+       write(msg, '(A,ES13.6)') 'MMA optimizer validation failed: ' // &
+            'Constraints are not satisfied. Largest constraint value:', &
+            maxval(constraint_values%x)
+       call neko_error(trim(msg))
     end if
 
     ! Free local resources
     call neko_scratch_registry%relinquish(ind)
 
   end subroutine mma_optimizer_validate
+
+  !> Check whether constraint values are feasible.
+  !! @details A constraint \f$ g_i \le 0 \f$ holds when its value is not
+  !! positive. The check is exact: a value above zero is infeasible, however
+  !! small, and so is a NaN.
+  !! @param values The constraint values.
+  !! @return `.true.` if every value is at most zero; a NaN value is not.
+  pure function mma_optimizer_feasible(values) result(feasible)
+    real(kind=rp), intent(in) :: values(:)
+    logical :: feasible
+
+    feasible = all(values .le. 0.0_rp)
+
+  end function mma_optimizer_feasible
 
   ! -------------------------------------------------------------------------- !
   ! Logging and IO methods for the MMA optimizer

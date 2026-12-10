@@ -69,6 +69,10 @@ EXPECTED_REJECTED = {
         "exact_output_time",
         "an unsteady run with case.time.exact_output_time aborts "
         "(simulation.f90:289-297) before Neko asks for a variable timestep"),
+    "tests/unit/sensitivity/unsteady_steady_component.case": (
+        "simulation_components",
+        "an unsteady run with a `steady` simulation component aborts "
+        "(simulation.f90:301-303)"),
     "tests/unit/sensitivity/brinkman_dissipation_dealias_mismatch.case": (
         "dealias_sensitivity",
         "dealias_sensitivity and dealias_forcing differ "

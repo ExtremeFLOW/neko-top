@@ -4,7 +4,7 @@ This document describes the continuation framework introduced in Neko-TOP to
 support gradual variation of optimization parameters during the optimization
 loop.
 
-The implementation is based on the module `continuation_scheduler`.
+The implementation is located in the module `continuation_scheduler`.
 
 
 ## 1. Overview
@@ -68,6 +68,7 @@ type continuation_scheduler_t
      procedure :: free => free_scheduler
      procedure :: json_get_or_register
      procedure :: register_parameter
+     procedure :: deregister
      procedure :: update
      procedure :: get_param_name
      procedure :: get_n_params
@@ -157,6 +158,17 @@ one of these errors:
   a real or vector type has that name;
 - `name can only be a real, a real array or the name of a constant!`, for any
   other type, which includes an integer literal.
+
+The scheduler keeps a pointer to `target` and writes to it on every update, so
+the owner of a registered variable deregisters it before the variable is
+deallocated, typically in its destructor:
+```fortran
+call nekotop_continuation%deregister(target)
+```
+This removes every parameter that updates `target`, and keeps the others in
+their order. A constructor that frees its object first must register the
+parameters after the free, or the free removes the registration it has just
+made.
 
 ## 6. Update Mechanism
 ```fortran

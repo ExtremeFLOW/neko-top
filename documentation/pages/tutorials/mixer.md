@@ -211,7 +211,9 @@ high level case structure reads
         "adjoint_scalar": {}
     },
     "optimization": {
-        "design": {},
+        "design": {
+            "domain": {}
+        },
         "solver": {},
         "objectives": [],
         "constraints": []
@@ -277,9 +279,6 @@ state simulation component
     }
 ]
 ```
-
-Do not set `"is_user": true` on this component: Neko's factory then skips the
-entry before creating anything, so the component would silently never run.
 
 \attention Currently certain features of `neko` are not supported by `neko-top`
 due to a lack of adjoint support. Relevant to this section, it should be noted
@@ -605,7 +604,7 @@ In this tutorial we must define \f$\Omega_\text{opt}\f$ and
 ```
 
 Assigning \f$\Omega_\text{opt}\f$ to the optimization domain is performed in
-the `design` of the `optimization` section of the case file
+the `optimization.design` section of the case file
 
 ```.json
 "optimization": {
@@ -638,7 +637,7 @@ constraints by prescribing
     {
         "type": "scalar_mixing",
         "mask_name": "objective_domain",
-        "target_concentration": 0.5,
+        "phi_ref": 0.5,
         "weight": 1.0
     }
 ],
@@ -657,8 +656,7 @@ Multiple constraints on the other hand are also entered in a list but are
 handled through the MMA functionality discussed in [The Method of Moving Asymptotes (MMA)](@ref MMA).
 
 Since the scalar \f$ \phi \in [0,1]\f$, we set a target value for the scalar
-concentration to \f$ \phi = 0.5\f$ (`"target_concentration": 0.5`; the key is
-not `phi_ref`, which nothing reads) and assert the area of
+concentration to \f$ \phi = 0.5\f$ (`"phi_ref": 0.5`) and assert the area of
 interest is in \f$ \Omega_{mix}\f$ (`"mask_name": "objective_domain"`).
 
 

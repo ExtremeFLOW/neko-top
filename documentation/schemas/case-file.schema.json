@@ -686,7 +686,7 @@
           }
         },
         {
-          "$comment": "scalar_mixing_objective_function.f90:172 aborts without an enabled adjoint scalar.",
+          "$comment": "scalar_mixing_objective_function.f90:176 aborts without an enabled adjoint scalar.",
           "if": {
             "required": [
               "optimization"

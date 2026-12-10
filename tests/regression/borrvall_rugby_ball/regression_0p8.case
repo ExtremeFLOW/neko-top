@@ -4,19 +4,23 @@
     //
     // borrvall_rugby_0p8.case (Borrvall & Petersson 2003, Sec. 4.4,
     // gamma = 0.8) with only these changes, so that the whole
-    // optimization runs in about a minute on a 4x4 mesh (prepare.sh -N4):
+    // optimization runs in one to two minutes on a 4x4 mesh
+    // (prepare.sh -N4):
     //   numerics.polynomial_order  5   -> 3
-    //   RAMP q_iterations          50  -> 16
-    //   solver.max_iterations      100 -> 23
+    //   RAMP q_iterations          50  -> 4
+    //   solver.max_iterations      100 -> 30
     // This resolution is far too coarse to reproduce the paper's design;
     // the case is a regression test of the full chain (Stokes forward and
     // adjoint solves, Brinkman and viscous objectives, RAMP continuation
-    // from q = 100 to 10 at iteration 17, MMA with the volume constraint),
-    // not a validation. The iteration count is chosen so that the run ends
-    // on a design that satisfies the volume constraint (g = -2.7e-3), so
-    // the driver's final feasibility check passes. Switching q earlier,
-    // while the design is still uniform, leaves the design infeasible for
-    // many iterations. See the full case for the parameter mapping.
+    // from q = 100 to 10 at iteration 5, MMA with the volume constraint),
+    // not a validation. At q = 100 the design barely moves, so the switch
+    // comes early. After it the design leaves the volume limit (g up to
+    // +0.23 at iteration 12), is feasible again from iteration 17 and
+    // then converges monotonically: at iteration 30 the objective changes
+    // by about 5e-4 relative per iteration and g = -1.5e-4, so the
+    // driver's final feasibility check passes. Switching at iteration 9
+    // instead ends in another local minimum (J ~ 71) that is still moving
+    // at iteration 32. See the full case for the parameter mapping.
     // N = 4 is not a multiple of 10, so the design-domain mask area is not
     // exactly 0.81 (see prepare.sh); that is fine for a regression test
     // against a reference made on the same mesh, but not for validation.
@@ -61,6 +65,7 @@
             "rho": 1.0,
             // Stokes flow, as in the paper; also applies to the adjoint.
             "advection": false,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
@@ -131,7 +136,7 @@
                     // continuation q_paper = 0.01 -> 0.1.
                     "type": "RAMP",
                     "q": [ 100.0, 10.0 ],
-                    "q_iterations": 16,
+                    "q_iterations": 4,
                     "f_min": 2.5e-4,
                     "f_max": 2.5e4
                 }
@@ -147,7 +152,7 @@
         },
         "solver": {
             "type": "mma",
-            "max_iterations": 23,
+            "max_iterations": 30,
             // tolerance bounds the MMA KKT residual; the paper's stopping
             // rule (relative change in J < 1e-5 twice) has no equivalent.
             "tolerance": 1.0e-6,

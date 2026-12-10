@@ -3,11 +3,12 @@
 # Two tiers share one driver and one run script:
 #
 # - borrvall_rugby_ball_regression (labels "regression;rugby_ball"):
-#   the gamma = 0.8 physics on a 4x4 mesh at polynomial order 3 for 23 MMA
+#   the gamma = 0.8 physics on a 4x4 mesh at polynomial order 3 for 30 MMA
 #   iterations, with the RAMP continuation shortened so that the
-#   q = 100 -> 10 switch is exercised (regression_0p8.case). The whole
-#   optimization history is compared against reference_data/ by
-#   compare_history.py. About a minute on two ranks.
+#   q = 100 -> 10 switch comes at iteration 5 and the run ends feasible
+#   and converging (regression_0p8.case). The whole optimization history
+#   is compared against reference_data/ by compare_history.py. One to two
+#   minutes on two ranks.
 #
 # - borrvall_rugby_ball_validation_0p8 (labels "validation;rugby_ball"):
 #   the committed borrvall_rugby_0p8.case on the 10x10 mesh, run to

@@ -65,7 +65,7 @@ their own options in a nested object named after the type.
 | `stop_design_change`  | Stop once the maximum design change drops strictly below this value. Not validated; a value of `0` or below can never stop the run, since the change is never negative. | Real                        | machine epsilon     |
 | `max_runtime`         | Maximum wall-clock runtime, as a duration string. Empty disables the limit; `"0"` does **not** (see below). | String                | `""` (disabled)     |
 | `continuation_iterations` | Default number of optimization iterations for which each entry of an array-valued continuation parameter is held, see \ref continuation. A value of `0` or below disables every schedule that does not set its own `<name>_iterations`: those parameters stay at their first entry, silently. | Integer | `1` |
-| `tolerance`           | **MMA only.** The run is converged when the maximum-norm KKT residual of the MMA update is strictly below this value. Not read by `steepest_descent`. | Real | `1.0e-3` |
+| `tolerance`           | **MMA only.** The run is converged when the maximum-norm KKT residual of the MMA update is strictly below this value. Not read by `steepest_descent` (see \ref configuration-solver-steepest-descent-convergence). | Real | `1.0e-3` |
 
 `max_runtime` is parsed by Neko's duration reader. It accepts seconds as an
 integer or real (`"5400"`, `"5400.5"`), `"mm:ss"`, `"hh:mm:ss"` and
@@ -83,13 +83,15 @@ the same way by every optimizer; see
 ### The Method of Moving Asymptotes (MMA) {#configuration-solver-mma}
 
 In a case file, MMA is configured in `optimization.solver`, with MMA-specific
-settings under `optimization.solver.mma`.
+settings under `optimization.solver.mma`. The exception is `tolerance`, which
+MMA reads from `optimization.solver` itself.
 
 ```json
 {
   "optimization": {
     "solver": {
       "type": "mma",
+      "tolerance": 1.0e-3,
       "mma": {
         // MMA options go here
       }
@@ -100,6 +102,7 @@ settings under `optimization.solver.mma`.
 
 | Json entry   | Description                                             | Admissible Values     | Default value                                      |
 | ------------ | ------------------------------------------------------- | --------------------- | -------------------------------------------------- |
+| `tolerance`  | Set in `optimization.solver`, not in `optimization.solver.mma`. Tolerance on the KKT residual at which the run stops. | Real                  | `1.0e-3`                                           |
 | `max_iter`   | Maximum number of iterations in the MMA subsolver. Not validated: `0` or below means the subsolver loops run no iterations. | Integer        | `100`                                              |
 | `epsimin`    | Minimum barrier parameter used by MMA. A value of `0` or below stops the set-up with "MMA: epsimin must be positive". | Real, `> 0`           | `1.0e-9 * sqrt(m + n_global)`, with `m` the number of constraints and `n_global` the number of design variables |
 | `asyinit`    | Initial asymptote distance factor. Not validated.       | Real, normally `> 0`  | `0.2`                                              |
@@ -108,6 +111,7 @@ settings under `optimization.solver.mma`.
 | `move_limit` | Per-iteration move cap around current design variables. | Real                  | `0.2`                                              |
 | `backend`    | MMA execution backend.                                  | `"cpu"` or `"device"` | `"cpu"` (or `"device"` when `NEKO_BCKND_DEVICE=1`) |
 | `subsolver`  | Interior-point variant used in MMA subproblems.         | `"dip"` or `"pdip"`   | `"dip"`                                            |
+| `bisection`  | Bracket and bisection safeguard of the `dip` subsolver.                                                               | `true` or `false`     | `false`                                            |
 | `xmin`       | Global lower bound applied to all design variables.     | Real                  | `0.0`                                              |
 | `xmax`       | Global upper bound applied to all design variables.     | Real                  | `1.0`                                              |
 | `a0`         | MMA scalar coefficient \f$a_0\f$.                       | Real                  | `1.0`                                              |
@@ -128,7 +132,17 @@ whereas a change to `max_iter`, `asyinit`, `asyincr`, `asydecr`, `epsimin`,
 `move_limit`, `backend` or `subsolver` stops the restart with an error.
 
 #### MMA configuration options
+- `tolerance` is the tolerance on the KKT residual: the run stops once the
+  max-norm of the residual is below it; see \ref MMA. It does not loosen the
+  constraint check on the final design, which runs whatever stops the run: a
+  constraint value above zero, however small, or a NaN, stops the run with an
+  error.
 - `subsolver` selects the interior-point variant used inside MMA (`dip`/`pdip`).
+- `bisection` enables the safeguard of the `dip` dual iteration described
+  in @ref MMA_dip_safeguard. It requires the subsolver `dip` and a single
+  constraint, and is an error otherwise. It is not stored in the checkpoint
+  but read from the case file on restart, so it can be switched on at a
+  restart after the log has shown an `MMA dip:` warning.
 - `backend` selects whether MMA update/KKT operations run on CPU or device
   routines.
 
@@ -150,6 +164,18 @@ whereas a change to `max_iter`, `asyinit`, `asyincr`, `asydecr`, `epsimin`,
 - `scale` sets the constraint scaling magnitude.
 - `auto_scale` enables adaptive scaling from the current constraint value at
   each iteration.
+
+\note **`tolerance` is not mesh- or scale-invariant.** MMA's regularization
+terms, its interior-point barrier floor, and `epsimin` are absolute
+constants (see \ref MMA-kkt-convergence "KKT Convergence" for the exact
+terms), so `residumax` for the same physical optimum changes with mesh
+resolution and with how the sensitivities reaching MMA are scaled. For
+example, `project_sensitivity` on a Brinkman design multiplies the
+sensitivity by `avg_B` (`design_brinkman.f90`), the mean nodal volume, which
+shrinks under mesh refinement. A `tolerance` tuned on one mesh or scaling is
+not guaranteed to remain appropriate after either changes; this is accepted
+behaviour, aligned with `topopt_in_petsc`'s own absolute constants, not a
+bug to work around.
 
 ### Steepest descent with move limits {#configuration-solver-steepest-descent}
 
@@ -184,16 +210,16 @@ optimization with hundreds of millions of local stress constraints", IJNME 122
 }
 ```
 
-| Json entry               | Description                                                                    | Admissible Values | Default value |
-| -------------------------- | --------------------------------------------------------------------------------- | -------------------- | ---------------- |
-| `xmin`                   | Lower bound of the design variables.                                           | Real               | `0.0`          |
-| `xmax`                   | Upper bound of the design variables. Must be larger than `xmin`.               | Real               | `1.0`          |
-| `step_length`            | Step length \f$\Psi\f$ applied to the normalised direction.                    | Real, `> 0`        | `1.0`          |
-| `move_limit.initial`     | Initial per-variable move limit. Must not be smaller than `move_limit.min`.    | Real               | `0.1`          |
-| `move_limit.min`         | Smallest allowed move limit.                                                   | Real, `> 0`        | `0.001`        |
-| `move_limit.max`         | Largest allowed move limit. Must not be smaller than `move_limit.initial`.     | Real               | `0.1`          |
-| `move_limit.decrease`    | Factor applied to a variable's move limit when it oscillates.                 | Real, `(0, 1]`     | `0.7`          |
-| `move_limit.increase`    | Factor applied to a variable's move limit when it moves monotonically.        | Real, `>= 1`       | `1.1`          |
+| Json entry            | Description                                                                 | Admissible Values | Default value |
+| --------------------- | --------------------------------------------------------------------------- | ----------------- | ------------- |
+| `xmin`                | Lower bound of the design variables.                                        | Real              | `0.0`         |
+| `xmax`                | Upper bound of the design variables. Must be larger than `xmin`.            | Real              | `1.0`         |
+| `step_length`         | Step length \f$\Psi\f$ applied to the normalised direction.                 | Real, `> 0`       | `1.0`         |
+| `move_limit.initial`  | Initial per-variable move limit. Must not be smaller than `move_limit.min`. | Real              | `0.1`         |
+| `move_limit.min`      | Smallest allowed move limit.                                                | Real, `> 0`       | `0.001`       |
+| `move_limit.max`      | Largest allowed move limit. Must not be smaller than `move_limit.initial`.  | Real              | `0.1`         |
+| `move_limit.decrease` | Factor applied to a variable's move limit when it oscillates.               | Real, `(0, 1]`    | `0.7`         |
+| `move_limit.increase` | Factor applied to a variable's move limit when it moves monotonically.      | Real, `>= 1`      | `1.1`         |
 
 Violating any of the relations in the "Admissible Values" column above stops
 the run with an error naming the offending key.
@@ -356,20 +382,21 @@ section of the case file.
 ## Adjoint over-integration (dealiasing) {#configuration-adjoint-dealias}
 
 Several adjoint contributions are evaluated on a higher-order Gauss-Legendre
-space in order to remove the aliasing error of their nonlinear products. Each
-of them is switched independently:
+space in order to remove the aliasing error of their nonlinear products. Four
+of them are switched independently by the keys below. The adjoint
+scalar-velocity coupling term has no key of its own; see
+\ref configuration-adjoint-dealias-coupling "Scalar coupling term" below.
 
-| Key                                                    | Controls                                                                       |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `optimization.design.dealias`                          | The Brinkman source term, in **both** the forward and the adjoint solve.       |
-| `case.adjoint_scalar.dealias_coupling_term`            | The adjoint scalar-velocity coupling term.                                     |
-| `optimization.objectives[i].dealias_forcing`           | The adjoint forcing of a `brinkman_dissipation` objective.                     |
-| `optimization.objectives[i].dealias_sensitivity`       | The sensitivity contribution of a `brinkman_dissipation` objective.            |
-| `optimization.augmented_lagrangian.dealias_sensitivity` | The sensitivity of the augmented Lagrangian objective.                        |
+| Key                                                     | Controls                                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `optimization.design.dealias`                           | The Brinkman source term, in **both** the forward and the adjoint solve. |
+| `optimization.objectives[i].dealias_forcing`            | The adjoint forcing of a `brinkman_dissipation` objective.               |
+| `optimization.objectives[i].dealias_sensitivity`        | The sensitivity contribution of a `brinkman_dissipation` objective.      |
+| `optimization.augmented_lagrangian.dealias_sensitivity` | The sensitivity of the augmented Lagrangian objective.                   |
 
 ### Default behaviour {#configuration-adjoint-dealias-default}
 
-**All five keys default to `case.numerics.dealias`**, i.e. the adjoint follows
+**All four keys default to `case.numerics.dealias`**, i.e. the adjoint follows
 whatever the forward problem does. Setting any of the keys explicitly overrides
 that default for that contribution alone. `case.numerics.dealias` has to be
 present in the case file: the design, the `brinkman_dissipation` objective and
@@ -381,7 +408,7 @@ stops the set-up with a missing-parameter error. `case.adjoint_scalar.dealias_co
 \note **This is a behavioural change, and it is not limited to the adjoint.**
 These keys previously defaulted to `true` in isolation, regardless of
 `case.numerics.dealias`. A case file which sets `"dealias": false` under
-`case.numerics` and does **not** set any of the five keys above will now
+`case.numerics` and does **not** set any of the four keys above will now
 evaluate the Brinkman source term, the scalar coupling term, the adjoint
 forcing and the sensitivity **without** over-integration, where it previously
 over-integrated all four. `optimization.design.dealias` is read once and
@@ -393,8 +420,13 @@ values, which change too. The change is intentional: the previous defaults
 made it impossible to disable over-integration from the case file alone, and
 forced the adjoint solver to allocate its full Gauss over-integration stack on
 every run. To recover the previous results exactly, set the relevant keys to
-`true` explicitly. Case files which set `case.numerics.dealias` to `true`, or
-which already set the five keys explicitly, are unaffected.
+`true` explicitly; the scalar coupling term can no longer be over-integrated on
+its own (see \ref configuration-adjoint-dealias-coupling "Scalar coupling term"
+below). Case files which set `case.numerics.dealias` to `true`, or which
+already set the four keys explicitly, are unaffected by this default change.
+A case file that still sets the now-removed
+`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: it
+stops with an error instead of running with its old behaviour.
 
 \note The key controlling the augmented Lagrangian sensitivity was previously
 read from the root-level path `adjoint_fluid.dealias_sensitivity`, a sibling of
@@ -402,6 +434,48 @@ read from the root-level path `adjoint_fluid.dealias_sensitivity`, a sibling of
 default. It is now read from
 `optimization.augmented_lagrangian.dealias_sensitivity`. The old path is no
 longer consulted.
+
+### Scalar coupling term {#configuration-adjoint-dealias-coupling}
+
+The term the adjoint scalar adds to the adjoint momentum equation is the
+transpose of the linearised advection of the primal scalar, so it is
+over-integrated exactly when that advection is, that is when
+`case.numerics.dealias` is `true`. Any other choice would make the computed
+sensitivity something other than the gradient of the objective. The key
+`case.adjoint_scalar.dealias_coupling_term`, which used to switch this term
+separately, has therefore been removed, and a case file that still sets it is
+rejected with an error. Delete the key from such a case file.
+
+## Adjoint scalar solver settings {#configuration-adjoint-scalar-solver}
+
+The adjoint scalar is configured under `case.adjoint_scalar`, as the adjoint of
+the scalar in `case.scalar`. Adjoints of several scalars, under
+`case.adjoint_scalars`, are not supported yet.
+
+Each of the following keys is read from `case.adjoint_scalar` if it is set
+there, and otherwise from `case.scalar`:
+
+- `solver.type`
+- `solver.preconditioner.type`
+- `solver.preconditioner`, the object with the settings of the preconditioner
+- `solver.absolute_tolerance`
+- `solver.max_iterations`
+- `solver.projection_space_size`
+- `solver.projection_hold_steps`
+- `solver.monitor`
+- `strict_convergence`
+
+For example, setting only `solver.max_iterations` under `case.adjoint_scalar`
+changes that limit for the adjoint scalar alone. The adjoint scalar does not
+read `solver.space_size`, so a `gmres` solver for it uses the default Krylov
+space size.
+
+By default, an adjoint scalar solve that does not reach its tolerance within
+its iteration limit is reported in the log, and the run continues. With
+`"strict_convergence": true` the run stops with an error instead. Set in
+`case.scalar`, the key applies to the adjoint scalar too, unless
+`case.adjoint_scalar` sets its own. The adjoint scalar does not follow
+`case.fluid.strict_convergence`.
 
 ## Additional reading {#configuration-additional}
 

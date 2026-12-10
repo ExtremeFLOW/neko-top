@@ -1,6 +1,6 @@
 !> @file linear_mapping.f90
 !! @copyright
-!! Copyright (c) 2024-2025, The Neko-TOP Authors
+!! Copyright (c) 2024-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -101,6 +101,8 @@ contains
   subroutine linear_mapping_free(this)
     class(linear_mapping_t), intent(inout) :: this
 
+    ! The scheduler must not update a parameter of a freed mapping.
+    call nekotop_continuation%deregister(this%f_max)
     call this%free_base()
 
   end subroutine linear_mapping_free
