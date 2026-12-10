@@ -93,7 +93,6 @@
     "unsteady": true,
     "state_recovery": {
         "type": "checkpoint",
-        "enabled": true,
         "n_memory": 20,
         "path": "checkpoints_unsteady_viscous_dissipation_masked/"
     },

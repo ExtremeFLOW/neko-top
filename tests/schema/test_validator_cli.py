@@ -132,18 +132,21 @@ def dangling_top_dir(tmp_path: Path) -> Path:
 
 
 def without_fallback(neko_dir: Path, destination: Path) -> Path:
-    """A copy of Neko's schemas without the registered-type fallback."""
+    """A copy of Neko's schemas without the registered-type fallback.
+
+    The union of simulation components is replaced by one that admits a
+    single built-in type, which is what an old Neko's amounts to for a type
+    registered by Neko-TOP. Nothing here depends on how Neko writes its union.
+    """
     shutil.copytree(neko_dir, destination)
     path = destination / "simulation-components.schema.json"
     schema = json.loads(path.read_text())
-    union = schema["$defs"]["simulationComponent"]["oneOf"]
-    kept = [
-        branch for branch in union
-        if "registered through the extension mechanism"
-        not in branch.get("description", "")
-    ]
-    assert len(kept) == len(union) - 1, "fallback branch not found"
-    schema["$defs"]["simulationComponent"]["oneOf"] = kept
+    _, _, pointer = vcs.SIMCOMP_UNION.partition("#/$defs/")
+    schema["$defs"][pointer] = {
+        "type": "object",
+        "required": ["type"],
+        "properties": {"type": {"const": "a_built_in_type"}},
+    }
     path.write_text(json.dumps(schema))
     return destination
 
@@ -285,6 +288,63 @@ def test_top_schema_dir_discovery(tmp_path, clean_env, neko_dir):
     env = dict(clean_env, NEKO_TOP_SCHEMA_DIR=str(top))
     result = run("--print-dirs", "--neko-schema-dir", neko_dir, env=env)
     assert f"{top.resolve()} ($NEKO_TOP_SCHEMA_DIR)" in result.stdout
+
+
+# ------------------------------------------------------------ custom drivers #
+#: A case that Neko's root accepts and Neko-TOP's part does not: the
+#: `optimization` object of a driver of its own, without a `design`.
+def own_driver_case(directory: Path) -> Path:
+    instance = vcs.parse_case(
+        TOP_ROOT / "tests/schema/fixtures/neko_driver.case")
+    instance["optimization"] = {"solver": {"type": "mma"}}
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "x.case"
+    path.write_text(json.dumps(instance))
+    return path
+
+
+@pytest.mark.parametrize("cmake, expected", [
+    ('set(DRIVER_TYPE "custom")\nbuild_example(${DRIVER_TYPE})', "custom"),
+    ('set(DRIVER_TYPE "topopt-user")\n', "topopt-user"),
+    ("set( DRIVER_TYPE topopt )\n", "topopt"),
+    # As in build_example, a DRIVER file makes the type custom.
+    ('set(DRIVER_TYPE "topopt")\nset(DRIVER driver.f90)\n', "custom"),
+    ('# set(DRIVER_TYPE "custom")\nproject(x)\n', None),
+])
+def test_driver_type_is_read_from_cmake(tmp_path, cmake, expected):
+    (tmp_path / "CMakeLists.txt").write_text(cmake)
+    (tmp_path / "x.case").write_text("{}")
+    assert vcs.driver_type(tmp_path / "x.case") == expected
+
+
+def test_driver_type_comes_from_the_nearest_cmake_file(tmp_path):
+    (tmp_path / "CMakeLists.txt").write_text('set(DRIVER_TYPE "custom")\n')
+    cases = tmp_path / "cases"
+    assert vcs.driver_type(own_driver_case(cases)) == "custom"
+    (cases / "CMakeLists.txt").write_text('set(DRIVER_TYPE "topopt")\n')
+    assert vcs.driver_type(cases / "x.case") == "topopt"
+
+
+def test_custom_driver_case_is_validated_against_neko_only(neko_dir, tmp_path):
+    case = own_driver_case(tmp_path / "example")
+    cmake = tmp_path / "example" / "CMakeLists.txt"
+    cmake.write_text('set(DRIVER_TYPE "topopt")\n')
+    result = run("--neko-schema-dir", neko_dir, case)
+    assert result.returncode == 1, result.stdout + result.stderr
+    cmake.write_text('set(DRIVER_TYPE "custom")\n')
+    result = run("--neko-schema-dir", neko_dir, case)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "custom driver" in result.stdout
+
+
+def test_custom_driver_case_must_still_pass_neko(neko_dir, tmp_path):
+    case = own_driver_case(tmp_path / "example")
+    (tmp_path / "example" / "CMakeLists.txt").write_text(
+        'set(DRIVER_TYPE "custom")\n')
+    instance = json.loads(case.read_text())
+    instance["case"] = 1
+    case.write_text(json.dumps(instance))
+    assert run("--neko-schema-dir", neko_dir, case).returncode == 1
 
 
 # -------------------------------------------------------------------- syntax #

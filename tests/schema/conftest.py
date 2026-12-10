@@ -51,6 +51,20 @@ def validator(loaded):
 
 
 @pytest.fixture(scope="session")
+def top_validator(loaded):
+    """Validator for Neko-TOP's part of the root alone.
+
+    The root is `allOf: [Neko's root, Neko-TOP's part]` (test_files checks
+    that shape). The rules of Neko-TOP are tested on its part, so that a
+    change of Neko's schemas shows up in one place only: the case files that
+    Neko's root no longer accepts (test_case_files), which are then updated.
+    """
+    return vcs.strict_validator_class()(
+        {"$ref": vcs.ROOT_IDS["neko-top"] + "#/allOf/1"},
+        registry=loaded.registry)
+
+
+@pytest.fixture(scope="session")
 def top_dir(loaded):
     return loaded.top_dir
 

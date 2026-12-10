@@ -156,10 +156,15 @@ def test_fallback_canary(registry):
     assert union.is_valid({"type": "steady"})
 
 
-def test_root_delegates_to_neko(validator):
-    """The collected root accepts and rejects what Neko's root does."""
-    assert not validator.is_valid({})
-    assert not validator.is_valid({"case": 1})
+def test_root_is_nekos_root_and_neko_tops_part(top_schemas):
+    """The root is `allOf: [Neko's root, Neko-TOP's part]`, so whatever the
+    Neko-TOP root accepts, Neko's root accepts: Neko-TOP can add rules but
+    cannot widen Neko's. The `top_validator` fixture relies on this shape."""
+    root = top_schemas[vcs.ROOT_IDS["neko-top"]]
+    assert len(root["allOf"]) == 2
+    assert root["allOf"][0] == {"$ref": vcs.ROOT_IDS["neko"]}
+    assert set(root) <= {"$schema", "$id", "allOf", "$defs"} | \
+        ANNOTATION_STRINGS
 
 
 # --------------------------------------------------------------------------- #
@@ -227,43 +232,6 @@ def test_no_copied_neko_definitions(schemas, top_schemas):
 def test_the_copy_check_can_fail(schemas):
     """A schema holding a copy of a Neko definition is reported."""
     neko = neko_definitions(schemas)
-    copy_of = dict(schemas[vcs.NEKO_PREFIX + "common"]["$defs"][
-        "positiveInteger"])
+    copy_of = next(definition for definition in neko.values() if definition)
     flat = normalised({"description": "mine", **copy_of}, "urn:x")
     assert any(flat == definition for definition in neko.values())
-
-
-# The Neko objects that Neko-TOP adds keys under. They are open in Neko
-# (`additionalProperties` true), as they have to be for the additions to be
-# accepted by Neko's own root as well: (schema, definition or None for the
-# root, what Neko-TOP adds there).
-EXTENSION_POINTS = [
-    ("case-file", None, "optimization, unsteady, state_recovery, ..."),
-    ("case-file", "case", "adjoint_fluid, adjoint_scalar, ..."),
-    ("fluid", "fluid", "freeze_flow, source_terms overlay"),
-    ("scalar", "scalarField", "source_terms overlay"),
-    ("simulation-components", "simcompBase", "steady's keys"),
-]
-
-
-@pytest.mark.parametrize("schema, name, what", EXTENSION_POINTS,
-                         ids=[f"{s}:{n or 'root'}" for s, n, _ in
-                              EXTENSION_POINTS])
-def test_extension_points_are_open_in_neko(schemas, schema, name, what):
-    node = schemas[vcs.NEKO_PREFIX + schema]
-    if name is not None:
-        node = node["$defs"][name]
-    assert node.get("additionalProperties") is True, (
-        f"Neko's {schema} {name or 'root'} is closed: Neko-TOP cannot add "
-        f"{what} below it without widening it")
-
-
-def test_neko_top_does_not_add_keys_under_closed_neko_objects(
-        schemas, top_schemas):
-    """The only Neko objects Neko-TOP's `properties` land on are the open
-    ones listed above: `case.numerics` is closed in Neko and gets no key."""
-    numerics = schemas[vcs.NEKO_PREFIX + "numerics"]["$defs"]["numerics"]
-    assert numerics["additionalProperties"] is False
-    root = top_schemas[vcs.TOP_PREFIX + "case-file"]
-    case = root["$defs"]["case"]["properties"]
-    assert "numerics" not in case and "time" not in case

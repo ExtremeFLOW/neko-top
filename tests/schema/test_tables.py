@@ -6,6 +6,11 @@ the schema must accept them (some of them look odd); `REJECTED_AS_THE_CODE_
 ABORTS` rows are values on which the code aborts or computes garbage, with the
 source line in the comment, and the error must be reported at the path named
 in the last column. A rule that is removed from a schema turns its rows red.
+
+The rows are checked against Neko-TOP's part of the root alone (the
+`top_validator` fixture), not against Neko's root: these are the rules of
+Neko-TOP, and a change of Neko's schemas must not turn them red. That every
+case file also passes Neko's root is the business of test_case_files.
 """
 
 from __future__ import annotations
@@ -966,37 +971,6 @@ NUMERIC_KEYS = [
      "case.adjoint_scalar.solver.projection_space_size", 5, "n"),
     ("adjoint_scalar_projection_hold", S,
      "case.adjoint_scalar.solver.projection_hold_steps", 5, "h"),
-    ("fluid_re", S, "case.fluid.Re", 2.0, "Re"),
-    ("fluid_mu", S, "case.fluid.mu", 0.5, "mu"),
-    ("fluid_rho", S, "case.fluid.rho", 1.5, "rho"),
-    ("numerics_time_order", S, "case.numerics.time_order", 1, "order"),
-    ("numerics_polynomial_order", S, "case.numerics.polynomial_order", 5,
-     "p"),
-    ("numerics_dealiased_order", S,
-     "case.numerics.dealiased_polynomial_order", 8, "q"),
-    ("pressure_solver_tolerance", S,
-     "case.fluid.pressure_solver.absolute_tolerance", 1.0e-4, "ptol"),
-    ("pressure_solver_max_iterations", S,
-     "case.fluid.pressure_solver.max_iterations", 50, "pmax"),
-    ("pressure_solver_projection_space", S,
-     "case.fluid.pressure_solver.projection_space_size", 5, "k"),
-    ("velocity_solver_projection_hold", S,
-     "case.fluid.velocity_solver.projection_hold_steps", 5, "h"),
-    ("velocity_solver_tolerance", S,
-     "case.fluid.velocity_solver.absolute_tolerance", 1.0e-4, "vtol"),
-    ("velocity_solver_max_iterations", S,
-     "case.fluid.velocity_solver.max_iterations", 50, "vmax"),
-    ("scalar_pe", S, "case.scalar.Pe", 500.0, "Pe"),
-    ("scalar_lambda", S, "case.scalar.lambda", 0.5, "k"),
-    ("scalar_cp", S, "case.scalar.cp", 1.0, "c0"),
-    ("scalar_solver_tolerance", S, "case.scalar.solver.absolute_tolerance",
-     1.0e-6, "stol"),
-    ("scalar_solver_max_iterations", S, "case.scalar.solver.max_iterations",
-     50, "smax"),
-    ("scalar_solver_projection_space", S,
-     "case.scalar.solver.projection_space_size", 5, "sps"),
-    ("scalar_solver_projection_hold", S,
-     "case.scalar.solver.projection_hold_steps", 5, "sph"),
     ("sd_step_length", U, "optimization.solver.steepest_descent.step_length",
      0.5, "step"),
     ("sd_move_limit_decrease", U,
@@ -1035,10 +1009,6 @@ NUMERIC_KEYS = [
 NUMERIC_PRE_EDITS = {
     "adjoint_norm_output_value": {
         "case.adjoint_fluid.norm_output_control": "tsteps"},
-    "fluid_mu": {"case.fluid.Re": DEL, "case.fluid.rho": 1.5},
-    "fluid_rho": {"case.fluid.Re": DEL, "case.fluid.mu": 0.5},
-    "scalar_lambda": {"case.scalar.Pe": DEL, "case.scalar.cp": 1.0},
-    "scalar_cp": {"case.scalar.Pe": DEL, "case.scalar.lambda": 1.0},
     # A scalar is no array: the per-array iteration count must go.
     "continuation_r": {"optimization.design.mapping[0].r_iterations": DEL},
     "continuation_weight": {
@@ -1117,9 +1087,6 @@ REGISTERED_BY_NEKO_TOP = [
     ("simcomp_steady_scalar_coupled_string", S,
      {"case.simulation_components[0]":
       {"type": "steady", "scalar_coupled": "yes"}}, False),
-    ("simcomp_steady_base_key_wrong", S,
-     {"case.simulation_components[0]":
-      {"type": "steady", "compute_control": "sometimes"}}, False),
 ]
 for _name in ("simple_brinkman", "adjoint_brinkman_dissipation",
               "adjoint_viscous_dissipation", "adjoint_scalar_convection",
@@ -1141,8 +1108,8 @@ REGISTERED_BY_NEKO_TOP += [
      {"case.fluid.source_terms": [{"type": "my_source", "my_key": 1}]}, True),
 ]
 
-# Neko's own registered-type cases (tests/integration/tests/test_case_schema)
-# must still pass with the Neko-TOP root. (id, base, edits)
+# Types registered by others than Neko-TOP: the overlays of Neko-TOP must
+# leave them alone. (id, base, edits)
 NEKO_REGISTERED_TYPES = [
     ("simcomp", S, {"case.simulation_components[1]":
                     {"type": "my_simcomp", "my_key": [1, 2],
@@ -2008,26 +1975,26 @@ def ids(table):
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("name, base, edits", ACCEPTED_BY_THE_CODE,
                          ids=ids(ACCEPTED_BY_THE_CODE))
-def test_accepted_by_the_code(validator, name, base, edits):
-    found = errors(validator, build(base, edits))
+def test_accepted_by_the_code(top_validator, name, base, edits):
+    found = errors(top_validator, build(base, edits))
     assert not found, short(found)
 
 
 @pytest.mark.parametrize("name, base, edits, where",
                          ACCEPTED_AFTER_THE_TRIM,
                          ids=ids(ACCEPTED_AFTER_THE_TRIM))
-def test_accepted_after_the_trim(validator, name, base, edits, where):
+def test_accepted_after_the_trim(top_validator, name, base, edits, where):
     """The code accepts these and runs to completion, so the schemas do not
     reject them any more (removed-rules.md lists each rule)."""
-    found = errors(validator, build(base, edits))
+    found = errors(top_validator, build(base, edits))
     assert not found, short(found)
 
 
 @pytest.mark.parametrize("name, base, edits, where",
                          REJECTED_AS_THE_CODE_ABORTS,
                          ids=ids(REJECTED_AS_THE_CODE_ABORTS))
-def test_rejected_as_the_code_aborts(validator, name, base, edits, where):
-    paths = error_paths(validator, build(base, edits))
+def test_rejected_as_the_code_aborts(top_validator, name, base, edits, where):
+    paths = error_paths(top_validator, build(base, edits))
     assert paths, f"{name} is accepted"
     assert any(where in path for path in paths), (
         f"{name}: rejected, but not at {where}: {sorted(paths)}")
@@ -2035,48 +2002,48 @@ def test_rejected_as_the_code_aborts(validator, name, base, edits, where):
 
 @pytest.mark.parametrize("name, base, path, literal, constant", NUMERIC_KEYS,
                          ids=ids(NUMERIC_KEYS))
-def test_numeric_keys_accept_names(validator, name, base, path, literal,
+def test_numeric_keys_accept_names(top_validator, name, base, path, literal,
                                    constant):
     pre = NUMERIC_PRE_EDITS.get(name, {})
-    found = errors(validator, build(base, dict(pre, **{path: literal})))
+    found = errors(top_validator, build(base, dict(pre, **{path: literal})))
     assert not found, f"{name}: the literal: {short(found)}"
-    found = errors(validator, build(base, dict(pre, **{path: constant})))
+    found = errors(top_validator, build(base, dict(pre, **{path: constant})))
     assert not found, f"{name}: the constants name: {short(found)}"
     # An empty name is no name.
-    assert error_paths(validator, build(base, dict(pre, **{path: ""}))), (
+    assert error_paths(top_validator, build(base, dict(pre, **{path: ""}))), (
         f"{name}: an empty string is accepted")
     if isinstance(literal, float):
         # json-fortran stores 1 and 1.0 as different types; the reader of a
         # real rejects the integer (neko src/common/json_utils.f90:510), with
         # or without the lookup.
         assert error_paths(
-            validator, build(base, dict(pre, **{path: int(literal)}))), (
+            top_validator, build(base, dict(pre, **{path: int(literal)}))), (
             f"{name}: an integer is accepted where a real is read")
     if isinstance(literal, int):
         assert error_paths(
-            validator, build(base, dict(pre, **{path: literal + 0.5}))), (
+            top_validator, build(base, dict(pre, **{path: literal + 0.5}))), (
             f"{name}: a real is accepted where an integer is read")
 
 
 @pytest.mark.parametrize("name, base, edits", ACCEPTS_CONSTANT_NAMES,
                          ids=ids(ACCEPTS_CONSTANT_NAMES))
-def test_accepts_constant_names(validator, name, base, edits):
-    found = errors(validator, build(base, edits))
+def test_accepts_constant_names(top_validator, name, base, edits):
+    found = errors(top_validator, build(base, edits))
     assert not found, short(found)
 
 
 @pytest.mark.parametrize("name, base, path, value", LOOKUP_KEYS,
                          ids=ids(LOOKUP_KEYS))
-def test_lookup_keys_accept_names(validator, name, base, path, value):
-    found = errors(validator, build(base, {path: value}))
+def test_lookup_keys_accept_names(top_validator, name, base, path, value):
+    found = errors(top_validator, build(base, {path: value}))
     assert not found, short(found)
 
 
 @pytest.mark.parametrize("name, base, edits, accepted",
                          REGISTERED_BY_NEKO_TOP,
                          ids=ids(REGISTERED_BY_NEKO_TOP))
-def test_registered_by_neko_top(validator, name, base, edits, accepted):
-    found = errors(validator, build(base, edits))
+def test_registered_by_neko_top(top_validator, name, base, edits, accepted):
+    found = errors(top_validator, build(base, edits))
     if accepted:
         assert not found, short(found)
     else:
@@ -2085,100 +2052,47 @@ def test_registered_by_neko_top(validator, name, base, edits, accepted):
 
 @pytest.mark.parametrize("name, base, edits", NEKO_REGISTERED_TYPES,
                          ids=ids(NEKO_REGISTERED_TYPES))
-def test_nekos_registered_types_still_pass(validator, name, base, edits):
-    found = errors(validator, build(base, edits))
+def test_nekos_registered_types_still_pass(top_validator, name, base, edits):
+    found = errors(top_validator, build(base, edits))
     assert not found, short(found)
 
 
 @pytest.mark.parametrize("name, base, path", NEKO_TOP_OBJECTS_STAY_CLOSED,
                          ids=ids(NEKO_TOP_OBJECTS_STAY_CLOSED))
-def test_neko_top_objects_stay_closed(validator, name, base, path):
+def test_neko_top_objects_stay_closed(top_validator, name, base, path):
     instance = copy.deepcopy(load_base(base))
-    assert not errors(validator, instance)
+    assert not errors(top_validator, instance)
     ensure_object(instance, path)["no_such_key_anywhere"] = 1.0
-    assert error_paths(validator, instance), f"{name} accepts an unknown key"
+    assert error_paths(top_validator, instance), f"{name} accepts an unknown key"
 
 
 @pytest.mark.parametrize("name, base, path", NEKO_TOP_OBJECTS_STAY_OPEN,
                          ids=ids(NEKO_TOP_OBJECTS_STAY_OPEN))
-def test_objects_neko_leaves_open_stay_open(validator, name, base, path):
+def test_objects_neko_leaves_open_stay_open(top_validator, name, base, path):
     instance = copy.deepcopy(load_base(base))
     ensure_object(instance, path)["no_such_key_anywhere"] = 1.0
-    found = errors(validator, instance)
+    found = errors(top_validator, instance)
     assert not found, short(found)
 
 
 @pytest.mark.parametrize("name, base, edits, where",
                          OPTIMIZING_RESTRICTIONS,
                          ids=ids(OPTIMIZING_RESTRICTIONS))
-def test_optimizing_restrictions(validator, neko_validator, name, base,
-                                 edits, where):
-    """Accepted without `optimization` (where Neko's own root accepts it
-    too), rejected with it."""
+def test_optimizing_restrictions(top_validator, name, base, edits, where):
+    """Accepted without `optimization`, rejected with it."""
     with_optimization = build(base, edits)
-    paths = error_paths(validator, with_optimization)
+    paths = error_paths(top_validator, with_optimization)
     assert paths, f"{name} is accepted with `optimization`"
     assert any(where in path for path in paths), (
         f"{name}: rejected, but not at {where}: {sorted(paths)}")
     without = _without_optimization(base, edits, name)
-    found = errors(validator, without)
+    found = errors(top_validator, without)
     assert not found, f"{name} without `optimization`: {short(found)}"
-    found = errors(neko_validator, without)
-    assert not found, f"{name}: Neko's own root rejects it: {short(found)}"
 
 
 def test_optimizing_restrictions_have_a_pair_each():
     assert len(set(ids(OPTIMIZING_RESTRICTIONS))) == len(
         OPTIMIZING_RESTRICTIONS)
-
-
-def _accepted_instances():
-    for name, base, edits in ACCEPTED_BY_THE_CODE:
-        yield name, build(base, edits)
-    for name, base, edits, accepted in REGISTERED_BY_NEKO_TOP:
-        if accepted:
-            yield name, build(base, edits)
-    for name, base, edits in NEKO_REGISTERED_TYPES:
-        yield name, build(base, edits)
-    for name, base, edits, _ in ACCEPTED_AFTER_THE_TRIM:
-        yield name, build(base, edits)
-    for base in (S, U, N):
-        yield f"fixture_{base}", load_base(base)
-
-
-def test_what_the_neko_top_root_accepts_neko_accepts(validator,
-                                                     neko_validator):
-    """The subset invariant: Neko-TOP's schemas only narrow or add under
-    open objects, so every instance of this suite that the Neko-TOP root
-    accepts passes Neko's root as well."""
-    count = 0
-    for name, instance in _accepted_instances():
-        if not errors(validator, instance):
-            found = errors(neko_validator, instance)
-            assert not found, f"{name}: {short(found)}"
-            count += 1
-    assert count > 40
-
-
-@pytest.mark.parametrize("path, value", [
-    ("case.fluid.Re", 100),            # a real, written as an integer
-    ("case.time.timestep", 1),         # likewise
-    ("case.time.end_time", 2),
-    ("case.numerics.polynomial_order", 5.0),   # an integer, written as a real
-    ("case.numerics.time_order", 2.0),
-])
-def test_neko_typed_keys_stay_strict_below_the_neko_reference(
-        validator, neko_validator, path, value):
-    """The root reaches Neko's case-file schema through a `$ref` to the whole
-    resource, which declares `$schema` 2020-12. Without care the validator
-    class is swapped there for the stock Draft202012Validator, which accepts
-    100 for a real and 5.0 for an integer, where Neko's reader rejects both.
-    Neko's own root is the control: it must reject the same inputs."""
-    instance = build(N, {path: value})
-    assert error_paths(neko_validator, instance), "control: Neko accepts it"
-    found = error_paths(validator, instance)
-    assert any(p.endswith(path.split(".", 1)[1]) or path in p
-               for p in found), f"{path}={value!r} accepted: {found}"
 
 
 def test_strict_class_survives_a_whole_resource_ref(registry, schemas):
@@ -2191,24 +2105,20 @@ def test_strict_class_survives_a_whole_resource_ref(registry, schemas):
     assert not inner.is_type(5.0, "integer")
 
 
-# --------------------------------------------------------------------------- #
-# Rules that Neko's own root already enforces by another route are tested on
-# Neko-TOP's `optimizing` definition alone, so that they cannot hide behind it.
-# --------------------------------------------------------------------------- #
 def test_exact_output_time_rule_is_ours(registry):
     """simulation.f90:289-297 aborts an unsteady run with
-    case.time.exact_output_time true, whatever variable_timestep says. Neko's
-    time schema rejects the input through its own rule; this rule must not
-    depend on that."""
-    validator = vcs.strict_validator_class()(
+    case.time.exact_output_time true, whatever variable_timestep says. The
+    rule is tested on Neko-TOP's `optimizing` definition alone: it must not
+    lean on a rule of Neko's time schema."""
+    optimizing = vcs.strict_validator_class()(
         {"$ref": "urn:neko-top:schema:case-file#/$defs/optimizing"},
         registry=registry)
     good = build(U, {"case.time.exact_output_time": False})
-    assert not errors(validator, good)
+    assert not errors(optimizing, good)
     bad = build(U, {"case.time.exact_output_time": True,
                     "case.time.variable_timestep": False})
     assert any("exact_output_time" in path
-               for path in error_paths(validator, bad))
+               for path in error_paths(optimizing, bad))
 
 
 def test_common_solver_keys_are_defined_once(top_schemas):

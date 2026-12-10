@@ -145,10 +145,6 @@
     },
     "optimization": {
         "fd_test_tolerance": 5.0e-3,
-        "domain": {
-            "type": "point_zone",
-            "zone_name": "optimization_domain"
-        },
         "design": {
             "type": "brinkman",
             "mapping": [
@@ -174,7 +170,6 @@
             "type": "mma",
             "max_iterations": 100,
             "tolerance": 1.0e-3,
-            "subsolve": "dip",
             "mma": {
                 "scale": 1000.0,
                 "xmin": 0.0,
@@ -185,7 +180,7 @@
             {
                 "type": "scalar_mixing",
                 "mask_name": "objective_domain",
-                "phi_ref": 0.5,
+                "target_concentration": 0.5,
                 "weight": 1.0
             }
         ]

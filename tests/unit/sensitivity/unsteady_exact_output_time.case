@@ -90,16 +90,11 @@
     "unsteady": true,
     "state_recovery": {
         "type": "checkpoint",
-        "enabled": true,
         "format": "chkp",
         "n_memory": 64
     },
     "optimization": {
         "fd_test_tolerance": 1.0e-2,
-        "domain": {
-            "type": "point_zone",
-            "zone_name": "optimization_domain"
-        },
         "design": {
             "type": "brinkman",
             "mapping": [
