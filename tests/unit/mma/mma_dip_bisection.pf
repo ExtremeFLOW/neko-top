@@ -154,16 +154,16 @@ contains
     class(test_mma_dip_bisection_case), intent(inout) :: this
     integer :: off_before, on_before, off_default, on_default, on_set
 
-    off_before = count_marker('dip_bisect F')
-    on_before = count_marker('dip_bisect T')
+    off_before = count_marker('DIP bisect F')
+    on_before = count_marker('DIP bisect T')
 
     call build_problem(this, 'cpu', 140.0_rp, 0.03_rp, 100)
-    off_default = count_marker('dip_bisect F')
-    on_default = count_marker('dip_bisect T')
+    off_default = count_marker('DIP bisect F')
+    on_default = count_marker('DIP bisect T')
     call tearDown(this)
 
     call build_problem(this, 'cpu', 140.0_rp, 0.03_rp, 100, .true.)
-    on_set = count_marker('dip_bisect T')
+    on_set = count_marker('DIP bisect T')
 
     if (pe_rank .eq. 0) then
        @assertTrue(off_before .ge. 0, message = "log file not readable")
@@ -181,15 +181,15 @@ contains
     class(test_mma_dip_bisection_case), intent(inout) :: this
     integer :: off_before, on_before, off_default, on_default, on_set
 
-    off_before = count_marker('dip_bisect F')
-    on_before = count_marker('dip_bisect T')
+    off_before = count_marker('DIP bisect F')
+    on_before = count_marker('DIP bisect T')
 
     call init_json(this, '{"mma": {}}')
-    off_default = count_marker('dip_bisect F')
-    on_default = count_marker('dip_bisect T')
+    off_default = count_marker('DIP bisect F')
+    on_default = count_marker('DIP bisect T')
 
     call init_json(this, '{"mma": {"bisection": true}}')
-    on_set = count_marker('dip_bisect T')
+    on_set = count_marker('DIP bisect T')
 
     if (pe_rank .eq. 0) then
        @assertTrue(off_before .ge. 0, message = "log file not readable")
@@ -220,7 +220,7 @@ contains
   !> The option with two constraints is an error, and two constraints
   !! without it are not.
   @test(npes=[2])
-  subroutine bisection_with_two_constraints_is_error(this)
+  subroutine bisection_two_constraints_is_error(this)
     class(test_mma_dip_bisection_case), intent(inout) :: this
 
     n_errors = 0
@@ -230,7 +230,7 @@ contains
     call init_only(this, 2, 'dip', .true.)
     @assertEqual(1, n_errors, message = "errors for m = 2 with the option")
 
-  end subroutine bisection_with_two_constraints_is_error
+  end subroutine bisection_two_constraints_is_error
 
   ! ========================================================================== !
   ! Helpers
