@@ -32,11 +32,12 @@
 !! POSSIBILITY OF SUCH DAMAGE.
 
 submodule (mma) mma_cpu
-  use lapack_interfaces, only: dgesv
+  use lapack_interfaces, only: gesv
   use mpi_f08, only: MPI_IN_PLACE, MPI_MAX, MPI_MIN
   use comm, only: neko_comm, pe_rank, mpi_real_precision
   use math, only: NEKO_EPS
   use profiler, only: profiler_start_region, profiler_end_region
+  use logger, only: LOG_SIZE
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
 
   implicit none
@@ -486,7 +487,7 @@ contains
     real(kind=rp), dimension(this%m+1, this%m+1) :: AA
     real(kind=rp), dimension(this%m * this%m) :: AA_buffer
 
-    ! using DGESV in lapack to solve
+    ! using gesv in lapack to solve
     ! the linear system which needs the following parameters
     integer :: info
     integer, dimension(this%m+1) :: ipiv
@@ -699,10 +700,10 @@ contains
           AA(this%m+1, 1:this%m) = this%a%x
           AA(this%m+1, this%m+1) = - zeta/z
 
-          call DGESV(this%m + 1, 1, AA, this%m + 1, ipiv, bb, this%m + 1, info)
+          call gesv(this%m + 1, 1, AA, this%m + 1, ipiv, bb, this%m + 1, info)
 
           if (info .ne. 0) then
-             call neko_error("DGESV failed to solve the linear system in " // &
+             call neko_error("gesv failed to solve the linear system in " // &
                   "mma_subsolve_pdip.")
           end if
 
@@ -844,6 +845,10 @@ contains
 
   !> solve the subproblem defined by this%pij, this%qij, etc using a pure Dual
   !! interior point method.
+  !! @note With mma.bisection, the Newton iteration on the multiplier of
+  !! a single constraint is safeguarded by a bracket and bisection. An
+  !! epsilon level that ends at max_iter is reported in the log, see
+  !! @ref MMA_dip_safeguard.
   subroutine mma_subsolve_dip_cpu(this, designx)
     ! ------------------------------------------------------------------------ !
     ! -------------------------------Dual Solver------------------------------ !
@@ -902,7 +907,7 @@ contains
     real(kind=rp) :: Hesstrace
 
 
-    ! using DGESV in lapack to solve
+    ! using gesv in lapack to solve
     ! the linear system which needs the following parameters
     integer :: info
     integer, dimension(this%m+1) :: ipiv
@@ -910,11 +915,23 @@ contains
     ! Parameters for global communication
     real(kind=rp) :: minimal_epsilon
 
+    ! Bracket of the dual root (m = 1 only), see MMA_dip_safeguard
+    real(kind=rp) :: lambda_lo, lambda_hi, lambda_trial
+    logical :: has_upper, bisect_now
+
+    ! Epsilon levels that end at max_iter unconverged
+    integer :: n_unconverged
+    real(kind=rp) :: last_residual, last_lambda
+    character(len=LOG_SIZE) :: log_buf
+
     ! ------------------------------------------------------------------------ !
     ! initial value for the parameters in the subsolve based on
     ! page 15 of "https://people.kth.se/~krille/mmagcmma.pdf"
 
     epsi = 1.0_rp !100
+    n_unconverged = 0
+    last_residual = 0.0_rp
+    last_lambda = 0.0_rp
     ! The design is kept if no iteration is performed, as in the Cpp code
     x = designx
     y = 1.0_rp
@@ -978,6 +995,11 @@ contains
          x = merge(alpha, x, x .lt. alpha)
          x = merge(beta, x, x .gt. beta)
 
+         ! Reset the bracket on every epsilon level
+         lambda_lo = 0.0_rp
+         lambda_hi = huge(1.0_rp)
+         has_upper = .false.
+
          ! ------------------------------------------------------------------- !
          ! Internal loop, the residual of the previous epsilon level is used
          ! for the first check, following the Cpp code by Niels.
@@ -998,6 +1020,16 @@ contains
 
             ! Update gradlambda as the right hand side for Newton's method(eq10)
             gradlambda = - gradlambda - epsi / lambda
+
+            ! Tighten the bracket of the root (m = 1), gradlambda = -G(λ)
+            if (this%bisection) then
+               if (gradlambda(1) .lt. 0.0_rp) then
+                  lambda_lo = max(lambda_lo, lambda(1))
+               else
+                  lambda_hi = min(lambda_hi, lambda(1))
+                  has_upper = .true.
+               end if
+            end if
 
             ! Computing the Hessian as in equation (13) in
             !! https://doi.org/10.1007/s00158-012-0869-2
@@ -1066,11 +1098,11 @@ contains
                     max(-1.0e-4_rp*Hesstrace/real(this%m, kind=rp), 1.0e-7_rp)
             end do
 
-            call DGESV(this%m , 1, Hess, this%m , ipiv, &
+            call gesv(this%m , 1, Hess, this%m , ipiv, &
                  gradlambda, this%m, info)
 
             if (info .ne. 0) then
-               call neko_error("DGESV failed to solve the linear system in " // &
+               call neko_error("gesv failed to solve the linear system in " // &
                     "mma_subsolve_dip.")
             end if
             dlambda = gradlambda
@@ -1090,8 +1122,42 @@ contains
 
             steg = 1.0_rp / steg
 
-            lambda = lambda + steg*dlambda
-            mu = mu + steg*dmu
+            ! Safeguarded step in λ (m = 1), see MMA_dip_safeguard
+            bisect_now = .false.
+            if (this%bisection) then
+               lambda_trial = lambda(1) + steg * dlambda(1)
+               if (2 * iter .gt. this%max_iter) then
+                  ! Past half of max_iter: bisect the bracket
+                  bisect_now = .true.
+                  if (.not. has_upper) then
+                     lambda_trial = 2.0_rp * lambda_lo
+                  else if (lambda_lo .gt. 0.0_rp) then
+                     lambda_trial = sqrt(lambda_lo) * sqrt(lambda_hi)
+                  else
+                     lambda_trial = 0.5_rp * lambda_hi
+                  end if
+               else if (has_upper .and. lambda_lo .lt. lambda_hi .and. &
+                    (lambda_trial .lt. lambda(1) .or. &
+                    lambda_trial .gt. lambda(1))) then
+                  ! Exact test on purpose (.lt./.gt. avoids -Wcompare-reals)
+                  if (.not. (lambda_trial .gt. lambda_lo .and. &
+                       lambda_trial .lt. lambda_hi)) then
+                     lambda_trial = 0.5_rp * (lambda_lo + lambda_hi)
+                     steg = (lambda_trial - lambda(1)) / dlambda(1)
+                     ! Guard: keep μ positive
+                     if (mu(1) + steg * dmu(1) .le. 0.0_rp) dmu = 0.0_rp
+                  end if
+               end if
+            end if
+
+            if (bisect_now) then
+               ! Bisection: μ on the central path
+               lambda(1) = lambda_trial
+               mu(1) = epsi / lambda_trial
+            else
+               lambda = lambda + steg*dlambda
+               mu = mu + steg*dmu
+            end if
 
             ! minimize(L_x, L_y, L_z) and compute x(λ), y(λ), z(λ) for
             ! the updated values of λ
@@ -1137,8 +1203,23 @@ contains
          end do
        end associate
 
+       ! Count the level if unconverged (a NaN residual included)
+       if (.not. (residual_max .le. 0.9_rp * epsi)) then
+          n_unconverged = n_unconverged + 1
+          last_residual = residual_max
+          last_lambda = maxval(lambda)
+       end if
+
        epsi = 0.1_rp * epsi
     end do
+
+    if (n_unconverged .gt. 0) then
+       ! Warn once per subsolve (log buffer: 79 characters)
+       write(log_buf, '(A,I0,A,ES10.2E3,A,ES12.4E3)') 'MMA dip: ', &
+            n_unconverged, ' eps levels at max_iter, res ', last_residual, &
+            ', max lambda ', last_lambda
+       call neko_log%warning(trim(log_buf))
+    end if
 
     ! Save the new designx
     this%xold2%x = this%xold1%x
