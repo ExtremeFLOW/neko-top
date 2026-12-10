@@ -7,6 +7,10 @@
 !!    is correct both single-rank (unit) and multi-rank (regression, `mpirun`).
 !!  * A real tolerance assertion on the analytic-vs-finite-difference agreement,
 !!    so both lanes actually gate on correctness rather than only logging a CSV.
+!!  * Two guards that stop the check rather than let that assertion pass
+!!    without having tested anything: the computed sensitivity must not be
+!!    identically zero (`fd_require_sensitivity`), and the functional must
+!!    change under the largest perturbation (`fd_require_response`).
 !!
 !! The assertion is deliberately made on the error at the *smallest*
 !! perturbation. For a one-sided forward difference the error at large
@@ -76,7 +80,7 @@ module sensitivity
   use design, only: design_t
   use utils, only: neko_error
   use num_types, only: rp, i8
-  use math, only: abscmp, NEKO_EPS, glsum, glmin, glmax, glimax
+  use math, only: abscmp, NEKO_EPS, glsum, glmin, glmax, glimax, glamax
   use vector, only: vector_t
   use neko_config, only: NEKO_BCKND_DEVICE
   use problem, only : problem_t
@@ -1192,6 +1196,7 @@ contains
 
     n = des%size()
     call fd_sync_to_host(target_sensitivities)
+    call fd_require_sensitivity(target_sensitivities)
     eps_sens = fd_sensitivity_scale(target_sensitivities, n)
 
     ! Build the one-hot direction: set the owning entry to 1 and
@@ -1665,6 +1670,11 @@ contains
           call logger%write(log_data)
        end if
 
+       ! If even the largest perturbation leaves F unchanged, none reached it.
+       if (ip .eq. maxloc(abs(perturbations), dim = 1)) then
+          call fd_require_response(constraint, perturbed_constraint, perturb)
+       end if
+
        ! Record the whole sweep so that `report_sweep` can describe it. The
        ! unnormalised difference is kept beside the relative error because,
        ! for a degenerate analytic derivative, the relative error is
@@ -1978,7 +1988,9 @@ contains
        call problem%get_constraint_values(constraint_vec)
        functional = constraint_vec%x(constraint_index)
     end if
-    call sim%write(write_index)
+    ! The compute solved the forward problem only, after a reset that
+    ! zeroed the adjoint fields, so only the forward fields are written
+    call sim%write_forward(write_index)
     call sim%reset()
 
   end subroutine evaluate_perturbed
@@ -2108,5 +2120,58 @@ contains
     err = (a - b) / max(abs(b), NEKO_EPS)
 
   end function relative_error
+
+  !> Stop unless the analytic sensitivity is non-zero somewhere.
+  !!
+  !! An identically zero sensitivity, such as that of an adjoint which was
+  !! never forced because the objective's time window missed every step it
+  !! sampled, leaves no design variable worth probing. `maxloc` then returns
+  !! the first one, which need not lie inside the design domain; perturbing it
+  !! leaves the functional unchanged, and the finite difference of zero agrees
+  !! exactly with the zero it is compared with.
+  !!
+  !! Collective: every rank must call this.
+  !! @param sensitivities The analytic sensitivities, on the host.
+  subroutine fd_require_sensitivity(sensitivities)
+    type(vector_t), intent(in) :: sensitivities
+
+    if (glamax(sensitivities%x, sensitivities%size()) .gt. 0.0_rp) return
+
+    call neko_error('The computed sensitivity is identically zero, so ' // &
+         'the finite-difference check has nothing to test. Check that ' // &
+         'the adjoint is forced, e.g. that the objective''s time window ' // &
+         'overlaps the run.')
+  end subroutine fd_require_sensitivity
+
+  !> Stop if the functional did not change under the largest perturbation.
+  !!
+  !! A perturbation that never reaches the functional, of a design variable
+  !! outside the design domain for instance, leaves it unchanged, and every
+  !! finite difference of the sweep is then zero. That zero agrees with an
+  !! analytic sensitivity which is zero there too, or merely far below
+  !! `NEKO_EPS`, to within any tolerance. A change within ten units of
+  !! round-off of the functional counts as no change.
+  !!
+  !! Collective: the functional values are globally reduced, so every rank
+  !! takes the same branch.
+  !! @param value The functional at the unperturbed design.
+  !! @param perturbed_value The functional at the largest perturbation.
+  !! @param perturb The largest perturbation.
+  subroutine fd_require_response(value, perturbed_value, perturb)
+    real(kind=rp), intent(in) :: value, perturbed_value, perturb
+    character(len=16) :: change_str, perturb_str
+
+    if (abs(perturbed_value - value) .gt. &
+         10.0_rp * NEKO_EPS * max(abs(value), abs(perturbed_value))) return
+
+    write(change_str, '(ES12.4)') perturbed_value - value
+    write(perturb_str, '(ES12.4)') perturb
+    call neko_error('The functional changed by ' // &
+         trim(adjustl(change_str)) // ' under the largest perturbation (' // &
+         trim(adjustl(perturb_str)) // '), within round-off of its value, ' // &
+         'so the perturbation did not reach it and the finite-difference ' // &
+         'check has nothing to test. Check that the probed design ' // &
+         'variable lies inside the design domain.')
+  end subroutine fd_require_response
 
 end module sensitivity

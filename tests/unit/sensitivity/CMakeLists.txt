@@ -14,6 +14,7 @@ set(test_list
     "viscous_dissipation_variable_dt.case"
     "viscous_dissipation_variable_dt_weighted.case"
     "unsteady_viscous_dissipation_masked.case"
+    "variable_timestep_without_timestep.case"
     "unsteady_brinkman_dissipation.case"
     "unsteady_brinkman_dissipation_masked.case"
     "unsteady_brinkman_dissipation_window.case"
@@ -117,48 +118,6 @@ foreach(case_file ${test_list})
 endforeach()
 
 # ============================================================================ #
-# The cases above run on a single rank, where the whole design sits on one
-# rank and the probe cannot be nominated more than once. Run one of them on two
-# ranks as well, so that the probe selection and the cross-rank reductions of
-# the sweep are checked under MPI too. The case is copied under its own name
-# because the CSV logs are appended to, not overwritten: this keeps the
-# two-rank rows from being mixed into the single-rank run's CSVs.
-set(case_name "viscous_dissipation_variable_dt")
-set(mpi_case_name "${case_name}_np2")
-add_custom_target(
-    ${mpi_case_name}_case_file
-    COMMENT "Copying case file ${case_name}.case to ${mpi_case_name}.case"
-    SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case
-    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/${mpi_case_name}.case
-    COMMAND
-        ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case
-        ${CMAKE_CURRENT_BINARY_DIR}/${mpi_case_name}.case
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-add_dependencies(sensitivity_test_prepare ${mpi_case_name}_case_file)
-
-# Unlike the shared pFUnit list in tests/unit/CMakeLists.txt, this test's
-# whole point is the interaction between ranks, so it runs with two ranks on
-# every backend rather than one on a device. On a device build the two ranks
-# share the device.
-set(mpi_case_ranks 2)
-add_test(NAME ${mpi_case_name}_sensitivity
-    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${mpi_case_ranks}
-        ${MPIEXEC_PREFLAGS}
-        $<TARGET_FILE:problem_tester_sensitivity_bin> ${MPIEXEC_POSTFLAGS}
-        ${mpi_case_name}.case
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-set_tests_properties(${mpi_case_name}_sensitivity
-    PROPERTIES
-        LABELS "sensitivity;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=${mpi_case_name}.log"
-        PROCESSORS ${mpi_case_ranks}
-        TIMEOUT ${sensitivity_case_timeout}
-)
-
-# ============================================================================ #
 # Guard against the `steady` simulation component on an unsteady problem. The
 # component drives a steady problem to convergence and freezes the fluid
 # there, which is the opposite of an unsteady problem, so the run must stop
@@ -226,6 +185,38 @@ set_tests_properties(${case_name}
     PROPERTIES
         LABELS "sensitivity;unit"
         ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+        TIMEOUT 300
+)
+
+# ============================================================================ #
+# The finite-difference check must stop, not pass, when the computed
+# sensitivity is identically zero. This case's objective window starts after
+# the run ends, so its adjoint is never forced, and the check would otherwise
+# compare a finite difference of zero with a sensitivity of zero. The test
+# passes only if the run stops with the guard's message.
+set(case_name "unsteady_brinkman_dissipation_window_after_run")
+add_custom_target(
+    ${case_name}_case_file
+    COMMENT "Copying case file ${case_name}.case to the test directory"
+    SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/${case_name}.case
+    COMMAND
+        ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case
+        ${CMAKE_CURRENT_BINARY_DIR}/${case_name}.case
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+add_dependencies(sensitivity_test_prepare ${case_name}_case_file)
+
+add_test(NAME ${case_name}_rejected
+    COMMAND $<TARGET_FILE:problem_tester_sensitivity_bin> ${case_name}.case
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(${case_name}_rejected
+    PROPERTIES
+        LABELS "sensitivity;unit"
+        ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+        PASS_REGULAR_EXPRESSION "The computed sensitivity is identically zero"
         TIMEOUT 300
 )
 
