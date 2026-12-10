@@ -164,7 +164,7 @@ module mma
   character(len=*), parameter :: subsolver_default = "dip"
   real(kind=rp), parameter :: scale_default = 1.0_rp
   logical, parameter :: auto_scale_default = .false.
-  logical, parameter :: bisection_default = .false.
+  logical, parameter :: dip_bisection_default = .false.
 
   ! ========================================================================== !
   ! interface for cpu backend module subroutines
@@ -295,7 +295,7 @@ contains
     call json_get_or_default(json, 'mma.backend', bcknd, bcknd_default)
     call json_get_or_default(json, 'mma.subsolver', subsolver, subsolver_default)
     call json_get_or_default(json, 'mma.bisection', bisection, &
-         bisection_default)
+         dip_bisection_default)
 
     call json_get_or_default(json, 'mma.xmin', xmin_const, xmin_default)
     call json_get_or_default(json, 'mma.xmax', xmax_const, xmax_default)
@@ -520,7 +520,7 @@ contains
 
     ! Set default subsolver
     if (.not. present(subsolver)) this%subsolver = subsolver_default
-    this%bisection = bisection_default
+    this%bisection = dip_bisection_default
 
     ! Assign values from inputs when present
     if (present(max_iter)) this%max_iter = max_iter
