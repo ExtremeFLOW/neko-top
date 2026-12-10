@@ -4,6 +4,23 @@ This test verifies the sensitivity analysis of a design variable using finite
 difference methods. It checks that the computed sensitivities match the
 expected values within a specified tolerance.
 
+The check stops with an error, rather than passing, when it cannot tell a
+correct sensitivity from a missing one:
+
+- when the computed sensitivity is identically zero. The probed design
+  variable is then simply the first one, which need not lie inside the
+  design domain;
+- when the functional does not change, beyond round-off, under the largest
+  perturbation of the sweep, so that the perturbation never reached it.
+
+In either case every finite difference is zero. Compared with a sensitivity
+that is zero too, or nearly so, that gives an error of zero or nearly so, and
+the test would pass without having tested anything. There is no opt-out: the
+driver probes the design variable with the largest sensitivity, and a
+functional that does not depend on it leaves a finite difference nothing to
+check. Both checks are made in `tests/shared/sensitivity.f90`, so the
+regression suite makes them too.
+
 The test is tagged as a `unit` test, which means it is mandatory for the
 build to pass our CI/CD pipeline.
 
@@ -475,17 +492,38 @@ Currently, we have added tests for the following components:
   the first adjoint scalar solve. These two pass only if the output contains
   the error printed when the run stops, which `PASS_REGULAR_EXPRESSION`
   checks.
-- The guards against a variable timestep in an unsteady problem
-  (`unsteady_variable_timestep.case`, and
-  `unsteady_variable_timestep_without_timestep.case`, which gives no
-  `timestep`) and against a variable timestep without the `timestep` that
-  caps its first step (`variable_timestep_without_timestep.case`). They are
-  not in `test_list`: each passes only if the run stops with its error. The
-  first two are registered with `add_rejected_case`, as tests
-  `<case>_rejected`, whose regular expression matches the error. The third is
-  not registered, as the run does not stop: the Neko versions Neko-TOP builds
-  against take a variable timestep without `timestep`, and the run passes the
-  finite-difference check.
+- `variable_timestep_without_timestep.case` —
+  `viscous_dissipation_variable_dt.case` with no `timestep` key, steady.
+  Neko's time-step controller treats
+  `timestep` as an optional cap on a variable-dt run's first step: give it
+  and the first step is the smaller of that value and the CFL-based
+  estimate; omit it and the cap defaults to unbounded, so the first step is
+  the CFL-based estimate on its own, still clamped by `max_timestep`. With
+  `max_timestep` given and a nonzero initial velocity (both true here),
+  that is not a hazard, so the run completes rather than erroring — this
+  case used to belong to the pair below, back when Neko itself raised an
+  error for a variable timestep with no `timestep` at all; it no longer
+  does; its finite-difference check passes in its own right, at an error of
+  `4.1e-4` at the smallest perturbation against the case's `1e-2`
+  tolerance. It does not need `viscous_dissipation_variable_dt.case`'s
+  fixed first step to keep that error small: `Re = 0.1` drives the forward
+  run to a genuine steady state (the `steady` component's `tol = 1e-8`)
+  well inside `end_time = 0.1`, so there is no unconverged, design-dependent
+  tail for the missing cap to leave exposed.
+- The guard against a variable timestep in an unsteady problem
+  (`unsteady_variable_timestep.case`), and the same guard with `timestep`
+  also missing (`unsteady_variable_timestep_without_timestep.case`), to
+  confirm it fires on `case.time.variable_timestep` alone and does not
+  depend on anything else being wrong with the case first. Unlike the case
+  above, this one is not about Neko's own validation: the unsteady adjoint's
+  checkpoint-based state recovery replays the forward run's states one step
+  at a time and assumes every step had the same `dt`, so `simulation.f90`
+  rejects `case.time.variable_timestep` for any unsteady problem outright,
+  regardless of what Neko itself would allow. Both cases run through `ctest`
+  — a separate loop from `test_list`, since a passing run here is a failing
+  test — with `PASS_REGULAR_EXPRESSION` set to the exact error message, so
+  the test is specifically that error and not any crash that happens to
+  return a non-zero exit code.
 - The guard against the `steady` simulation component in an unsteady problem
   (`unsteady_steady_component.case`). The component drives a steady problem
   to convergence and freezes the fluid there, so `simulation_t%init` rejects
@@ -559,11 +597,17 @@ Currently, we have added tests for the following components:
   and the tolerance is `1e-4`. With the coupling term on the restored scalar of
   state `m` the error was `-1.71e-2`, and with the adjoint scalar advected with
   the restored velocity of state `m` `-4.06e-3`.
-- `brinkman_dissipation_rejection` — checks the invalid mixed-dealias
-  configuration directly through Neko's pFUnit error-redirection fixture. A
-  mixed setting has no value its sensitivity is the gradient of, so the
-  objective must raise `neko_error`; pFUnit consumes that expected exception
-  as a successful test.
+- `unsteady_brinkman_dissipation_window_after_run.case`, registered as
+  `unsteady_brinkman_dissipation_window_after_run_rejected` — the window case
+  with its objective window starting at `0.03`, after the run has ended at
+  `0.02`. The adjoint is never forced, so the sensitivity is identically
+  zero, and the functional stays zero under every perturbation. The test
+  passes only if the run stops with the zero-sensitivity error; without that
+  check, the finite-difference test of this case passed with an error of
+  zero. The objective has a short name: the warning that its window missed
+  the run is written through a 79-character buffer, which a name longer than
+  16 characters overflows, stopping the run, until neko-top#573 removes the
+  buffer.
 - `viscous_dissipation_objective_t`, masked (`viscous_dissipation_masked.case`
   and `unsteady_viscous_dissipation_masked.case`) — `viscous_dissipation.case`
   and `unsteady_brinkman_dissipation_masked.case` with a viscous dissipation

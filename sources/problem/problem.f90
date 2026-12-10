@@ -53,7 +53,7 @@ module problem
   use json_module, only: json_file
   use json_utils, only: json_extract_item, json_get, json_get_or_default
   use simulation_m, only: simulation_t
-  use logger, only: neko_log, LOG_SIZE
+  use logger, only: neko_log
   use math, only: copy
   use time_state, only: time_state_t
   use vector_math, only: vector_add2, vector_cfill
@@ -615,16 +615,14 @@ contains
   !! @param this The problem.
   subroutine problem_check_objective_windows(this)
     class(problem_t), intent(inout) :: this
-    character(len=LOG_SIZE) :: log_buf
     integer :: i
 
     do i = 1, this%n_objectives
        if (this%objective_list(i)%objective%value_weight .gt. 0.0_xp) cycle
 
-       write (log_buf, '(A,A,A)') "Objective '", &
-            this%objective_list(i)%objective%get_name(), &
-            "' was never sampled; its time window misses the run."
-       call neko_log%warning(trim(log_buf))
+       call neko_log%warning("Objective '" // &
+            this%objective_list(i)%objective%get_name() // &
+            "' was never sampled; its time window misses the run.")
     end do
   end subroutine problem_check_objective_windows
 
@@ -1194,24 +1192,27 @@ contains
   subroutine problem_append_log_headers(buff, functional)
     character(len=:), allocatable, intent(inout) :: buff
     class(base_functional_t), intent(in) :: functional
-    integer, parameter :: width = 256
-    character(len=width), allocatable :: headers(:)
-    integer :: j, n
+    integer, parameter :: min_width = 256
+    integer, parameter :: suffix_len = 32
+    integer :: j, n, width
 
     n = functional%get_log_size()
     if (n .lt. 1) return
 
-    allocate(headers(n))
-    call functional%get_log_headers(headers)
+    width = max(min_width, len(functional%get_name()) + suffix_len)
+    block
+      character(len=width) :: headers(n)
 
-    do j = 1, n
-       if (len_trim(headers(j)) .eq. width) then
-          call neko_log%warning("Log header may be truncated: " // headers(j))
-       end if
-       buff = buff // ", " // trim(headers(j))
-    end do
+      call functional%get_log_headers(headers)
 
-    deallocate(headers)
+      do j = 1, n
+         if (len_trim(headers(j)) .eq. width) then
+            call neko_log%warning("Log header may be truncated: " // &
+                 headers(j))
+         end if
+         buff = buff // ", " // trim(headers(j))
+      end do
+    end block
   end subroutine problem_append_log_headers
 
   !> Return the base log size (excluding iter and optimizer extras).
