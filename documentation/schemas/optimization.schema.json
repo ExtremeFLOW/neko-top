@@ -84,7 +84,7 @@
           "pattern": "^[Dd][Oo][Ff]$|^[Dd][Ii][Rr][Ee][Cc][Tt][Ii][Oo][Nn][Aa][Ll]$"
         },
         "fd_test_targets": {
-          "description": "Read only by the regression sensitivity test driver (tests/shared/sensitivity.f90:540-660): the functionals whose sensitivity is checked. Default the objective total without constraints, else constraint 1. Not empty when given.",
+          "description": "Read only by the sensitivity test drivers (tests/unit/sensitivity/problem_tester.f90:125 and the regression driver, through tests/shared/sensitivity.f90:540-660): the functionals whose sensitivity is checked. Default the objective total without constraints, else constraint 1. Not empty when given.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -207,6 +207,44 @@
             "properties": {
               "constraints": {
                 "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "$comment": "mma.f90:558-560 aborts `mma.bisection` for more than one constraint; an unconstrained problem gets one dummy constraint (mma_optimizer.f90:171-183).",
+          "if": {
+            "required": [
+              "solver"
+            ],
+            "properties": {
+              "solver": {
+                "required": [
+                  "type",
+                  "mma"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "mma"
+                  },
+                  "mma": {
+                    "required": [
+                      "bisection"
+                    ],
+                    "properties": {
+                      "bisection": {
+                        "const": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "constraints": {
+                "maxItems": 1
               }
             }
           }

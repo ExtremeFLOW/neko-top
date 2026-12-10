@@ -57,6 +57,14 @@ ACCEPTED_BY_THE_CODE = [
     ("mma_backend_cpu", S, {"optimization.solver.mma.backend": "cpu"}),
     # mma.f90:291: the other subsolver.
     ("mma_pdip", S, {"optimization.solver.mma.subsolver": "pdip"}),
+    # adjoint_case.f90:408-409,421-430: the layout of case.output_layout.
+    ("adjoint_output_format_adios2", S,
+     {"case.adjoint_fluid.output_format": "adios2"}),
+    # mma.f90:301-302: the dip safeguard, for dip and one constraint.
+    ("mma_bisection", S, {"optimization.solver.mma.bisection": True}),
+    ("mma_bisection_off_with_pdip", S,
+     {"optimization.solver.mma.bisection": False,
+      "optimization.solver.mma.subsolver": "pdip"}),
     # mapping_fctry.f90: the alias is a case label of the factory.
     ("heaviside_projection_alias", S,
      {"optimization.design.mapping[1].type": "heaviside_projection"}),
@@ -640,6 +648,21 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"optimization.solver.mma.m": 0}, "optimization.solver.mma"),
     ("mma_max_iter_real", S,
      {"optimization.solver.mma.max_iter": 100.0}, "optimization.solver.mma"),
+    # mma.f90:555-557: bisection needs the subsolver dip.
+    ("mma_bisection_with_pdip", S,
+     {"optimization.solver.mma.bisection": True,
+      "optimization.solver.mma.subsolver": "pdip"},
+     "optimization.solver.mma"),
+    # mma.f90:558-560: bisection needs a single constraint.
+    ("mma_bisection_with_two_constraints", S,
+     {"optimization.solver.mma.bisection": True,
+      "optimization.constraints[1]": {
+          "type": "volume", "mask_name": "optimization_domain",
+          "limit": 0.1, "mapping": [{"type": "linear", "f_max": 1.0}]}},
+     "constraints"),
+    ("mma_bisection_string", S,
+     {"optimization.solver.mma.bisection": "yes"},
+     "optimization.solver.mma"),
     # the steepest_descent block is read for steepest_descent only.
     ("mma_with_steepest_descent_block", S,
      {"optimization.solver.steepest_descent": {"xmin": 0.0}},
@@ -835,9 +858,6 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("adjoint_scalar_bc_neumann_name", S,
      {"case.adjoint_scalar.boundary_conditions[1].name": "walls"},
      "adjoint_scalar.boundary_conditions[1]"),
-    # adjoint_case.f90:118,427,432: `layout` is never assigned.
-    ("adjoint_output_format_adios2", S,
-     {"case.adjoint_fluid.output_format": "adios2"}, "adjoint_fluid"),
     # adjoint_case.f90:473-478: the norm is a vector_t, only csv writes it.
     ("adjoint_norm_file_fld", S,
      {"case.adjoint_fluid.norm_output_control": "tsteps",
@@ -1253,7 +1273,7 @@ OPTIMIZING_RESTRICTIONS = [
       "case.adjoint_scalars": [{"primal_name": "s"}],
       "optimization.objectives[0]": {"type": "viscous_dissipation"}},
      "adjoint_scalars"),
-    # scalar_mixing_objective_function.f90:175
+    # scalar_mixing_objective_function.f90:176
     ("scalar_mixing_without_adjoint_scalar", S,
      {"case.scalar.enabled": False, "case.adjoint_scalar.enabled": False},
      "adjoint_scalar"),
@@ -1272,7 +1292,8 @@ OPTIMIZING_RESTRICTIONS = [
     ("unsteady_variable_timestep", U,
      {"case.time.variable_timestep": True, "case.time.max_timestep": 1.0e-2},
      "variable_timestep"),
-    # Owner ruling 2026-11-16: steady simulation component, unsteady run.
+    # simulation.f90:300-303: a steady simulation component in an unsteady
+    # run aborts.
     ("steady_simcomp_in_unsteady_run", U,
      {"case.simulation_components": [{"type": "steady"}]},
      "simulation_components"),
@@ -1411,10 +1432,6 @@ ACCEPTED_BY_THE_CODE += [
       "case.scalar": dict(SCALAR_ITEM, enabled=True),
       "case.scalars": [dict(SCALAR_ITEM, name="s1"),
                        dict(SCALAR_ITEM, name="s2")]}),
-    # simulation_component_fctry.f90:108-109: is_user entries are skipped.
-    ("steady_type_with_is_user", N,
-     {"case.simulation_components": [{"type": "steady", "is_user": True,
-                                      "tol": "free"}]}),
     # cg.f90:189: any positive tolerance is a valid exit test.
     ("pde_filter_tol_tiny", S,
      {"optimization.design.mapping[0].tol": 1.0e-30}),
@@ -1611,16 +1628,6 @@ ACCEPTED_BY_THE_CODE += [
     ("disabled_adjoint_scalar_name_with_slash", S,
      dict(_NO_SCALAR, **{"case.adjoint_scalar":
                          {"enabled": False, "name": "a/b"}})),
-    # simulation_component_fctry.f90:108-109: is_user entries are skipped
-    # before `type` is read, so no steady component is built.
-    ("is_user_steady_label_in_unsteady_run", U,
-     {"case.simulation_components": [{"type": "steady", "is_user": True}]}),
-    ("is_user_steady_label_with_two_scalars", N,
-     {"case.simulation_components": [{"type": "steady", "is_user": True}],
-      "case.scalars": [dict(SCALAR_ITEM, name="s1"),
-                       dict(SCALAR_ITEM, name="s2")]}),
-    ("steady_is_user_false_is_a_steady_component", S,
-     {"case.simulation_components[0].is_user": False}),
     # time_state.f90:76: start_time is read with a constants lookup.
     ("unsteady_start_time_constant_name", U,
      {"case.time.start_time": "t0"}),
@@ -1674,15 +1681,7 @@ REJECTED_AS_THE_CODE_ABORTS += [
          {"type": "uniform", "value": 0.0}},
       "optimization.objectives[0]": {"type": "viscous_dissipation"}},
      "$.case"),
-    # steady_simcomp.f90:149-151 / owner ruling: an entry with is_user false
-    # is still a steady component.
-    ("steady_is_user_false_with_bad_tol", S,
-     {"case.simulation_components[0].is_user": False,
-      "case.simulation_components[0].tol": 1}, "simulation_components"),
-    ("unsteady_with_steady_is_user_false", U,
-     {"case.simulation_components": [{"type": "steady", "is_user": False}]},
-     "simulation_components"),
-    # scalar_mixing_objective_function.f90:175: needs an enabled adjoint
+    # scalar_mixing_objective_function.f90:176: needs an enabled adjoint
     # scalar, so also an absent one.
     ("scalar_mixing_without_adjoint_scalar", S,
      {"case.adjoint_scalar": DEL}, "$.case"),

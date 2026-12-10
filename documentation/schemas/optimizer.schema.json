@@ -125,7 +125,7 @@
     },
     "mmaSolver": {
       "description": "Method of moving asymptotes.",
-      "$comment": "sources/optimizer/mma_optimizer.f90:132-137, sources/mma/mma.f90:281-309",
+      "$comment": "sources/optimizer/mma_optimizer.f90:132-137, sources/mma/mma.f90:281-309,554-560",
       "type": "object",
       "required": [
         "type"
@@ -178,6 +178,10 @@
                 "pdip"
               ]
             },
+            "bisection": {
+              "description": "Safeguard the dual Newton iteration of the `dip` subsolver by a bracket and bisection. Default false. Needs the subsolver `dip` (mma.f90:555-557 aborts otherwise) and at most one constraint (mma.f90:558-560; see the rule in `optimization`).",
+              "type": "boolean"
+            },
             "xmin": {
               "description": "Lower design bound. Default 0.0.",
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
@@ -213,6 +217,23 @@
             "auto_scale": {
               "description": "Scale by the first constraint value. Default false.",
               "type": "boolean"
+            }
+          },
+          "if": {
+            "required": [
+              "bisection"
+            ],
+            "properties": {
+              "bisection": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "subsolver": {
+                "const": "dip"
+              }
             }
           },
           "additionalProperties": false

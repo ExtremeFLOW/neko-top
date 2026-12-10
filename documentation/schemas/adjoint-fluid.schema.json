@@ -165,13 +165,14 @@
           "type": "string"
         },
         "output_format": {
-          "description": "Output format. Default `fld`.",
+          "description": "Output format. Default `fld`. `adios2` writes a `.bp` file and needs an ADIOS2-enabled Neko.",
           "enum": [
             "fld",
             "nek5000",
-            "vtkhdf"
+            "vtkhdf",
+            "adios2"
           ],
-          "$comment": "`adios2` (a .bp file) is not accepted: adjoint_case.f90:118 never assigns the local `layout` that :427 and :432 pass on, and neko src/io/bp_file.F90:829-833 aborts unless it happens to be 1-3. `case.output_layout` is never read by the adjoint."
+          "$comment": "adjoint_case.f90:408-409 reads case.output_layout (default 1) and :421-430 pass it with the format to neko's fluid_output_t%init, which writes `.bp` for `adios2` only and `.fld` for any other value (neko src/io/fluid_output.f90:79-86); bp_file_set_layout aborts unless the layout is 1-3 (neko src/io/bp_file.F90:826-834), which Neko's schema of case.output_layout covers."
         },
         "output_mesh_in_all_files": {
           "description": "Default false.",

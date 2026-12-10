@@ -218,7 +218,7 @@ def test_registered_simcomps_equal_register_calls(schemas):
     assert calls
     overlay = top_def(schemas, "simulation-components",
                       "simulationComponentAdditions")
-    assert {overlay["if"]["allOf"][0]["properties"]["type"]["const"]} == calls
+    assert {overlay["if"]["properties"]["type"]["const"]} == calls
     steady = schemas[vcs.TOP_PREFIX + "simcomps:steady"]["$defs"]["keys"]
     assert {steady["properties"]["type"]["const"]} == calls
 

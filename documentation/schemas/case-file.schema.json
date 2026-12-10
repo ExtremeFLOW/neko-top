@@ -83,7 +83,7 @@
       },
       "allOf": [
         {
-          "$comment": "steady_simcomp.f90:148-151 aborts when a steady component meets more than one scalar. The component is registered by every driver (neko_top_register_types), so the rule holds without `optimization` too. It counts the entries of case.scalars; the code counts the enabled ones, so the rare [enabled, disabled] form is rejected too (the whitelisted keywords have no `contains`). With case.scalar present Neko builds that one and never reads case.scalars (neko src/case.f90:319-353), so the rule does not apply then. An entry with is_user true is skipped by Neko's factory (simulation_component_fctry.f90:108-109), so it is not counted.",
+          "$comment": "steady_simcomp.f90:148-151 aborts when a steady component meets more than one scalar. The component is registered by every driver (neko_top_register_types), so the rule holds without `optimization` too. It counts the entries of case.scalars; the code counts the enabled ones, so the rare [enabled, disabled] form is rejected too (the whitelisted keywords have no `contains`). With case.scalar present Neko builds that one and never reads case.scalars (neko src/case.f90:319-353), so the rule does not apply then.",
           "if": {
             "allOf": [
               {
@@ -101,16 +101,6 @@
                           "properties": {
                             "type": {
                               "const": "steady"
-                            }
-                          },
-                          "not": {
-                            "required": [
-                              "is_user"
-                            ],
-                            "properties": {
-                              "is_user": {
-                                "const": true
-                              }
                             }
                           }
                         }
@@ -774,7 +764,7 @@
           }
         },
         {
-          "$comment": "Owner ruling 2026-11-16: a `steady` simulation component with `unsteady: true` is invalid. The rejection exists in the code only on an unmerged branch; steady_simcomp.f90:116-133 does not reject it yet. An entry with is_user true is skipped by Neko's factory before `type` is read (neko src/simulation_components/simulation_component_fctry.f90:108-109), so no steady component is built and the ruling does not apply to it (the overlay in simulation-components.schema.json exempts it too).",
+          "$comment": "simulation.f90:300-303 aborts an unsteady run (`unsteady: true`) with a `steady` simulation component; has_steady_component (:320-339) checks only the `type` of each entry.",
           "if": {
             "required": [
               "unsteady"
@@ -798,16 +788,6 @@
                         "properties": {
                           "type": {
                             "const": "steady"
-                          }
-                        },
-                        "not": {
-                          "required": [
-                            "is_user"
-                          ],
-                          "properties": {
-                            "is_user": {
-                              "const": true
-                            }
                           }
                         }
                       }
