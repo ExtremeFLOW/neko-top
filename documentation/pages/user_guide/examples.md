@@ -135,6 +135,13 @@ This folder can include anything needed by the examples to run. In general it is
 used for local copies of meshes which can be accessed by all examples to avoid
 redundancy and copying massive folders around.
 
+The CI job that runs all the examples caps each optimization at two
+iterations. A case whose final design needs more iterations to satisfy its
+constraints can set its own number in a top-level `ci` object, as in
+`"ci": {"iterations": 20}`. The object is read by the case shortener of the
+job, `.github/workflows/extra/shorten_cases.py`, which needs to support it; an
+older shortener ignores it, as does Neko.
+
 Additionally, we avoid copying meshes contained in the examples by creating a
 link to any `.nmsh` files contained in the example folder. This is done to avoid
 copying large meshes around and to allow for easy access to the meshes.

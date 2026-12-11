@@ -5,6 +5,15 @@
 function check_system_dependencies() {
     MISSING=()
 
+    # Default the MPI wrappers as setup.sh does, since the other entry points
+    # run this check without setting them.
+    if [ -z "${MPIFC:-}" ]; then
+        MPIFC=$(command -v mpif90 || command -v mpifort || true)
+    fi
+    if [ -z "${MPICC:-}" ]; then MPICC=$(command -v mpicc || true); fi
+    if [ -z "${MPICXX:-}" ]; then MPICXX=$(command -v mpicxx || true); fi
+    export MPIFC MPICC MPICXX
+
     if ! command -v cmake 2>&1 1>/dev/null; then MISSING+=("CMake"); fi
     if ! command -v make 2>&1 1>/dev/null; then MISSING+=("Make"); fi
     if ! command -v git 2>&1 1>/dev/null; then MISSING+=("Git"); fi
@@ -17,9 +26,9 @@ function check_system_dependencies() {
     [ -z "$MPIFC" ] && MISSING+=("MPIFC Environment Variable")
 
     if [ ! -z "$MISSING" ]; then
-        printf "The following dependencies are not installed:\n"
+        printf "The following dependencies are not installed:\n" >&2
         for dep in "${MISSING[@]}"; do
-            printf "  - $dep\n"
+            printf "  - $dep\n" >&2
         done
         exit 1
     fi

@@ -13,7 +13,7 @@ module optimizer_checkpoint
   use neko_top, only: neko_top_register_types
   use vector, only: vector_t
   use vector_math, only: vector_glsubnorm
-  use num_types, only: rp
+  use num_types, only: rp, dp
   use registry, only: neko_registry
   use scratch_registry, only: neko_scratch_registry
   use math, only: NEKO_EPS
@@ -217,6 +217,265 @@ contains
     if (allocated(opt)) deallocate(opt)
 
   end subroutine manual_checkpoint
+
+  ! ========================================================================== !
+  ! Test that a restart through the optimization loop continues the output of
+  ! the run that wrote the checkpoint, for the optimizer the case file selects.
+
+  !> A first run stops at iteration k and writes a checkpoint there. A restart
+  !! from that checkpoint runs on to n and continues the output of the first
+  !! run: the log reads as one run from 0 to n, and the restart writes the
+  !! field output of iterations k + 1 to n only, each at the file index of its
+  !! iteration. The field files of the first run are removed before the
+  !! restart, as a restart that wrote iteration k again would put back the
+  !! same data under the same name.
+  @test(npes=[1])
+  subroutine restart_keeps_checkpointed_output(this)
+    class(test_optimizer_checkpoint), intent(inout) :: this
+    type(json_file) :: parameters
+
+    !> The first run stops at the checkpoint at k, the restart runs on to n.
+    integer, parameter :: k = 2, n = 4
+    character(len=*), parameter :: ckpt_path = './checkpoints/'
+    character(len=*), parameter :: ckpt_base = 'restart_output'
+
+    !> The field outputs of the optimization: the design and its sensitivity,
+    !! and the forward and adjoint fields.
+    character(len=14), parameter :: streams(4) = [character(len=14) :: &
+         'design', 'sensitivity', 'forward_fields', 'adjoint_fields']
+
+    character(len=256) :: ckpt_file, msg
+    integer, allocatable :: logged(:), expected(:)
+    integer :: i, s, last_iteration
+    logical :: found, exists
+
+    ! ------------------------------------------------------------------------ !
+    ! Start from a clean directory: the other tests of this suite write field
+    ! output under the same names, and a checkpoint left by an earlier run
+    ! would make the first run a restart.
+
+    do s = 1, size(streams)
+       do i = 0, n + 1
+          call remove_file(fld_name(streams(s), i))
+       end do
+    end do
+    do i = 1, n
+       write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
+       call remove_file(ckpt_file)
+    end do
+    write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, k
+
+    call reset_registries()
+
+    ! ------------------------------------------------------------------------ !
+    ! First run, from the start to the checkpoint at iteration k. The checks
+    ! read the field output in the fld format.
+
+    parameters = json_read_file("checkpoint.case")
+    call parameters%update('case.fluid.output_format', 'fld', found)
+    call parameters%update('optimization.design.output_format', 'fld', found)
+    call parameters%update('optimization.solver.max_iterations', k, found)
+    call parameters%update('optimization.solver.enable_output', .true., found)
+    call parameters%update('optimization.solver.checkpoint.path', ckpt_path, &
+         found)
+    call parameters%update('optimization.solver.checkpoint.base', ckpt_base, &
+         found)
+    call parameters%update('optimization.solver.checkpoint.interval', k, &
+         found)
+
+    call run_optimization(parameters, last_iteration)
+
+    @assertEqual(k, last_iteration, 'first run: last iteration')
+    inquire(file = trim(ckpt_file), exist = exists)
+    write(msg, '(A)') 'first run: ' // trim(ckpt_file) // ' was not written'
+    @assertTrue(exists, trim(msg))
+
+    do s = 1, size(streams)
+       do i = 0, k + 1
+          call check_output(streams(s), i, i .le. k, 'first run')
+       end do
+    end do
+    if (anyExceptions()) return
+
+    ! ------------------------------------------------------------------------ !
+    ! Restart from the checkpoint at iteration k, and run on to n
+
+    do s = 1, size(streams)
+       do i = 0, k
+          call remove_file(fld_name(streams(s), i))
+       end do
+    end do
+
+    call parameters%update('optimization.solver.max_iterations', n, found)
+    call parameters%update('optimization.solver.restart_file', &
+         trim(ckpt_file), found)
+
+    call run_optimization(parameters, last_iteration)
+
+    @assertEqual(n, last_iteration, 'restart: last iteration')
+
+    do s = 1, size(streams)
+       do i = 0, n + 1
+          call check_output(streams(s), i, i .gt. k .and. i .le. n, 'restart')
+       end do
+    end do
+
+    expected = [(i, i = 0, n)]
+    call read_logged_iterations('optimization_data.csv', logged)
+    @assertEqual(expected, logged, 'iterations in optimization_data.csv')
+
+    call parameters%destroy()
+
+  end subroutine restart_keeps_checkpointed_output
+
+  ! ========================================================================== !
+  ! Utilities for the restart test
+
+  !> Set up the optimization the parameters describe, run it through the
+  !! optimization loop and free it again, leaving empty registries behind.
+  !! @param parameters The parameters of the case.
+  !! @param last_iteration The iteration the optimization stopped at.
+  subroutine run_optimization(parameters, last_iteration)
+    type(json_file), intent(inout) :: parameters
+    integer, intent(out) :: last_iteration
+    type(json_file) :: design_parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+
+    call json_get(parameters, 'optimization.design', design_parameters)
+    call sim%init(parameters)
+    call design_factory(des, design_parameters, sim)
+    call prob%init(parameters, des, sim)
+    call optimizer_factory(opt, parameters, prob, des, sim)
+
+    call opt%run(prob, des, sim)
+    last_iteration = opt%get_iteration()
+
+    call opt%free()
+    call prob%free()
+    call des%free()
+    call sim%free()
+    deallocate(des, opt)
+    call design_parameters%destroy()
+
+    call reset_registries()
+
+  end subroutine run_optimization
+
+  !> Free the registries and initialise them again, empty.
+  subroutine reset_registries()
+
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
+
+  end subroutine reset_registries
+
+  !> Check whether a field output has a file at an index. The optimization
+  !! samples its field output with the iteration as the time, so a file must
+  !! be stamped with its index.
+  !! @param stream The name of the field output.
+  !! @param idx The index of the file.
+  !! @param expected Whether the file must exist.
+  !! @param run The run being checked, for the messages.
+  subroutine check_output(stream, idx, expected, run)
+    character(len=*), intent(in) :: stream
+    integer, intent(in) :: idx
+    logical, intent(in) :: expected
+    character(len=*), intent(in) :: run
+    character(len=256) :: fname, msg
+    logical :: exists
+
+    fname = fld_name(stream, idx)
+    inquire(file = trim(fname), exist = exists)
+
+    if (.not. expected) then
+       write(msg, '(A)') run // ': ' // trim(fname) // ' was written'
+       @assertFalse(exists, trim(msg))
+       return
+    end if
+
+    write(msg, '(A)') run // ': ' // trim(fname) // ' was not written'
+    @assertTrue(exists, trim(msg))
+    write(msg, '(A)') run // ': ' // trim(fname) // ' holds another iteration'
+    @assertEqual(idx, nint(fld_time(fname)), trim(msg))
+
+  end subroutine check_output
+
+  !> The file a field output in the fld format writes at an index.
+  !! @param stream The name of the field output.
+  !! @param idx The index of the file.
+  function fld_name(stream, idx) result(fname)
+    character(len=*), intent(in) :: stream
+    integer, intent(in) :: idx
+    character(len=256) :: fname
+
+    write(fname, '(A,"0.f",I5.5)') trim(stream), idx
+
+  end function fld_name
+
+  !> The time an fld file is stamped with, read from its header.
+  !! @param fname The name of the file.
+  function fld_time(fname) result(time)
+    character(len=*), intent(in) :: fname
+    real(kind=dp) :: time
+    character(len=132) :: header
+    character(len=4) :: tag
+    integer :: unit, word_size, lx, ly, lz, nelv, glb_nelv
+
+    open(newunit = unit, file = trim(fname), access = 'stream', &
+         form = 'unformatted', status = 'old', action = 'read')
+    read(unit) header
+    close(unit)
+
+    read(header, *) tag, word_size, lx, ly, lz, nelv, glb_nelv, time
+
+  end function fld_time
+
+  !> Read the iteration column of an optimization log, below its header. A
+  !! line that is not a row of values, such as a header written again, reads
+  !! as iteration -1.
+  !! @param fname The name of the log.
+  !! @param iterations The iterations, in the order of the log.
+  subroutine read_logged_iterations(fname, iterations)
+    character(len=*), intent(in) :: fname
+    integer, allocatable, intent(out) :: iterations(:)
+    character(len=4096) :: line
+    real(kind=dp) :: value
+    integer :: unit, ios
+
+    allocate(iterations(0))
+    open(newunit = unit, file = fname, status = 'old', action = 'read', &
+         iostat = ios)
+    if (ios .ne. 0) return
+
+    read(unit, '(A)', iostat = ios) line
+    do while (ios .eq. 0)
+       read(unit, '(A)', iostat = ios) line
+       if (ios .ne. 0) exit
+
+       read(line, *, iostat = ios) value
+       if (ios .ne. 0) value = -1.0_dp
+       iterations = [iterations, nint(value)]
+       ios = 0
+    end do
+    close(unit)
+
+  end subroutine read_logged_iterations
+
+  !> Remove a file, if it exists.
+  !! @param fname The name of the file.
+  subroutine remove_file(fname)
+    character(len=*), intent(in) :: fname
+    integer :: unit, ios
+
+    open(newunit = unit, file = trim(fname), status = 'old', iostat = ios)
+    if (ios .eq. 0) close(unit, status = 'delete')
+
+  end subroutine remove_file
 
   ! ========================================================================== !
   ! Utility function to compute RMSE between two vectors
