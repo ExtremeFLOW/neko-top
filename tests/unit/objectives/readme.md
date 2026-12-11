@@ -27,14 +27,16 @@ they take about 6 s.
   checks where a run stops rather than what its objectives report.
 - `adjoint_sample_steps.pf`: the pFUnit test for `adjoint_sample_steps`
   alone, which checks the steps at which the adjoint samples an objective.
+- `adjoint_step_time.pf`: the pFUnit test for `adjoint_step_time` alone,
+  which checks the time at which the adjoint takes each of its steps.
 
 Only the objectives declared in the case file are checked. `problem_t` appends
 an internal augmented-Lagrangian objective of its own, which the driver skips.
 
 The drivers call `problem_t%compute` and never `compute_sensitivity`, so no
-adjoint is solved. That is what keeps these affordable as unit tests. The one
-exception is `adjoint_sample_steps`, below, which solves a single adjoint of a
-ten-step run with its own driver.
+adjoint is solved. That is what keeps these affordable as unit tests. The two
+exceptions are `adjoint_sample_steps` and `adjoint_step_time`, below, each of
+which solves a single adjoint of a ten-step run with its own driver.
 
 ## The scalar setup, restored from the example
 
@@ -195,6 +197,46 @@ and the test fails at seven of the ten steps with
 ```
 The forward run sampled step 2 at t =  2.25000000000000026E-02 instead of  2.24999999999999992E-02
 ```
+
+## `adjoint_step_time`
+
+The step-time guard. The adjoint must take each of its steps at the time of
+the forward run, since that is the time everything in the step reads: the
+window of a source term declared for the adjoint fluid, and a user-defined
+source term or boundary condition that depends on time. The step over forward
+step `n` is taken at the time that step started from. The test runs
+`time_window_run_length.case` moved to `start_time = 0.0125` for ten steps,
+once forward and once backward, as `adjoint_sample_steps` does. Its pFUnit
+test, `adjoint_step_time.pf`, adds four source terms of its own to the
+adjoint fluid, which add nothing and only record the steps they are computed
+at. The window of the first holds every time, and it also records the time
+of every step. The other three have the windows of `adjoint_sample_steps`.
+Counted by the time a step starts from, these hold the first three steps,
+steps 6 to 8 and the last two, again with every boundary half a step from
+the start of a step. Each step must be taken at exactly
+`start_time + (n - 1) * dt`, counted in steps as the forward run counts the
+time of its samples, and each windowed source term must be computed over the
+steps whose start time its window holds. It costs about a second.
+
+This is the property that was broken before. The adjoint counted the time of
+its steps in steps from zero rather than from `start_time`, so it took every
+step at its time less `start_time`, two and a half steps early here. Against
+that code the test fails at all ten steps, the first with
+
+```
+The adjoint stepped over forward step 1 at t =  0.00000000000000000E+00 instead of  1.25000000000000007E-02
+```
+
+and it computes the windowed source terms over steps 3 to 6, 8 to 10 and at
+no step.
+
+The objectives do not read this time. An objective gates its forcing by the
+time of the sample the step consumes, which `adjoint_sample_steps` checks,
+and gives the source term carrying the forcing a window holding every time
+from zero on. Only a windowed or time-dependent term of the adjoint's own
+reads it. A non-zero start time is what this test needs, as with a start at
+zero the two ways of counting agree. It is also what a run restarted from a
+checkpoint has, as it starts from the time of the checkpoint.
 
 ## `steady_scalar_unconverged` and `steady_scalar_unconverged_simtime`
 
