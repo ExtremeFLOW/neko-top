@@ -233,9 +233,15 @@ contains
     call this%chkp_output%init(neko_case%chkp, this%filename, &
          fmt = this%fmt, path = this%path, overwrite = .true.)
 
+    ! A scalar step advects the scalar from before the step, its first lag
+    ! after the step, with the new velocity, at every time order. The
+    ! adjoint of that advection reads the lag, so it is kept with every
+    ! state (see `adjoint_case_set_coupling_scalar`). It is kept whether or
+    ! not there is an adjoint scalar, which the state recovery does not
+    ! know.
     n_states = 4
     if (allocated(neko_case%scalars)) then
-       n_states = n_states + size(neko_case%scalars%scalar_fields)
+       n_states = n_states + 2 * size(neko_case%scalars%scalar_fields)
     end if
     if (present(extra_fields)) then
        n_states = n_states + extra_fields%size()
@@ -254,6 +260,12 @@ contains
     if (allocated(neko_case%scalars)) then
        do i = 1, size(neko_case%scalars%scalar_fields)
           si => neko_case%scalars%scalar_fields(i)%scalar%s
+          call this%state_list%assign(n_states + i, si)
+       end do
+       n_states = n_states + size(neko_case%scalars%scalar_fields)
+
+       do i = 1, size(neko_case%scalars%scalar_fields)
+          si => neko_case%scalars%scalar_fields(i)%scalar%slag%lf(1)
           call this%state_list%assign(n_states + i, si)
        end do
        n_states = n_states + size(neko_case%scalars%scalar_fields)
@@ -280,16 +292,16 @@ contains
     ! Write a status message with the parameters set
     call neko_log%section("Checkpointing")
 
-    write(msg, '(A, A)') "Algorithm:                    ", trim(this%algorithm)
-    call neko_log%message(trim(msg))
+    ! The string values are concatenated rather than written into msg, since
+    ! the path and file name can be longer than a LOG_SIZE line.
+    call neko_log%message("Algorithm:                    " // &
+         trim(this%algorithm))
     write(msg, '(A,I0)') "Number of checkpoints in RAM: ", this%n_saves_memory
     call neko_log%message(trim(msg))
-    write(msg, '(A, A)') "Checkpoint file path:         ", trim(this%path)
-    call neko_log%message(trim(msg))
-    write(msg, '(A, A)') "Checkpoint file name:         ", trim(this%filename)
-    call neko_log%message(trim(msg))
-    write(msg, '(A, A)') "Checkpoint file format:       ", trim(this%fmt)
-    call neko_log%message(trim(msg))
+    call neko_log%message("Checkpoint file path:         " // trim(this%path))
+    call neko_log%message("Checkpoint file name:         " // &
+         trim(this%filename))
+    call neko_log%message("Checkpoint file format:       " // trim(this%fmt))
 
     if (.not. this%keep_checkpoints) then
        call neko_log%message("Checkpoint files will be deleted.")

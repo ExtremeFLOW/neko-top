@@ -38,6 +38,7 @@ module design
   use simulation_m, only: simulation_t
   use num_types, only: rp
   use vector, only: vector_t
+  use vector_math, only: vector_glsc2
   use utils, only: neko_error, filename_suffix
   use comm, only: neko_comm
   use mpi_f08, only: MPI_Allreduce, MPI_INTEGER, MPI_SUM
@@ -127,6 +128,8 @@ module design
      procedure, public, pass(this) :: size => design_size
      !> Return the number of global design variables
      procedure, public, pass(this) :: size_global => design_size_global
+     !> Euclidean norm of a design-sized vector, summed over all ranks.
+     procedure, public, pass(this) :: norm => design_norm
 
      !> Getter of x vector
      procedure, pass(this) :: design_get_x
@@ -264,9 +267,11 @@ contains
   end subroutine design_init_from_json_sim
 
   !> Initialize the base design
+  !! @details A rank may hold no design variables, but a design with none on
+  !! any rank leaves nothing to optimise, and is an error.
   !! @param this The design object.
   !! @param name The name of the design.
-  !! @param n The number of design variables.
+  !! @param n The number of design variables on this rank.
   subroutine design_init_base(this, name, n)
     class(design_t), intent(inout) :: this
     character(len=*), intent(in) :: name
@@ -277,6 +282,11 @@ contains
     this%n = n
     call MPI_Allreduce(n, this%n_global, 1, MPI_INTEGER, MPI_SUM, &
          neko_comm, ierr)
+
+    if (this%n_global .eq. 0) then
+       call neko_error('Design "' // trim(name) // '" has no design ' // &
+            'variables on any rank')
+    end if
   end subroutine design_init_base
 
   !> Free the base design
@@ -370,6 +380,22 @@ contains
     integer :: n
     n = this%n_global
   end function design_size_global
+
+  !> Euclidean norm of a design-sized vector, summed over all ranks.
+  !! @param this The design object.
+  !! @param v The vector, of the size of the design.
+  !! @return The norm of v.
+  function design_norm(this, v) result(norm)
+    class(design_t), intent(in) :: this
+    type(vector_t), intent(in) :: v
+    real(kind=rp) :: norm
+
+    if (this%n .ne. v%size()) then
+       call neko_error('design_norm: size mismatch')
+    end if
+
+    norm = sqrt(vector_glsc2(v, v))
+  end function design_norm
 
   subroutine design_get_x(this, x)
     class(design_t), intent(in) :: this

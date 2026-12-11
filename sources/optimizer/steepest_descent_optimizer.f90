@@ -70,8 +70,7 @@ module steepest_descent_optimizer
   use json_module, only: json_file
   use vector, only: vector_t
   use vector_math, only: vector_copy, vector_cfill, vector_sub3, &
-       vector_absval, vector_glmax, vector_glmin, vector_glsc2, &
-       vector_glsubnorm
+       vector_absval, vector_glmax, vector_glmin, vector_glsc2
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
 
   implicit none
@@ -282,6 +281,9 @@ contains
   ! Implementation of the deferred methods
 
   !> Evaluate the problem and its sensitivity at the starting design.
+  !! @details The simulation output of the starting design is written only on
+  !! a fresh start. On a restart, it was written by the run that produced
+  !! the checkpoint.
   !! @param this The steepest descent optimizer.
   !! @param problem The problem to optimise.
   !! @param design The design.
@@ -293,11 +295,13 @@ contains
     type(simulation_t), optional, intent(inout) :: simulation
 
     call problem%compute(design, simulation)
-    if (present(simulation) .and. this%enable_output) then
+    if (present(simulation) .and. this%enable_output .and. &
+         this%get_iteration() .eq. 0) then
        call simulation%write_forward(0)
     end if
     call problem%compute_sensitivity(design, simulation)
-    if (present(simulation) .and. this%enable_output) then
+    if (present(simulation) .and. this%enable_output .and. &
+         this%get_iteration() .eq. 0) then
        call simulation%write_adjoint(0)
     end if
 
@@ -365,7 +369,7 @@ contains
     ! problem, so there is no step to take
     if (smax .le. tiny(1.0_rp)) then
        this%max_design_change = 0.0_rp
-       this%norm2_design_change = 0.0_rp
+       this%norm_design_change = 0.0_rp
        this%last_max_gradient = 0.0_rp
        converged = .true.
        nullify(x, x_new, s)
@@ -396,11 +400,10 @@ contains
        call simulation%write_adjoint(iter)
     end if
 
-    ! Compute L2 norm of design change
-    this%norm2_design_change = vector_glsubnorm(x_new, x)
-
-    ! Compute maximum absolute change, reusing s as workspace
+    ! Compute the norm and the maximum absolute value of the design change,
+    ! reusing s as workspace
     call vector_sub3(s, x_new, x)
+    this%norm_design_change = design%norm(s)
     call vector_absval(s)
     this%max_design_change = vector_glmax(s)
 

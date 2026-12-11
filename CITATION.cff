@@ -35,13 +35,13 @@ authors:
   - family-names: Schlatter
     given-names: Philipp
     orcid: https://orcid.org/0000-0001-9627-5903
-  - family-names: Wadbroe
+  - family-names: Wadbro
     given-names: Eddie
     orcid: https://orcid.org/0000-0001-8704-9584
 
 identifiers:
   - type: doi
-    value: 10.5281/zenodo.6631055
+    value: 10.5281/zenodo.22961896
   - type: url
     value: https://github.com/ExtremeFlow/Neko-TOP
 license: BSD-3-Clause

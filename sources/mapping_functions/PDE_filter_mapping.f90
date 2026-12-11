@@ -1,6 +1,6 @@
 !> @file PDE_filter_mapping.f90
 !! @copyright
-!! Copyright (c) 2024-2025, The Neko-TOP Authors
+!! Copyright (c) 2024-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -59,6 +59,8 @@ module PDE_filter_mapping
   use jacobi, only: jacobi_t
   use device_jacobi, only: device_jacobi_t
   use sx_jacobi, only: sx_jacobi_t
+  use identity, only: ident_t
+  use device_identity, only: device_ident_t
   use utils, only: neko_error
   use device_math, only: device_cfill, device_subcol3, device_cmult
   use json_utils, only: json_get, json_get_or_default
@@ -93,6 +95,8 @@ module PDE_filter_mapping
      character(len=:), allocatable :: ksp_solver
      ! > preconditioner type
      character(len=:), allocatable :: precon_type_filt
+     !> Whether a filter solve that does not converge is an error
+     logical :: strict_convergence = .false.
      integer :: ksp_n, n, i
 
 
@@ -100,7 +104,7 @@ module PDE_filter_mapping
    contains
      !> Constructor from json.
      procedure, pass(this) :: init => PDE_filter_init_from_json
-     !> Actual constructor.
+     !> Constructor from attributes.
      procedure, pass(this) :: init_from_attributes => &
           PDE_filter_init_from_attributes
      !> Destructor.
@@ -122,6 +126,9 @@ module PDE_filter_mapping
 contains
 
   !> Constructor from json.
+  !! @param this The filter.
+  !! @param json The JSON object of the filter.
+  !! @param coef The SEM coefficients.
   subroutine PDE_filter_init_from_json(this, json, coef)
     class(PDE_filter_t), intent(inout) :: this
     type(json_file), intent(inout) :: json
@@ -129,27 +136,78 @@ contains
     real(kind=rp) :: r, tol
     integer :: max_iter
     character(len=:), allocatable :: ksp_solver, precon_type
+    logical :: strict_convergence
+
+    ! Freed first, as freeing deregisters the radius and clears the base,
+    ! which are both set up below.
+    call this%free()
 
     call nekotop_continuation%json_get_or_register(json, 'r', this%r, r)
     call json_get_or_default(json, 'tol', tol, 0.0000000001_rp)
     call json_get_or_default(json, 'max_iter', max_iter, 200)
     call json_get_or_default(json, 'solver', ksp_solver, "cg")
     call json_get_or_default(json, 'preconditioner', precon_type, "jacobi")
+    call json_get_or_default(json, 'strict_convergence', strict_convergence, &
+         .false.)
 
     call this%init_base(json, coef, "PDE_filter_mapping")
-    call this%init_from_attributes(coef, r, tol, max_iter, &
-         ksp_solver, precon_type)
+    ! Not init_from_attributes, as it frees the filter first.
+    call PDE_filter_init_common(this, r, tol, max_iter, ksp_solver, &
+         precon_type, strict_convergence)
+
+    deallocate(ksp_solver)
+    deallocate(precon_type)
 
   end subroutine PDE_filter_init_from_json
 
-  !> Actual constructor.
+  !> Constructor from attributes.
+  !! @param this The filter.
+  !! @param coef The SEM coefficients.
+  !! @param r The filter radius.
+  !! @param tol The absolute tolerance of the filter solve.
+  !! @param max_iter The maximum number of iterations of the filter solve.
+  !! @param ksp_solver The Krylov solver of the filter solve.
+  !! @param precon_type The preconditioner of the filter solve.
+  !! @param strict_convergence Whether a filter solve that does not converge
+  !! is an error rather than a warning.
+  !! @note Unlike the JSON constructor, this registers nothing for
+  !! continuation and sets up no field for the unmapped input, so the filter
+  !! is applied with `forward_mapping` and `backward_mapping` only.
   subroutine PDE_filter_init_from_attributes(this, coef, r, tol, max_iter, &
-       ksp_solver, precon_type)
+       ksp_solver, precon_type, strict_convergence)
     class(PDE_filter_t), intent(inout) :: this
-    type(coef_t), intent(inout) :: coef
+    type(coef_t), target, intent(inout) :: coef
     real(kind=rp), intent(in) :: r, tol
     integer, intent(in) :: max_iter
     character(len=*), intent(in) :: ksp_solver, precon_type
+    logical, intent(in) :: strict_convergence
+
+    call this%free()
+
+    this%coef => coef
+    call PDE_filter_init_common(this, r, tol, max_iter, ksp_solver, &
+         precon_type, strict_convergence)
+
+  end subroutine PDE_filter_init_from_attributes
+
+  !> Set the attributes of the filter and set up its solver on the SEM
+  !! coefficients the filter points to. Shared by the constructors, which
+  !! free the filter and point it to the coefficients first.
+  !! @param this The filter.
+  !! @param r The filter radius.
+  !! @param tol The absolute tolerance of the filter solve.
+  !! @param max_iter The maximum number of iterations of the filter solve.
+  !! @param ksp_solver The Krylov solver of the filter solve.
+  !! @param precon_type The preconditioner of the filter solve.
+  !! @param strict_convergence Whether a filter solve that does not converge
+  !! is an error rather than a warning.
+  subroutine PDE_filter_init_common(this, r, tol, max_iter, ksp_solver, &
+       precon_type, strict_convergence)
+    class(PDE_filter_t), intent(inout) :: this
+    real(kind=rp), intent(in) :: r, tol
+    integer, intent(in) :: max_iter
+    character(len=*), intent(in) :: ksp_solver, precon_type
+    logical, intent(in) :: strict_convergence
     integer :: n
 
     this%r = r
@@ -157,6 +215,7 @@ contains
     this%ksp_max_iter = max_iter
     this%ksp_solver = ksp_solver
     this%precon_type_filt = precon_type
+    this%strict_convergence = strict_convergence
 
     ! set the number of dofs
     n = this%coef%dof%size()
@@ -173,13 +232,18 @@ contains
          this%coef, this%coef%dof, this%coef%gs_h, &
          this%bc_projector_filt, this%precon_type_filt)
 
-  end subroutine PDE_filter_init_from_attributes
+  end subroutine PDE_filter_init_common
 
   !> Destructor.
+  !! @param this The filter.
   subroutine PDE_filter_free(this)
     class(PDE_filter_t), intent(inout) :: this
 
+    ! The scheduler must not update the radius of a freed filter.
+    call nekotop_continuation%deregister(this%r)
+
     if (allocated(this%Ax)) then
+       call this%Ax%free()
        deallocate(this%Ax)
     end if
 
@@ -194,6 +258,14 @@ contains
     end if
 
     call this%bc_projector_filt%free()
+
+    if (allocated(this%ksp_solver)) then
+       deallocate(this%ksp_solver)
+    end if
+
+    if (allocated(this%precon_type_filt)) then
+       deallocate(this%precon_type_filt)
+    end if
 
     call this%free_base()
 
@@ -228,7 +300,8 @@ contains
 
     ! set up Helmholtz operators and RHS
     if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_cfill(this%coef%h1_d, (this%r / (2.0_rp * sqrt(3.0_rp)))**2, n)
+       call device_cfill(this%coef%h1_d, &
+            (this%r / (2.0_rp * sqrt(3.0_rp)))**2, n)
        call device_cfill(this%coef%h2_d, 1.0_rp, n)
     else
        ! h1 is already negative in its definition
@@ -290,7 +363,7 @@ contains
 
     call neko_scratch_registry%relinquish_field(temp_indices)
 
-
+    call PDE_filter_check_convergence(this, 'forward')
 
   end subroutine PDE_filter_forward_mapping
 
@@ -330,7 +403,8 @@ contains
 
     ! set up Helmholtz operators and RHS
     if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_cfill(this%coef%h1_d, (this%r / (2.0_rp * sqrt(3.0_rp)))**2, n)
+       call device_cfill(this%coef%h1_d, &
+            (this%r / (2.0_rp * sqrt(3.0_rp)))**2, n)
        call device_cfill(this%coef%h2_d, 1.0_rp, n)
     else
        ! h1 is already negative in its definition
@@ -391,9 +465,42 @@ contains
 
     call neko_scratch_registry%relinquish_field(temp_indices)
 
+    call PDE_filter_check_convergence(this, 'backward')
+
   end subroutine PDE_filter_backward_mapping
 
-  !> Initialize a Krylov preconditioner
+  !> Report a filter solve that did not converge, as Neko does for the fluid
+  !! solvers: a warning in the log, or an error with strict convergence.
+  !! @param this The filter, holding the result of its last solve.
+  !! @param direction The mapping that ran the solve, forward or backward.
+  subroutine PDE_filter_check_convergence(this, direction)
+    class(PDE_filter_t), intent(in) :: this
+    character(len=*), intent(in) :: direction
+    character(len=:), allocatable :: msg
+
+    if (this%ksp_results(1)%converged) return
+
+    msg = 'PDE filter solver did not converge in the ' // direction // &
+         ' mapping'
+    if (this%strict_convergence) then
+       call neko_error(msg)
+    else
+       call neko_log%warning(msg)
+    end if
+
+    deallocate(msg)
+
+  end subroutine PDE_filter_check_convergence
+
+  !> Initialise the Krylov preconditioner of the filter, and attach it to
+  !! the Krylov solver.
+  !! @param pc The preconditioner.
+  !! @param ksp The Krylov solver.
+  !! @param coef The SEM coefficients.
+  !! @param dof The dofmap.
+  !! @param gs The gather-scatter handle.
+  !! @param bc_projector The boundary conditions of the filter.
+  !! @param pctype The type of the preconditioner.
   subroutine filter_precon_factory(pc, ksp, coef, dof, gs, bc_projector, &
        pctype)
     class(pc_t), allocatable, target, intent(inout) :: pc
@@ -402,10 +509,13 @@ contains
     type(dofmap_t), target, intent(in) :: dof
     type(gs_t), target, intent(inout) :: gs
     type(scalar_bc_projector_t), target, intent(inout) :: bc_projector
-    character(len=*) :: pctype
+    character(len=*), intent(in) :: pctype
 
     call precon_allocator(pc, pctype)
 
+    ! Only the preconditioners set up from the SEM coefficients alone are
+    ! supported. Of the others, Neko's hsmg, built for the pressure Poisson
+    ! problem, does not converge on the Helmholtz problem of the filter.
     select type (pcp => pc)
     type is (jacobi_t)
        call pcp%init_from_components(coef, dof, gs)
@@ -413,6 +523,13 @@ contains
        call pcp%init_from_components(coef, dof, gs)
     type is (device_jacobi_t)
        call pcp%init_from_components(coef, dof, gs)
+    type is (ident_t)
+       ! Nothing to set up
+    type is (device_ident_t)
+       ! Nothing to set up
+    class default
+       call neko_error('The PDE filter does not support the "' // &
+            trim(pctype) // '" preconditioner, use "jacobi" or "ident"')
     end select
 
     call ksp%set_pc(pc)

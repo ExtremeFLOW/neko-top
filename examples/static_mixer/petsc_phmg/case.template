@@ -27,14 +27,12 @@
             "output_control": "simulationtime",
             "output_value": 4e-2,
             "output_format": "vtkhdf",
+            "strict_convergence": true,
             "pressure_solver": {
                 "type": "gmres",
                 "preconditioner": {
                     "type": "phmg",
-                    "pcoarsening_schedule": [ 5, 3, 1 ],
-                    "coarse_grid": {
-                        "solver": "tamg"
-                    }
+                    "pcoarsening_schedule": [ 5, 3, 1 ]
                 },
                 "absolute_tolerance": 1e-7,
                 "max_iterations": 800
@@ -94,6 +92,7 @@
             "name": "temperature",
             "enabled": true,
             "Pe": 1000.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {

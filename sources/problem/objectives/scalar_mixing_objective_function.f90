@@ -1,6 +1,6 @@
 !> @file scalar_mixing_objective_function.f90
 !! @copyright
-!! Copyright (c) 2025, The Neko-TOP Authors
+!! Copyright (c) 2025-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -36,12 +36,12 @@
 !! \f$ F = \frac{1}{|\Omega_{obj}|}\int_{\Omega_{obj}}
 !! \frac{1}{2}\left(\phi - \phi_{ref}\right)^2 d\Omega, \f$
 module scalar_mixing_objective
-  use num_types, only: rp
+  use num_types, only: rp, dp
   use objective, only: objective_t
   use simulation_m, only: simulation_t
   use design, only: design_t
   use json_module, only: json_file
-  use json_utils, only: json_get_or_default
+  use json_utils, only: json_get, json_get_or_default
   use field, only: field_t
   use field_math, only: field_copy, field_cadd, field_col2, field_cmult
   use neko_config, only: NEKO_BCKND_DEVICE
@@ -118,23 +118,27 @@ contains
     type(simulation_t), target, intent(inout) :: simulation
     real(kind=rp) :: weight
     real(kind=rp) :: phi_ref
-    real(kind=rp) :: start_time, end_time
+    real(kind=dp) :: start_time, end_time
     character(len=:), allocatable :: name
     character(len=:), allocatable :: mask_name
     character(len=:), allocatable :: scalar_name
 
-    call nekotop_continuation%json_get_or_register(json, 'weight', &
-         this%weight, weight, 1.0_rp)
     call json_get_or_default(json, "mask_name", mask_name, "")
-    call json_get_or_default(json, "target_concentration", phi_ref, 0.5_rp)
+    call json_get(json, "phi_ref", phi_ref)
     call json_get_or_default(json, "name", name, "Scalar Mixing")
     call json_get_or_default(json, "scalar_name", scalar_name, "s")
-    call json_get_or_default(json, "start_time", start_time, 0.0_rp)
-    call json_get_or_default(json, "end_time", end_time, huge(0.0_rp))
+    call json_get_or_default(json, "start_time", start_time, 0.0_dp)
+    call json_get_or_default(json, "end_time", end_time, huge(0.0_dp))
 
     ! initialize
-    call this%init_from_attributes(design, simulation, weight, name, &
+    call this%init_from_attributes(design, simulation, 1.0_rp, name, &
          mask_name, phi_ref, scalar_name, start_time, end_time)
+
+    ! The weight is registered last, as init_from_attributes frees the
+    ! objective and freeing deregisters the weight.
+    call nekotop_continuation%json_get_or_register(json, 'weight', &
+         this%weight, weight, 1.0_rp)
+    this%weight = weight
   end subroutine scalar_mixing_init_json_sim
 
   !> The actual constructor.
@@ -158,10 +162,11 @@ contains
     character(len=*), intent(in) :: mask_name
     real(kind=rp), intent(in) :: phi_ref
     character(len=*), intent(in) :: scalar_name
-    real(kind=rp), intent(in) :: start_time
-    real(kind=rp), intent(in) :: end_time
+    real(kind=dp), intent(in) :: start_time
+    real(kind=dp), intent(in) :: end_time
 
     type(adjoint_mixing_scalar_source_term_t) :: adjoint_forcing
+    real(kind=rp) :: forcing_start, forcing_end
     integer :: i_scalar, i_adjoint_scalar
     character(len=:), allocatable :: scalar_name_copy
 
@@ -206,9 +211,10 @@ contains
       this%phi => simulation%scalars%scalar_fields(i_scalar)%scalar%s
 
       ! Initialize the scalar mixing adjoint source term
+      call this%get_forcing_window(simulation, forcing_start, forcing_end)
       call adjoint_forcing%init_from_components(f_phi_adj, this%phi, &
-           this%get_weight(), this%phi_ref, this%mask, this%has_mask, &
-           this%coef, this%start_time, this%end_time)
+           this%weight, this%phi_ref, this%mask, this%has_mask, &
+           this%coef, forcing_start, forcing_end, this%forcing_scale)
 
     end associate
 

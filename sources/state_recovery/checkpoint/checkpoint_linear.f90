@@ -47,24 +47,24 @@ submodule (state_recover_checkpoint) checkpoint_linear
   use simulation, only: simulation_step, simulation_restart
   use time_step_controller, only: time_step_controller_t
   use profiler, only: profiler_start_region, profiler_end_region
+  implicit none
 
 contains
 
   !> Save the current state of the simulation in a linear fashion.
-  !! We save every `n_saves_memory` time steps to disc and we always save
-  !! any timestep leading up to the `first_valid_timestep` time steps to disc.
+  !! We save every `n_saves_memory` time steps to disk and we always save
+  !! any timestep leading up to the `first_valid_timestep` time steps to disk.
   module subroutine checkpoint_save_linear(this)
     class(state_recover_checkpoint_t), intent(inout) :: this
     integer :: index, tstep, counter, n_total
-    real(kind=rp) :: time, start_time, end_time, dt
+    real(kind=dp) :: time, end_time, dt
 
     time = this%neko_case%time%t
     dt = this%neko_case%time%dt
     tstep = this%neko_case%time%tstep
-    start_time = this%neko_case%time%start_time
     end_time = this%neko_case%time%end_time
 
-    ! We save to disc only every n_saves_memory time steps
+    ! We save to disk only every n_saves_memory time steps
     index = modulo(tstep, this%n_saves_memory)
     if (index .eq. 0 .or. tstep .le. this%first_valid_timestep) then
        this%loaded_checkpoint = tstep
@@ -79,13 +79,13 @@ contains
        this%n_saves_disc = this%n_saves_disc + 1
     end if
 
-    ! Only save to RAM from the last disc checkpoint to the end of the forward
+    ! Only save to RAM from the last disk checkpoint to the end of the forward
     ! simulation. With fixed timesteps, the total count and the last disc-save
-    ! timestep are known from the time object.
-    ! Note: the plus 0.5 is to round up to the next integer, as the division can
-    ! be slightly smaller than the actual number of steps due to floating point
-    ! errors.
-    n_total = int(((end_time - start_time) / dt) + 0.5_rp)
+    ! timestep are known from the time object: the count is the timesteps
+    ! taken so far plus those left to the end time.
+    ! Note: floor rounds down to the nearest integer, as the division can be
+    ! slightly off the actual number of steps due to floating point errors.
+    n_total = tstep + floor((end_time - time) / dt)
     if (tstep .ge. n_total - modulo(n_total, this%n_saves_memory)) then
        call this%save_data(index + 1)
     end if
@@ -94,22 +94,21 @@ contains
 
   !> Restore the forward simulation state in a linear fashion.
   !! If the requested time step is not in memory, we load the nearest
-  !! checkpoint from disc and then we step forward in time to fill our cache.
+  !! checkpoint from disk and then we step forward in time to fill our cache.
   !! Finally, we copy the requested time step from our cache.
+  !! @param this The checkpoint object.
+  !! @param tstep The time step to restore.
   module subroutine checkpoint_restore_linear(this, tstep)
     class(state_recover_checkpoint_t), intent(inout) :: this
     integer, intent(in) :: tstep
     type(time_step_controller_t) :: dt_controller
-    real(kind=dp) :: loop_start
     integer :: k, previous_save, next_save, local_idx, counter
-
-    loop_start = MPI_WTIME()
 
     ! Determine the nearest save states on both sides
     previous_save = tstep - modulo(tstep, this%n_saves_memory)
     next_save = previous_save + this%n_saves_memory
 
-    ! Before the first valid state we always load from disc and we do not step
+    ! Before the first valid state we always load from disk and we do not step
     ! forward in time.
     if (tstep .lt. this%first_valid_timestep) then
        previous_save = tstep
@@ -121,18 +120,21 @@ contains
     ! Load a new batch of checkpoints if needed
     if (this%loaded_checkpoint .ne. previous_save) then
 
-       ! Restart the simulation form the checkpoint file
+       ! Restart the simulation from the checkpoint file
        counter = determine_counter(previous_save, this%n_saves_memory, &
             this%first_valid_timestep)
        call this%chkp_output%set_counter(counter)
        call profiler_start_region("Checkpoint read from disk")
        call this%chkp_output%file_%read(this%neko_case%chkp)
        call profiler_end_region("Checkpoint read from disk")
+
+       ! The checkpoint file holds no time step, and the restart anchors the
+       ! schedules in time steps at the current one, so it is set first
+       this%neko_case%time%tstep = previous_save
        call simulation_restart(this%neko_case, this%neko_case%chkp)
 
-       ! Initialize the time step controller and set the time step
+       ! Initialize the time step controller
        call dt_controller%init(this%neko_case%params)
-       this%neko_case%time%tstep = previous_save
        this%loaded_checkpoint = this%neko_case%time%tstep
 
        call profiler_start_region("Checkpoint recompute")
@@ -142,7 +144,7 @@ contains
           ! Do not run simulation step on the first iteration
           if (k .ne. previous_save) then
              if (this%neko_case%time%is_done()) exit
-             call simulation_step(this%neko_case, dt_controller, loop_start)
+             call simulation_step(this%neko_case, dt_controller)
           end if
 
           ! Save the restored state in memory

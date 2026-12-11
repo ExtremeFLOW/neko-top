@@ -67,6 +67,10 @@ option(BUILD_DOCS "Build documentation" OFF)
 option(BUILD_TESTING "Build the tests" OFF)
 option(ONLY_DOCS "Only build the documentation" OFF)
 
+# Register the validation tests, which reproduce published results and take
+# hours (see tests/regression/borrvall_rugby_ball). Requires BUILD_TESTING.
+option(NEKO_TOP_VALIDATION_TESTS "Register the long validation tests" OFF)
+
 # Enable runtime checks: AUTO (default), ON, or OFF. AUTO enables runtime checks
 # during Debug builds.
 set(NEKO_TOP_RUNTIME_CHECKS "AUTO" CACHE STRING
@@ -115,6 +119,7 @@ endif()
 # Setup of JSON-Fortran
 
 # Set the proper paths for the JSON_FORTRAN_DIR directory
+reset_cache_if_env_changed(JSON_FORTRAN_DIR JSON_FORTRAN_DIR)
 if (DEFINED ENV{JSON_FORTRAN_DIR} AND IS_ABSOLUTE $ENV{JSON_FORTRAN_DIR})
     set(JSON_FORTRAN_DIR $ENV{JSON_FORTRAN_DIR} CACHE STRING
         "Path to the JSON-Fortran installation")
@@ -130,6 +135,7 @@ set(CMAKE_PREFIX_PATH ${JSON_FORTRAN_DIR} ${CMAKE_PREFIX_PATH})
 prepend_pkg_config_path("${JSON_FORTRAN_DIR}")
 
 # Find the JSON-Fortran library
+force_pkg_config_recheck_on_prefix_change(json-fortran "${JSON_FORTRAN_DIR}")
 pkg_check_modules(json-fortran REQUIRED IMPORTED_TARGET json-fortran)
 restore_pkg_config_path()
 
@@ -137,6 +143,7 @@ restore_pkg_config_path()
 # Setup of the Neko library
 
 # Set the proper paths for the NEKO_DIR
+reset_cache_if_env_changed(NEKO_DIR NEKO_DIR)
 if (DEFINED ENV{NEKO_DIR} AND IS_ABSOLUTE $ENV{NEKO_DIR})
     set(NEKO_DIR $ENV{NEKO_DIR} CACHE STRING
         "Path to the Neko installation")
@@ -152,6 +159,7 @@ set(CMAKE_PREFIX_PATH ${NEKO_DIR} ${CMAKE_PREFIX_PATH})
 prepend_pkg_config_path("${NEKO_DIR}")
 
 # Find the Neko library
+force_pkg_config_recheck_on_prefix_change(neko "${NEKO_DIR}")
 pkg_check_modules(neko REQUIRED IMPORTED_TARGET neko)
 pkg_get_variable(DEVICE_TYPE neko backend)
 restore_pkg_config_path()
@@ -255,6 +263,7 @@ if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     message(STATUS "- DEVICE_TYPE:      ${DEVICE_TYPE}")
     message(STATUS "- BUILD_DOCS:       ${BUILD_DOCS}")
     message(STATUS "- BUILD_TESTING:    ${BUILD_TESTING}")
+    message(STATUS "- VALIDATION_TESTS: ${NEKO_TOP_VALIDATION_TESTS}")
     message(STATUS "- BUILD_EXAMPLES:   ${BUILD_EXAMPLES}")
     message(STATUS "")
     message(STATUS "External dependencies:")

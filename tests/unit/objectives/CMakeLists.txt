@@ -5,16 +5,22 @@ set(CMAKE_FOLDER "Tests/Unit/Objectives")
 set(test_list
     "time_window_run_length.case"
     "time_window_equivalence.case"
-    "steady_unsteady_converged.case"
-    "steady_unsteady_final_step.case"
+)
+
+# Steady problems carrying a `steady` simulation component, run by their own
+# driver since the time-window one only takes unsteady problems
+set(steady_test_list
+    "steady_scalar_unconverged.case"
+    "steady_scalar_unconverged_simtime.case"
 )
 
 # Path to the common driver source
 set(OBJECTIVES_DRIVER ${CMAKE_CURRENT_SOURCE_DIR}/time_window_tester.f90)
+set(STEADY_DRIVER ${CMAKE_CURRENT_SOURCE_DIR}/steady_tester.f90)
 
 # pFUnit source for the run-length check, which reuses
 # `time_window_run_length.case`
-set(STEP_COUNT_TEST ${CMAKE_CURRENT_SOURCE_DIR}/step_count.pf)
+set(STEP_COUNT_TEST step_count.pf)
 set(STEP_COUNT_CASE "time_window_run_length.case")
 
 # ============================================================================ #
@@ -48,7 +54,7 @@ add_custom_target(
         ${CMAKE_CURRENT_BINARY_DIR}/prepare.sh
     COMMAND ${CMAKE_COMMAND} -E env
         LD_LIBRARY_PATH="${neko_LD_LIBRARY_PATH}" PATH="${neko_PATH}"
-        ./prepare.sh -N4 > ${CMAKE_CURRENT_BINARY_DIR}/prepare.log
+        ./prepare.sh -N6 > ${CMAKE_CURRENT_BINARY_DIR}/prepare.log
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 add_dependencies(objectives_test_prepare objectives_prepare_script)
@@ -71,6 +77,14 @@ target_link_libraries(time_window_tester_bin
 target_include_directories(time_window_tester_bin PRIVATE ${LOCAL_MOD_DIR})
 add_dependencies(Unit time_window_tester_bin)
 
+# Build the steady driver executable
+add_executable(steady_tester_bin EXCLUDE_FROM_ALL ${STEADY_DRIVER})
+target_link_libraries(steady_tester_bin
+    PRIVATE objectives_user_obj Neko-TOP::neko-top
+)
+target_include_directories(steady_tester_bin PRIVATE ${LOCAL_MOD_DIR})
+add_dependencies(Unit steady_tester_bin)
+
 add_pfunit_ctest(end_time_step_count
     TEST_SOURCES ${STEP_COUNT_TEST}
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -81,9 +95,24 @@ target_include_directories(end_time_step_count PRIVATE ${LOCAL_MOD_DIR})
 add_dependencies(Unit end_time_step_count)
 add_dependencies(end_time_step_count objectives_test_prepare)
 
+# The adjoint must sample the steps the forward run sampled, also for a run
+# that does not start at zero. It reuses `time_window_run_length.case` too.
+add_pfunit_ctest(adjoint_sample_steps
+    TEST_SOURCES adjoint_sample_steps.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    LINK_LIBRARIES objectives_user_obj Neko-TOP::neko-top
+    MAX_PES 1
+)
+target_include_directories(adjoint_sample_steps PRIVATE ${LOCAL_MOD_DIR})
+add_dependencies(Unit adjoint_sample_steps)
+add_dependencies(adjoint_sample_steps objectives_test_prepare)
+
 # Disable treating pFUnit's generated variables as unused.
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     target_compile_options(end_time_step_count PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+    target_compile_options(adjoint_sample_steps PRIVATE
         $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
     )
 endif()
@@ -93,7 +122,7 @@ set(CMAKE_Fortran_MODULE_DIRECTORY ${CMAKE_BINARY_DIR}/modules CACHE PATH
 
 # ============================================================================ #
 # Loop over all case files and create tests
-foreach(case_file ${test_list})
+foreach(case_file ${test_list} ${steady_test_list})
     get_filename_component(case_name ${case_file} NAME_WE)
 
     add_custom_target(
@@ -109,18 +138,52 @@ foreach(case_file ${test_list})
     )
     add_dependencies(objectives_test_prepare ${case_name}_case_file)
 
+    if (case_file IN_LIST steady_test_list)
+        set(driver steady_tester_bin)
+    else()
+        set(driver time_window_tester_bin)
+    endif()
     add_test(NAME ${case_name}
-        COMMAND $<TARGET_FILE:time_window_tester_bin> ${case_file}
+        COMMAND $<TARGET_FILE:${driver}> ${case_file}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     )
     set_tests_properties(${case_name}
         PROPERTIES
-            DEPENDS "time_window_tester_bin;objectives_test_prepare"
             LABELS "objectives;unit"
             ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
             TIMEOUT 300
     )
 endforeach()
+
+# ============================================================================ #
+# Check what the `steady` component reported about the scalar, from the log a
+# case's test wrote. The fixture runs that test first.
+function(add_steady_log_check case_name frozen at_end converged end_time)
+    add_test(NAME ${case_name}_steady_log
+        COMMAND ${CMAKE_COMMAND}
+            -DLOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/${case_name}.log
+            -DFROZEN=${frozen} -DAT_END=${at_end} -DCONVERGED=${converged}
+            -DEND_TIME=${end_time}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_steady_log.cmake
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_tests_properties(${case_name} PROPERTIES
+        FIXTURES_SETUP ${case_name}_log
+    )
+    set_tests_properties(${case_name}_steady_log PROPERTIES
+        FIXTURES_REQUIRED ${case_name}_log
+        LABELS "objectives;unit"
+    )
+endfunction()
+
+# Each case is a steady problem and runs once. It stops with the scalar
+# unconverged, so the run warns once at the freeze and once at its end, and
+# never reports the scalar converged. The last argument is the time of the
+# component's last check, which the end-of-run report must carry. It is the
+# final step under `tsteps` control, and under `simulationtime` the last
+# scheduled time before the end: 2.4, as 2.5 lies past `end_time = 2.495`.
+add_steady_log_check(steady_scalar_unconverged 1 1 0 1.50000E+00)
+add_steady_log_check(steady_scalar_unconverged_simtime 1 1 0 2.40000E+00)
 
 # ============================================================================ #
 # Run-length check: a run whose end_time lies on a step boundary must stop
@@ -130,6 +193,13 @@ set_tests_properties(end_time_step_count
     PROPERTIES
         LABELS "objectives;unit"
         ENVIRONMENT "NEKO_LOG_FILE=end_time_step_count.log"
+        TIMEOUT 300
+)
+
+set_tests_properties(adjoint_sample_steps
+    PROPERTIES
+        LABELS "objectives;unit"
+        ENVIRONMENT "NEKO_LOG_FILE=adjoint_sample_steps.log"
         TIMEOUT 300
 )
 

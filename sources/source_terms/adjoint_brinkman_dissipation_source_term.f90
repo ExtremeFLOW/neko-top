@@ -57,7 +57,7 @@ module adjoint_brinkman_dissipation_source_term
   use registry, only : neko_registry
   use scratch_registry, only: neko_scratch_registry, scratch_registry_t
   use neko_config, only: NEKO_BCKND_DEVICE
-  use math, only: col2, invcol2
+  use math, only: col2, invcol2, abscmp
   use device_math, only: device_col2, device_invcol2
   implicit none
   private
@@ -76,8 +76,12 @@ module adjoint_brinkman_dissipation_source_term
      type(field_t), pointer :: w => null()
      !> \f$\chi\f$ the Brinkman amplitude
      type(field_t), pointer :: chi => null()
-     !> a scale for this term
-     real(kind=rp) :: K
+     !> a scale for this term, the weight of the objective. Pointed to, so
+     !! that continuation updates of the weight reach the forcing.
+     real(kind=rp), pointer :: K => null()
+     !> Scale of the forcing, owned by the objective. Zero switches the
+     !! forcing off.
+     real(kind=rp), pointer :: scale => null()
      !> A mask for where the source term is evaluated
      class(point_zone_t), pointer :: mask => null()
      !> containing a mask?
@@ -100,7 +104,7 @@ module adjoint_brinkman_dissipation_source_term
      integer :: gdim
 
    contains
-     !> The common constructor using a JSON object.
+     !> The constructor from JSON, which stops with an error.
      procedure, pass(this) :: init => &
           adjoint_brinkman_dissipation_source_term_init_from_json
      !> The constructor from type components.
@@ -122,7 +126,8 @@ contains
     allocate(adjoint_brinkman_dissipation_source_term_t::obj)
   end subroutine adjoint_brinkman_dissipation_source_term_allocate
 
-  !> The common constructor using a JSON object.
+  !> The constructor from JSON, which stops with an error: the term is only
+  !! built by the brinkman_dissipation objective, from components.
   !! @param this The source term.
   !! @param json The JSON object for the source.
   !! @param fields A list of fields for adding the source values.
@@ -135,13 +140,10 @@ contains
     type(field_list_t), intent(in), target :: fields
     type(coef_t), intent(in), target :: coef
     character(len=*), intent(in) :: variable_name
-    ! real(kind=rp), allocatable :: values(:)
-    ! real(kind=rp) :: start_time, end_time
 
-
-    ! we shouldn't be initializing this from JSON
-    ! maybe throw an error?
-
+    call neko_error("The adjoint_brinkman_dissipation source term can " // &
+         "only be built by the brinkman_dissipation objective, not from " // &
+         "JSON.")
 
   end subroutine adjoint_brinkman_dissipation_source_term_init_from_json
 
@@ -149,7 +151,8 @@ contains
   !! @param this The source term.
   !! @param f_x, f_y, f_z the RHS of the adjoint
   !! @param design the design
-  !! @param K a scale
+  !! @param K a scale, the weight of the objective. Must stay valid while
+  !! the term is computed.
   !! @param u, v, w the velocity fields of the primal
   !! @param mask the mask for the source term
   !! @param if_mask whether to use the mask
@@ -159,17 +162,17 @@ contains
   !! @param dealias weather this term should be overintegrated.
   !! @param volume volume of the objective domain.
   !! @param scratch_GL A scratch registry on the GL space.
-  !! @param gdim physical dimension.
   !! @param start_time when to start applying the source term.
   !! @param end_time when to stop applying the source term.
+  !! @param scale scale of the forcing, owned by the objective.
   subroutine adjoint_brinkman_dissipation_source_term_init_from_components( &
        this, f_x, f_y, f_z, design, K, u, v, w, mask, if_mask, &
-       coef, c_Xh_GL, GLL_to_GL, dealias, volume, scratch_GL, gdim, &
-       start_time, end_time)
+       coef, c_Xh_GL, GLL_to_GL, dealias, volume, scratch_GL, start_time, &
+       end_time, scale)
     class(adjoint_brinkman_dissipation_source_term_t), intent(inout) :: this
     type(field_t), pointer, intent(in) :: f_x, f_y, f_z
     class(design_t), intent(in), target :: design
-    real(kind=rp), intent(in) :: K
+    real(kind=rp), intent(in), target :: K
     type(field_t), intent(in), target :: u, v, w
     class(point_zone_t), intent(in), pointer :: mask
     logical, intent(in) :: if_mask
@@ -179,9 +182,9 @@ contains
     logical, intent(in) :: dealias
     real(kind=rp), intent(in) :: volume
     type(scratch_registry_t), intent(in), target :: scratch_GL
-    integer, intent(in) :: gdim
     real(kind=rp), intent(in) :: start_time
     real(kind=rp), intent(in) :: end_time
+    real(kind=rp), pointer, intent(in) :: scale
 
     type(field_list_t) :: fields
 
@@ -207,7 +210,7 @@ contains
     this%u => u
     this%v => v
     this%w => w
-    this%gdim = gdim
+    this%gdim = coef%msh%gdim
 
     this%volume = volume
 
@@ -218,7 +221,8 @@ contains
        call neko_error('Unknown design type')
     end select
 
-    this%K = K
+    this%K => K
+    this%scale => scale
     this%if_mask = if_mask
     if (this%if_mask) then
        this%mask => mask
@@ -240,6 +244,8 @@ contains
     nullify(this%GLL_to_GL)
     nullify(this%mask)
     nullify(this%scratch_GL)
+    nullify(this%K)
+    nullify(this%scale)
 
   end subroutine adjoint_brinkman_dissipation_source_term_free
 
@@ -256,6 +262,9 @@ contains
     integer :: temp_indices_GL(3)
     integer :: n_GL, nel
 
+    ! Off outside the objective's time window
+    if (abscmp(this%scale, 0.0_rp)) return
+
     fu => this%fields%get_by_index(1)
     fv => this%fields%get_by_index(2)
     fw => this%fields%get_by_index(3)
@@ -268,7 +277,7 @@ contains
     call field_copy(work, this%chi)
 
     ! scale by K and volume
-    call field_cmult(work, this%K / this%volume)
+    call field_cmult(work, this%scale * this%K / this%volume)
 
     ! mask
     if (this%if_mask) then
