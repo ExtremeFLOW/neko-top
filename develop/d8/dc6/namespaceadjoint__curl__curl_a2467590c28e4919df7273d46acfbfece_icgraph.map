@@ -1,0 +1,5 @@
+<map id="adjoint_curl_curl::adjoint_curl_curl_check" name="adjoint_curl_curl::adjoint_curl_curl_check">
+<area shape="rect" id="Node000001" title="Stop with an error if the boundary conditions make the adjoint curl&#45;curl load differ from the transpo..." alt="" coords="210,5,383,50"/>
+<area shape="rect" id="Node000002" href="$d1/d66/adjoint__case_8f90.html#a2d6bb22058f9db7591e5eaf6740e904e" title="Constructor from JSON." alt="" coords="5,5,162,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="192,28,162,30,162,25,197,27"/>
+</map>

@@ -1,0 +1,7 @@
+<map id="adjoint_case::adjoint_init_from_json" name="adjoint_case::adjoint_init_from_json">
+<area shape="rect" id="Node000001" title="Constructor from JSON." alt="" coords="5,44,162,89"/>
+<area shape="rect" id="Node000002" href="$d8/dc6/namespaceadjoint__curl__curl.html#a2467590c28e4919df7273d46acfbfece" title="Stop with an error if the boundary conditions make the adjoint curl&#45;curl load differ from the transpo..." alt="" coords="210,5,383,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="161,50,197,45,192,47,163,55"/>
+<area shape="rect" id="Node000003" href="$dc/d70/namespaceadjoint__fluid__fctry.html#acc984c3db5b4953d992a2afdec479ebf" title="Initialise a adjoint fluid scheme." alt="" coords="213,74,380,136"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="162,78,200,87,195,87,162,83"/>
+</map>
