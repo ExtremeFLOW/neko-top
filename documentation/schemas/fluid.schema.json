@@ -7,7 +7,7 @@
       "type": "object",
       "properties": {
         "freeze_flow": {
-          "description": "Freeze the flow at every design iteration. Default false. Read by the topology optimisation drivers; Neko's own `freeze` has no effect there (sources/neko_ext/neko_ext.f90:267).",
+          "description": "Freeze the flow at every design iteration. Default false. Read by the topology optimisation drivers; Neko's own `freeze` has no effect there (sources/neko_ext/neko_ext.f90:263-268).",
           "type": "boolean"
         },
         "source_terms": {
@@ -26,7 +26,7 @@
       ],
       "properties": {
         "scheme": {
-          "$comment": "adjoint_fluid_fctry.f90:56-60 knows only the Pn/Pn scheme (adjoint_case.f90:133).",
+          "$comment": "adjoint_fluid_fctry.f90:56-60 knows only the Pn/Pn scheme (adjoint_case.f90:147-148).",
           "const": "pnpn"
         },
         "full_stress_formulation": {
@@ -77,7 +77,7 @@
           }
         }
       },
-      "$comment": "`nut_field` (adjoint_fluid_pnpn.f90:340-344) and `flow_rate_force` (adjoint_fluid_scheme_incompressible.f90:245-246) abort when present. `Re`, `mu`, `rho` and the solver keys that the adjoint reads from `case.fluid` go through the constants lookup, like Neko's own, so Neko's definitions apply and nothing is restated here."
+      "$comment": "`nut_field` (adjoint_fluid_pnpn.f90:340-344) and `flow_rate_force` (adjoint_fluid_scheme_incompressible.f90:243-244) abort when present. `Re`, `mu`, `rho` and the solver keys that the adjoint reads from `case.fluid` go through the constants lookup, like Neko's own, so Neko's definitions apply and nothing is restated here."
     }
   }
 }

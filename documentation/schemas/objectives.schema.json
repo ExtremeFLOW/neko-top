@@ -40,7 +40,7 @@
       },
       "allOf": [
         {
-          "$comment": "`weight_iterations` is read only when `weight` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:169-173).",
+          "$comment": "`weight_iterations` is read only when `weight` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
           "if": {
             "required": [
               "weight"
@@ -104,13 +104,13 @@
           "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
         },
         "scalar_name": {
-          "description": "Name of the scalar. Default `s`. The value is ignored while the case has one scalar and one adjoint scalar, the only configuration the code runs: get_scalar_indicies then returns (1, 1) without comparing names (neko_ext.f90:526-530). It is compared with the primal scalar names only with several scalars, which abort first (adjoint_case.f90:253-254).",
+          "description": "Name of the scalar. Default `s`. The value is ignored while the case has one scalar and one adjoint scalar, the only configuration the code runs: get_scalar_indicies then returns (1, 1) without comparing names (neko_ext.f90:523-527). It is compared with the primal scalar names only with several scalars, which abort first (adjoint_case.f90:266-267).",
           "type": "string"
         }
       },
       "allOf": [
         {
-          "$comment": "`weight_iterations` is read only when `weight` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:169-173).",
+          "$comment": "`weight_iterations` is read only when `weight` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
           "if": {
             "required": [
               "weight"
@@ -169,17 +169,17 @@
           "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
         },
         "dealias_sensitivity": {
-          "description": "Must equal `dealias_forcing` (an allOf rule enforces it); it has no effect of its own: it is read only to be compared with `dealias_forcing` (brinkman_dissipation_objective.f90:162-165). Default `case.numerics.dealias`.",
+          "description": "Must equal `dealias_forcing` (an allOf rule enforces it); it has no effect of its own: it is read only to be compared with `dealias_forcing` (brinkman_dissipation_objective.f90:160-163). Default `case.numerics.dealias`.",
           "type": "boolean"
         },
         "dealias_forcing": {
-          "description": "Integrate the objective value, its adjoint forcing and its sensitivity on the over-integration (GL) points; this flag alone is passed on (brinkman_dissipation_objective.f90:167-168,254-258,305,387). Must equal `dealias_sensitivity`. Default `case.numerics.dealias`.",
+          "description": "Integrate the objective value, its adjoint forcing and its sensitivity on the over-integration (GL) points; this flag alone is passed on (brinkman_dissipation_objective.f90:165-166,258-262,309,391). Must equal `dealias_sensitivity`. Default `case.numerics.dealias`.",
           "type": "boolean"
         }
       },
       "allOf": [
         {
-          "$comment": "`weight_iterations` is read only when `weight` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:169-173).",
+          "$comment": "`weight_iterations` is read only when `weight` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
           "if": {
             "required": [
               "weight"
@@ -200,7 +200,7 @@
           }
         },
         {
-          "$comment": "brinkman_dissipation_objective.f90:163 aborts when dealias_sensitivity differs from dealias_forcing. When only one is given, the case-file root compares it with case.numerics.dealias.",
+          "$comment": "brinkman_dissipation_objective.f90:160-163 aborts when dealias_sensitivity differs from dealias_forcing. When only one is given, the case-file root compares it with case.numerics.dealias.",
           "if": {
             "required": [
               "dealias_sensitivity",

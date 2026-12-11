@@ -83,7 +83,7 @@
       },
       "allOf": [
         {
-          "$comment": "steady_simcomp.f90:148-151 aborts when a steady component meets more than one scalar. The component is registered by every driver (neko_top_register_types), so the rule holds without `optimization` too. It counts the entries of case.scalars; the code counts the enabled ones, so the rare [enabled, disabled] form is rejected too (the whitelisted keywords have no `contains`). With case.scalar present Neko builds that one and never reads case.scalars (neko src/case.f90:319-353), so the rule does not apply then.",
+          "$comment": "steady_simcomp.f90:148-151 aborts when a steady component meets more than one scalar. The component is registered by every driver (neko_top_register_types), so the rule holds without `optimization` too. It counts the entries of case.scalars; the code counts the enabled ones, so the rare [enabled, disabled] form is rejected too (the whitelisted keywords have no `contains`). With case.scalar present Neko builds that one and never reads case.scalars (neko src/case.f90:316-350), so the rule does not apply then.",
           "if": {
             "allOf": [
               {
@@ -136,7 +136,7 @@
             "case": {
               "allOf": [
                 {
-                  "$comment": "neko_ext.f90:356-359 (reset_adjoint) reads case.adjoint_fluid.initial_condition at every design iteration with no fallback. adjoint_case.f90:453-460 reads output_value for the output controls that need it (and the adjoint fluid is built by the topology optimisation drivers only).",
+                  "$comment": "neko_ext.f90:354-357 (reset_adjoint) reads case.adjoint_fluid.initial_condition at every design iteration with no fallback. adjoint_case.f90:449-458 reads output_value for the output controls that need it (and the adjoint fluid is built by the topology optimisation drivers only).",
                   "required": [
                     "adjoint_fluid"
                   ],
@@ -177,7 +177,7 @@
                       "$ref": "urn:neko-top:schema:fluid#/$defs/fluidOptimizing"
                     },
                     "numerics": {
-                      "$comment": "A true `oifs` aborts (advection_adjoint_fctry.f90:106, adjoint_fluid_pnpn.f90:743). The orders (adjoint_fluid_pnpn.f90:311, adjoint_case.f90:136, advection_adjoint_fctry.f90:98-101) go through the constants lookup, like Neko's own, so Neko's definitions apply.",
+                      "$comment": "A true `oifs` aborts (advection_adjoint_fctry.f90:106, adjoint_fluid_pnpn.f90:748-749). The orders (adjoint_fluid_pnpn.f90:311, adjoint_case.f90:150-151, advection_adjoint_fctry.f90:98-101) go through the constants lookup, like Neko's own, so Neko's definitions apply.",
                       "properties": {
                         "oifs": {
                           "const": false
@@ -187,7 +187,7 @@
                   }
                 },
                 {
-                  "$comment": "adjoint_case.f90:253-254 aborts after the whole initialisation when only case.adjoint_scalars is given and has entries.",
+                  "$comment": "adjoint_case.f90:266-267 aborts after the whole initialisation when only case.adjoint_scalars is given and has entries.",
                   "if": {
                     "not": {
                       "required": [
@@ -205,7 +205,7 @@
                   }
                 },
                 {
-                  "$comment": "adjoint_case.f90:181-184: without case.adjoint_scalar, case.adjoint_scalars takes the array branch, which calls params%info('case.scalars', n_children=...) without `found`. On a missing path json-fortran is left in an exception state, every later lookup fails and the next read, json_get('case.time') at :261, aborts with 'Parameter case.time missing from the case file' (also for an empty case.adjoint_scalars).",
+                  "$comment": "adjoint_case.f90:195-198: without case.adjoint_scalar, case.adjoint_scalars takes the array branch, which calls params%info('case.scalars', n_children=...) without `found`. On a missing path json-fortran is left in an exception state, every later lookup fails and the next read, json_get('case.time') at :274, aborts with 'Parameter case.time missing from the case file' (also for an empty case.adjoint_scalars).",
                   "if": {
                     "required": [
                       "adjoint_scalars"
@@ -223,7 +223,7 @@
                   }
                 },
                 {
-                  "$comment": "neko_ext.f90:236-238 and :399-423 reset the scalar and its adjoint at every design iteration; with an enabled scalar but no enabled adjoint scalar reset_adjoint dereferences an unallocated array (neko_ext.f90:404).",
+                  "$comment": "neko_ext.f90:236-238 and :400-437 reset the scalar and its adjoint at every design iteration; with an enabled scalar but no enabled adjoint scalar reset_adjoint dereferences an unallocated array (neko_ext.f90:402).",
                   "if": {
                     "required": [
                       "scalar"
@@ -275,7 +275,7 @@
                   }
                 },
                 {
-                  "$comment": "adjoint_case.f90:205 needs case.scalar; adjoint_scalar_scheme.f90:342 needs it enabled.",
+                  "$comment": "adjoint_case.f90:219 needs case.scalar; adjoint_scalar_scheme.f90:348 needs it enabled.",
                   "if": {
                     "required": [
                       "adjoint_scalar"
@@ -324,7 +324,7 @@
                         }
                       },
                       {
-                        "$comment": "adjoint_case.f90:310-313 and neko_ext.f90:420-423 read initial_condition.type of an enabled adjoint scalar without a default; nothing reads case.adjoint_scalar without `optimization`.",
+                        "$comment": "adjoint_case.f90:323-326 and neko_ext.f90:418-421 read initial_condition.type of an enabled adjoint scalar without a default; nothing reads case.adjoint_scalar without `optimization`.",
                         "properties": {
                           "adjoint_scalar": {
                             "$ref": "urn:neko:schema:scalar#/$defs/scalarInitialConditionRequired"
@@ -335,7 +335,7 @@
                   }
                 },
                 {
-                  "$comment": "adjoint_scalar_scheme.f90:282 reads primal_name (default s) and looks the field up by it (:342); the field is named case.scalar.name (Neko default s). That the two names are equal cannot be expressed; the cases that cannot match are rejected. The adjoint scalar must be enabled (adjoint_case.f90:176-197); a disabled one never reads primal_name.",
+                  "$comment": "adjoint_scalar_scheme.f90:284-285 reads primal_name (default s) and looks the field up by it (:348); the field is named case.scalar.name (Neko default s). That the two names are equal cannot be expressed; the cases that cannot match are rejected. The adjoint scalar must be enabled (adjoint_case.f90:190-197); a disabled one never reads primal_name.",
                   "if": {
                     "required": [
                       "scalar",
@@ -458,7 +458,7 @@
                   }
                 },
                 {
-                  "$comment": "adjoint_scalar_pnpn.f90:216,218,264-268: the scheme's own fields abx1 and abx2 are added to the checkpoint payload registered under the adjoint name, and neko src/common/checkpoint_payload.f90:607-611 aborts on a duplicate field name. A name that is another field of the registry (u, p, u_adj, the design fields, ...) only makes the adjoint reuse that field (adjoint_scalar_scheme.f90:334-338) and does not abort.",
+                  "$comment": "adjoint_scalar_pnpn.f90:216,218,264-268: the scheme's own fields abx1 and abx2 are added to the checkpoint payload registered under the adjoint name, and neko src/common/checkpoint_payload.f90:607-611 aborts on a duplicate field name. A name that is another field of the registry (u, p, u_adj, the design fields, ...) only makes the adjoint reuse that field (adjoint_scalar_scheme.f90:340-342) and does not abort.",
                   "if": {
                     "required": [
                       "adjoint_scalar"
@@ -496,7 +496,7 @@
                   }
                 },
                 {
-                  "$comment": "The adjoint velocity, pressure and scalar solvers build Neko's preconditioner through precon_factory (adjoint_fluid_scheme_incompressible.f90:322-330,349-351; adjoint_scalar_scheme.f90:293-300,389-391), and hsmg aborts for polynomial order 1 (neko src/krylov/pc_hsmg.f90:224-225). Neko's own rule covers the primal solvers (urn:neko:schema:case-file#/$defs/case/allOf/7).",
+                  "$comment": "The adjoint velocity, pressure and scalar solvers build Neko's preconditioner through precon_factory (adjoint_fluid_scheme_incompressible.f90:320-328,347-349; adjoint_scalar_scheme.f90:295-302,395-397), and hsmg aborts for polynomial order 1 (neko src/krylov/pc_hsmg.f90:224-225). Neko's own rule covers the primal solvers (urn:neko:schema:case-file#/$defs/case/allOf/7).",
                   "if": {
                     "required": [
                       "numerics"
@@ -764,7 +764,7 @@
           }
         },
         {
-          "$comment": "simulation.f90:300-303 aborts an unsteady run (`unsteady: true`) with a `steady` simulation component; has_steady_component (:320-339) checks only the `type` of each entry.",
+          "$comment": "simulation.f90:301-304 aborts an unsteady run (`unsteady: true`) with a `steady` simulation component; has_steady_component (:320-339) checks only the `type` of each entry.",
           "if": {
             "required": [
               "unsteady"
@@ -799,7 +799,7 @@
           }
         },
         {
-          "$comment": "simulation.f90:271-301: `unsteady` is read at :271 and, for an unsteady run, state_recovery at :299 (factory :300-301); state_recovery is required for an unsteady run and not read otherwise. :283 aborts a variable timestep and :289-297 abort case.time.exact_output_time true. Read by the topology optimisation drivers only.",
+          "$comment": "simulation.f90:271-311: `unsteady` is read at :271 and, for an unsteady run, state_recovery at :309 (factory :310-311); state_recovery is required for an unsteady run and not read otherwise. :283 aborts a variable timestep and :290-297 abort case.time.exact_output_time true. Read by the topology optimisation drivers only.",
           "if": {
             "required": [
               "unsteady"
@@ -853,7 +853,7 @@
           }
         },
         {
-          "$comment": "The time-window test driver (tests/unit/objectives/time_window_tester.f90:128,137) aborts for a steady run and for an empty objective list. It also aborts for `pairwise: true` with an odd number of objectives (time_window_tester.f90:251-254), which the whitelisted keywords cannot express (no array-length parity).",
+          "$comment": "The time-window test driver (tests/unit/objectives/time_window_tester.f90:110-113,119) aborts for a steady run and for an empty objective list. It also aborts for `pairwise: true` with an odd number of objectives (time_window_tester.f90:189-191), which the whitelisted keywords cannot express (no array-length parity).",
           "if": {
             "required": [
               "optimization"
@@ -888,7 +888,7 @@
           }
         },
         {
-          "$comment": "time_window_tester.f90:199-202 aborts after the first run unless the fluid is frozen, and the only writers of fluid%freeze are the reset from case.fluid.freeze_flow (neko_ext.f90:267-270) and the steady simcomp (steady_simcomp.f90:283), which the schema does not allow in an unsteady run.",
+          "$comment": "The time-window tester no longer reads `require_steady_state`: the abort after the first run unless the fluid was frozen is gone, and its only abort after the runs is now for objective values that moved (time_window_tester.f90:206-208). This rule is kept for case files that still set the key. The only writers of fluid%freeze are the reset from case.fluid.freeze_flow (neko_ext.f90:263-268) and the steady simcomp (steady_simcomp.f90:283), which the schema does not allow in an unsteady run.",
           "if": {
             "required": [
               "optimization"

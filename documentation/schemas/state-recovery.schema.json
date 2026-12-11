@@ -25,7 +25,7 @@
         },
         "n_memory": {
           "description": "Checkpoints kept in memory; at least 1. Default 10.",
-          "$comment": "checkpoint_linear.f90:68: 0 divides by zero on the first save; checkpoint.f90:426: a negative value allocates no slots and fails later.",
+          "$comment": "checkpoint_linear.f90:68: 0 divides by zero on the first save; checkpoint.f90:285: a negative value allocates no slots and fails later.",
           "$ref": "urn:neko:schema:common#/$defs/positiveIntegerOrRef"
         },
         "path": {
@@ -51,7 +51,7 @@
         },
         "extra_fields": {
           "description": "Names of further registered fields to checkpoint. They must exist when the simulation is initialised, which excludes the design fields (`design_indicator`, `brinkman_amplitude`, `sensitivity`) and the mapping fields (`<type>_mapping`, `<type>_mapping_2`, ...), registered only after the lookup.",
-          "$comment": "checkpoint.f90:161-166 looks every name up in the registry inside sim%init (simulation.f90:299-301), before the drivers create the design (topopt.f90:90,97); design_brinkman.f90:365-367 and mapping.f90:176-184 register those fields. A name that no startup routine registers aborts with 'Field ... could not be found in the registry' (neko src/registries/registry.f90:562); that cannot be checked here, except for these fixed names.",
+          "$comment": "checkpoint.f90:161-166 looks every name up in the registry inside sim%init (simulation.f90:309-311), before the drivers create the design (topopt.f90:90,97); design_brinkman.f90:385-387 and mapping.f90:176-184 register those fields. A name that no startup routine registers aborts with 'Field ... could not be found in the registry' (neko src/registries/registry.f90:562); that cannot be checked here, except for these fixed names.",
           "type": "array",
           "items": {
             "$ref": "urn:neko:schema:common#/$defs/nonEmptyString",
