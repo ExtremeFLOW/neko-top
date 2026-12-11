@@ -1,0 +1,500 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:mapping",
+  "$defs": {
+    "linearMapping": {
+      "$comment": "sources/mapping_functions/linear_mapping.f90:80-81",
+      "description": "Linear map between `f_min` and `f_max`.",
+      "type": "object",
+      "required": [
+        "type",
+        "f_max"
+      ],
+      "properties": {
+        "type": {
+          "const": "linear"
+        },
+        "f_min": {
+          "description": "Lower bound of the mapped range. Default 0.0.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "f_max": {
+          "description": "Upper bound of the mapped range (required). A real, or an array of reals that the continuation scheduler steps through.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationReal"
+        },
+        "f_max_iterations": {
+          "description": "Iterations per step of the `f_max` array. Read only when `f_max` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "`f_max_iterations` is read only when `f_max` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "f_max"
+            ],
+            "properties": {
+              "f_max": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "f_max_iterations": false
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "SIMPMapping": {
+      "$comment": "sources/mapping_functions/SIMP_mapping.f90:86-89",
+      "description": "SIMP interpolation.",
+      "type": "object",
+      "required": [
+        "type",
+        "f_max"
+      ],
+      "properties": {
+        "type": {
+          "const": "SIMP"
+        },
+        "f_min": {
+          "description": "Lower bound of the mapped range. Default 0.0.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "f_max": {
+          "description": "Upper bound of the mapped range (required). A real, or an array of reals that the continuation scheduler steps through.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationReal"
+        },
+        "f_max_iterations": {
+          "description": "Iterations per step of the `f_max` array. Read only when `f_max` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        },
+        "p": {
+          "description": "SIMP penalisation exponent. Default 1.0. A real, or an array of reals that the continuation scheduler steps through.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationReal"
+        },
+        "p_iterations": {
+          "description": "Iterations per step of the `p` array. Read only when `p` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "`f_max_iterations` is read only when `f_max` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "f_max"
+            ],
+            "properties": {
+              "f_max": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "f_max_iterations": false
+            }
+          }
+        },
+        {
+          "$comment": "`p_iterations` is read only when `p` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "p"
+            ],
+            "properties": {
+              "p": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "p_iterations": false
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "RAMPMapping": {
+      "$comment": "RAMP_mapping.f90:106-107 aborts when the key `convex_up` is present (any value), so it is not a property here.",
+      "description": "RAMP interpolation. The key `convex_up` is not listed: any occurrence of it aborts.",
+      "type": "object",
+      "required": [
+        "type",
+        "f_max"
+      ],
+      "properties": {
+        "type": {
+          "const": "RAMP"
+        },
+        "f_min": {
+          "description": "Lower bound of the mapped range. Default 0.0.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "f_max": {
+          "description": "Upper bound of the mapped range (required). A real, or an array of reals that the continuation scheduler steps through.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationReal"
+        },
+        "f_max_iterations": {
+          "description": "Iterations per step of the `f_max` array. Read only when `f_max` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        },
+        "q": {
+          "description": "RAMP penalisation parameter. Default 1.0. A real, or an array of reals that the continuation scheduler steps through.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationReal"
+        },
+        "q_iterations": {
+          "description": "Iterations per step of the `q` array. Read only when `q` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "`f_max_iterations` is read only when `f_max` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "f_max"
+            ],
+            "properties": {
+              "f_max": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "f_max_iterations": false
+            }
+          }
+        },
+        {
+          "$comment": "`q_iterations` is read only when `q` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "q"
+            ],
+            "properties": {
+              "q": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "q_iterations": false
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "BorrvallPeterssonMapping": {
+      "$comment": "sources/mapping_functions/Borrvall_Petersson_mapping.f90:114-117",
+      "description": "Borrvall-Petersson interpolation.",
+      "type": "object",
+      "required": [
+        "type",
+        "f_max"
+      ],
+      "properties": {
+        "type": {
+          "const": "Borrvall_Petersson"
+        },
+        "f_min": {
+          "description": "Lower bound of the mapped range. Default 0.0.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "f_max": {
+          "description": "Upper bound of the mapped range (required). A real, or an array of reals that the continuation scheduler steps through.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationReal"
+        },
+        "f_max_iterations": {
+          "description": "Iterations per step of the `f_max` array. Read only when `f_max` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        },
+        "q": {
+          "description": "Borrvall-Petersson penalisation parameter. Default 1.0. A real, or an array of reals that the continuation scheduler steps through.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationReal"
+        },
+        "q_iterations": {
+          "description": "Iterations per step of the `q` array. Read only when `q` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "`f_max_iterations` is read only when `f_max` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "f_max"
+            ],
+            "properties": {
+              "f_max": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "f_max_iterations": false
+            }
+          }
+        },
+        {
+          "$comment": "`q_iterations` is read only when `q` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "q"
+            ],
+            "properties": {
+              "q": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "q_iterations": false
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "heavisideMapping": {
+      "$comment": "heaviside_mapping.f90:94-96 reads eta, beta; :112 aborts for an initial beta <= 0 (only the first element of an array is checked there; a later 0.0 aborts when the continuation reaches it, heaviside_mapping.f90:162-164, and is rejected by the schema), :116 aborts for eta outside [0, 1]. mapping_fctry.f90 accepts both type names. The first element of an array beta is the initial value (continuation_scheduler.f90:176-178), so [-1.0, 2.0] aborts at heaviside_mapping.f90:111-112 like a scalar beta <= 0; this cannot be expressed here, because the whitelisted keywords have no prefixItems and `exclusiveMinimum: 0` on every element would also reject a later negative element, which runs as its absolute value.",
+      "description": "Smoothed Heaviside projection; `heaviside_projection` is an alias of `heaviside_mapping`.",
+      "type": "object",
+      "required": [
+        "type",
+        "beta"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "heaviside_mapping",
+            "heaviside_projection"
+          ]
+        },
+        "eta": {
+          "description": "Projection threshold, in [0, 1]. Default 0.5.",
+          "oneOf": [
+            {
+              "type": "number",
+              "x-neko-real": true,
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "$ref": "urn:neko:schema:common#/$defs/constRef"
+            }
+          ]
+        },
+        "beta": {
+          "description": "Projection sharpness (required). The first value must be > 0 (a first array element <= 0 aborts, but the schema cannot check the first element alone), and no later value may be 0.0. A real, or an array of reals that the continuation scheduler steps through.",
+          "oneOf": [
+            {
+              "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+            },
+            {
+              "$comment": "A later element of 0.0 sets beta to 0.0 at the continuation step, where the forward map divides by tanh(0) + tanh(0) and aborts (continuation_scheduler.f90:346-349, heaviside_mapping.f90:162-164, :195-196). A negative element gives the same map as its absolute value, so it is accepted.",
+              "$ref": "urn:neko:schema:common#/$defs/numberArray",
+              "items": {
+                "not": {
+                  "const": 0
+                }
+              }
+            },
+            {
+              "$ref": "urn:neko:schema:common#/$defs/constRef"
+            }
+          ]
+        },
+        "beta_iterations": {
+          "description": "Iterations per step of the `beta` array. Read only when `beta` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "`beta_iterations` is read only when `beta` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "beta"
+            ],
+            "properties": {
+              "beta": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "beta_iterations": false
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "PDEFilterMapping": {
+      "$comment": "sources/mapping_functions/PDE_filter_mapping.f90:146-152",
+      "description": "Helmholtz-type PDE filter.",
+      "type": "object",
+      "required": [
+        "type",
+        "r"
+      ],
+      "properties": {
+        "type": {
+          "const": "PDE_filter"
+        },
+        "r": {
+          "description": "Filter radius (required). A real, or an array of reals that the continuation scheduler steps through.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationReal"
+        },
+        "r_iterations": {
+          "description": "Iterations per step of the `r` array. Read only when `r` is an array or a constants name; defaults to `optimization.solver.continuation_iterations`. A value <= 0 is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:180-181,346), so it does not disable the schedule.",
+          "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+        },
+        "tol": {
+          "description": "Tolerance of the filter solve. Default 1.0e-10. Above 0 with `strict_convergence`.",
+          "$comment": "Every Krylov exit test is `rnorm < abs_tol` (neko src/krylov/bcknd/cpu/cg.f90:189,255,267), so a tolerance <= 0 is never met by a non-zero residual: the solve runs max_iter iterations and reports 'did not converge'. That only aborts with strict_convergence (PDE_filter_mapping.f90:346-348,367,482-490), which is where the rule is (allOf below); otherwise the run continues.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "max_iter": {
+          "description": "Maximum iterations of the filter solve. Default 200. At least 2 with `strict_convergence`.",
+          "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+        },
+        "solver": {
+          "description": "Krylov solver of the filter. Default `cg`.",
+          "$comment": "The coupled solvers abort: coupled_cg, and fused_coupled_cg on a device build, are accepted by the factory and then abort on the first single-field solve (neko src/krylov/bcknd/cpu/cg_coupled.f90:178, via PDE_filter_mapping.f90:346-348); fused_coupled_cg on a CPU build and coupled_bicgstab on a device build abort inside the factory (krylov_fctry.f90:178,209), and coupled_bicgstab on CPU aborts in its single-field solve (bicgstab_coupled.f90:163). `fused_cg` aborts on a CPU build only (krylov_fctry.f90:168), so it is accepted here.",
+          "$ref": "urn:neko:schema:common#/$defs/nonEmptyString",
+          "not": {
+            "enum": [
+              "coupled_cg",
+              "fused_coupled_cg",
+              "coupled_bicgstab"
+            ]
+          }
+        },
+        "preconditioner": {
+          "description": "Preconditioner of the filter solve. Default `jacobi`.",
+          "$comment": "filter_precon_factory initialises the Jacobi and identity preconditioners only and aborts for any other type (PDE_filter_mapping.f90:520-534), `hsmg` and `phmg` included. Neko's hsmg coarse grid has the same limitation (neko src/krylov/pc_hsmg.f90:361-371), hence the shared def.",
+          "$ref": "urn:neko:schema:common#/$defs/coarseGridPreconditionerType"
+        },
+        "strict_convergence": {
+          "description": "Abort if a filter solve does not converge. Default false. Not combinable with `solver` `cheby`, which is never reported as converged, nor with `max_iter` 1 or a `tol` <= 0.",
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "`r_iterations` is read only when `r` is an array or a constants name (which may name a vector) (sources/continuation/continuation_scheduler.f90:179-181).",
+          "if": {
+            "required": [
+              "r"
+            ],
+            "properties": {
+              "r": {
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "r_iterations": false
+            }
+          }
+        },
+        {
+          "$comment": "krylov_is_converged returns false whenever iter >= max_iter (neko src/krylov/krylov.f90:464). cheby_solve always completes its loop and passes iter = max_iter + 1 (neko src/krylov/bcknd/cpu/cheby.f90:283,314), so a Chebyshev solve is never converged; with max_iter 1, cg and gmres end at iter >= 1 as well (only the zero right-hand side returns early, cg.f90:189-190). With strict_convergence the first filter application therefore aborts (PDE_filter_mapping.f90:367,469,482-490). Without it the run continues and only logs 'did not converge', so max_iter 1 and cheby stay accepted there. A `tol` <= 0 is never met either (see `tol`), so it aborts the same way.",
+          "if": {
+            "required": [
+              "strict_convergence"
+            ],
+            "properties": {
+              "strict_convergence": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "solver": {
+                "not": {
+                  "const": "cheby"
+                }
+              },
+              "max_iter": {
+                "minimum": 2
+              },
+              "tol": {
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "mapping": {
+      "description": "One entry of a mapping cascade, discriminated by `type` (the cases of mapping_factory).",
+      "$comment": "Factory: sources/mapping_functions/mapping_fctry.f90:68-84 (no fallback: unknown types abort).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/linearMapping"
+        },
+        {
+          "$ref": "#/$defs/SIMPMapping"
+        },
+        {
+          "$ref": "#/$defs/RAMPMapping"
+        },
+        {
+          "$ref": "#/$defs/BorrvallPeterssonMapping"
+        },
+        {
+          "$ref": "#/$defs/heavisideMapping"
+        },
+        {
+          "$ref": "#/$defs/PDEFilterMapping"
+        }
+      ]
+    }
+  }
+}

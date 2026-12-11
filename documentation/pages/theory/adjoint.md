@@ -139,7 +139,7 @@ integrated on the over-integration (Gauss-Legendre) points when
 choice would make the computed sensitivity something other than the gradient of
 the objective, so there is no separate switch for this term: the key
 `case.adjoint_scalar.dealias_coupling_term`, which used to provide one, has been
-removed, and a case file that still sets it is rejected. With
+removed: the code ignores it, and the case-file schema rejects it. With
 dealiasing on, the coupling term uses the adjoint fluid's own over-integration
 points, \f$\lfloor 3(N+2)/2 \rfloor\f$ per direction for polynomial order
 \f$N\f$, and ignores `case.numerics.dealiased_polynomial_order`; it is the
@@ -191,6 +191,12 @@ additional coupling terms
     + \frac{1}{Re} \int_\Omega \nabla \mathbf{v} \cdot \nabla \mathbf{u}^\dagger
     + \int_\Omega \mathbf{v} \cdot \mathbf{f}^\dagger.
 \f]
+
+\warning The case file currently supports a single scalar with its adjoint
+(`case.scalar` and `case.adjoint_scalar`). The array form `case.adjoint_scalars`
+is read, but any non-empty array stops the run after the whole initialisation,
+because the coupling term is not implemented for multiple scalars. See
+\ref adjoint_case_keys.
 
 \note If a given \f$\phi_i(\mathbf{x},t)\f$ is not contained in the
 objective, there will be no resulting forcing to drive the adjoint scalar

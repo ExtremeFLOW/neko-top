@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:simcomps:steady",
+  "$defs": {
+    "keys": {
+      "description": "Keys of the `steady` simulation component.",
+      "$comment": "sources/simulation_components/steady_simcomp.f90:126-129 `name` is never read and this%name is never set, so two `steady` components always collide on Neko's name-uniqueness check (neko src/simulation_components/simcomp_executor.f90:273-283) at the first step, whatever `name` the entries carry; at most one `steady` entry per case cannot be written with the whitelisted keywords (no contains).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "steady"
+        },
+        "tol": {
+          "description": "Convergence tolerance: the maximum over u, v, w, p (and the scalar) of ||f_new - f_old||_L2 / (dt * domain volume) must not exceed it. Default 1.0e-6.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "log_frequency": {
+          "description": "Steps between log lines; any integer but 0 (a negative value logs like its absolute value). Default 50.",
+          "$comment": "steady_simcomp.f90:128 reads it with json_get_or_default and :276, :335 only use mod(tstep, log_frequency) == 0, so 0 divides by zero and nothing else aborts.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "not": {
+                "const": 0
+              }
+            },
+            {
+              "$ref": "urn:neko:schema:common#/$defs/constRef"
+            }
+          ]
+        },
+        "scalar_coupled": {
+          "description": "Include the scalar in the convergence test. Default false.",
+          "type": "boolean"
+        }
+      }
+    },
+    "simulationComponent": {
+      "allOf": [
+        {
+          "$ref": "urn:neko:schema:simulation-components#/$defs/simcompBase"
+        },
+        {
+          "$ref": "#/$defs/keys"
+        }
+      ]
+    }
+  }
+}

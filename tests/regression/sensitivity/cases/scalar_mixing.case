@@ -461,10 +461,6 @@
         "fd_test_perturbations": [
             3.0e-1, 1.0e-1, 3.0e-2, 1.0e-2
         ],
-        "domain": {
-            "type": "point_zone",
-            "zone_name": "optimization_domain"
-        },
         "design": {
             "type": "brinkman",
             "mapping": [

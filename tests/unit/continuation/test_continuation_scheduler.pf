@@ -1,0 +1,333 @@
+!> Unit tests for a continuation parameter given as the name of a constant.
+!!
+!! A case file may give a continuation parameter, such as the penalty of a
+!! mapping, as the name of an entry of `case.constants` instead of a value.
+!! The constants live in `neko_const_registry`, which the tests fill here as
+!! Neko's case initialisation would:
+!!
+!!   1. A real constant is used as the scalar form: its value is returned and
+!!      nothing is registered for continuation.
+!!   2. A vector constant is used as the array form: its first value is
+!!      returned and all of them are registered. `<name>_iterations` may name
+!!      an integer constant in turn.
+!!   3. An integer constant, or a name no constant has, raises an error,
+!!      each its own.
+!!   4. With a default value, as every mapping and objective passes, a name
+!!      takes the value of its constant all the same, and the default is
+!!      used only for a missing parameter.
+!!
+!! An error is redirected to a pFUnit exception, so that it can be caught.
+!! Neko writes the message of an error to the error unit and does not pass
+!! it on, so the tests connect that unit to a file while the scheduler reads.
+module test_continuation_scheduler
+  use mpi
+  use pfunit
+  use funit, only: throw, catch, SourceLocation
+  use num_types, only: rp
+  use json_module, only: json_file
+  use registry, only: neko_const_registry
+  use vector, only: vector_t
+  use continuation_scheduler, only: continuation_scheduler_t
+  use neko_config, only: NEKO_BCKND_DEVICE
+  use device, only: device_init, device_finalize
+  use utils, only: throw_error, default_throw_error
+  use, intrinsic :: iso_fortran_env, only: error_unit
+  implicit none
+
+  !> The file the error unit is connected to while the scheduler reads.
+  character(len=*), parameter :: error_file = 'continuation_errors.txt'
+
+  @TestCase
+  type, extends(MPITestCase) :: continuation_scheduler_tc
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type continuation_scheduler_tc
+
+contains
+
+  subroutine setUp(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    type(vector_t), pointer :: vec
+
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       call device_init
+    end if
+    call neko_const_registry%free()
+    call neko_const_registry%init()
+
+    call neko_const_registry%add_real_scalar(3.0_rp, 'penalty')
+    call neko_const_registry%add_integer_scalar(2, 'steps')
+    call neko_const_registry%add_vector(3, 'penalties')
+    vec => neko_const_registry%get_vector('penalties')
+    vec%x = [1.0_rp, 2.0_rp, 4.0_rp]
+  end subroutine setUp
+
+  subroutine tearDown(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
+    call neko_const_registry%free()
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       call device_finalize
+    end if
+  end subroutine tearDown
+
+  !> Raise a pFUnit exception in place of stopping, so that a test can catch
+  !! the error raised by the scheduler.
+  !! @param filename The file that raised the error.
+  !! @param line_number The line that raised the error.
+  !! @param message The error message, if any.
+  subroutine throw_to_pfunit(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    call throw('neko_error was called', SourceLocation(filename, line_number))
+
+  end subroutine throw_to_pfunit
+
+  !> Read the parameter `p` from a JSON string, catching any error.
+  !! @param json_string The JSON holding `p`.
+  !! @param sched The scheduler, initialised here.
+  !! @param target The variable `p` may be registered for.
+  !! @param value The value read.
+  !! @param raised Whether an error was raised.
+  !! @param message What was written to the error unit meanwhile.
+  !! @param default_value The default value to pass, if any.
+  subroutine read_p(json_string, sched, target, value, raised, message, &
+       default_value)
+    character(len=*), intent(in) :: json_string
+    type(continuation_scheduler_t), intent(inout) :: sched
+    real(kind=rp), target, intent(inout) :: target
+    real(kind=rp), intent(out) :: value
+    logical, intent(out) :: raised
+    character(len=:), allocatable, intent(out) :: message
+    real(kind=rp), intent(in), optional :: default_value
+    type(json_file) :: json
+    character(len=1024) :: line
+    integer :: unit, ios
+
+    call json%initialize()
+    call json%load_from_string(json_string)
+    call sched%init(json)
+
+    value = -1.0_rp
+    open(unit = error_unit, file = error_file, status = 'replace', &
+         action = 'write')
+    throw_error => throw_to_pfunit
+    call sched%json_get_or_register(json, 'p', target, value, default_value)
+    raised = catch()
+    throw_error => default_throw_error
+    close(error_unit)
+    ! Reconnect the error unit to the standard error. Appending keeps what a
+    ! file there holds; a pipe cannot be positioned, and needs no position.
+    open(unit = error_unit, file = '/dev/stderr', action = 'write', &
+         position = 'append', iostat = ios)
+    if (ios .ne. 0) then
+       open(unit = error_unit, file = '/dev/stderr', action = 'write')
+    end if
+
+    message = ''
+    open(newunit = unit, file = error_file, action = 'read')
+    do
+       read(unit, '(A)', iostat = ios) line
+       if (ios .ne. 0) exit
+       message = message // trim(line)
+    end do
+    close(unit, status = 'delete')
+
+    call json%destroy()
+  end subroutine read_p
+
+  !> Read the schedule of the first parameter of a scheduler from the values
+  !! it takes over the iterations, as the scheduler keeps the schedule itself
+  !! private. Consecutive equal values are taken as one step, so the schedule
+  !! must not repeat a value. The values are left as they are unless there
+  !! are as many as they hold.
+  !! @param sched The scheduler.
+  !! @param values The values the parameter steps through.
+  !! @param iterations The iterations of its first value.
+  subroutine schedule_of(sched, values, iterations)
+    type(continuation_scheduler_t), intent(inout) :: sched
+    real(kind=rp), intent(inout) :: values(:)
+    integer, intent(inout) :: iterations
+    !> More iterations than the schedules of these tests take.
+    integer, parameter :: n_samples = 16
+    real(kind=rp) :: samples(n_samples)
+    real(kind=rp), allocatable :: steps(:)
+    integer :: k
+
+    do k = 1, n_samples
+       call sched%update(k)
+       samples(k) = sched%get_value(1)
+    end do
+
+    steps = [samples(1)]
+    iterations = n_samples
+    do k = 2, n_samples
+       if (samples(k) .ne. samples(k - 1)) then
+          if (size(steps) .eq. 1) iterations = k - 1
+          steps = [steps, samples(k)]
+       end if
+    end do
+    if (size(steps) .eq. size(values)) values = steps
+  end subroutine schedule_of
+
+  @test(npes=[1])
+  subroutine test_real_constant_is_a_scalar(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    type(continuation_scheduler_t) :: sched
+    real(kind=rp), target :: target
+    real(kind=rp) :: value
+    logical :: raised
+    character(len=:), allocatable :: message
+    integer :: n_params
+
+    call read_p('{"p": "penalty"}', sched, target, value, raised, message)
+    n_params = sched%get_n_params()
+    call sched%free()
+
+    @assertFalse(raised, 'A real constant raised an error')
+    @assertEqual(3.0_rp, value, 'Value of the real constant')
+    @assertEqual(0, n_params, 'A real constant was registered')
+  end subroutine test_real_constant_is_a_scalar
+
+  @test(npes=[1])
+  subroutine test_vector_constant_is_an_array(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    type(continuation_scheduler_t) :: sched
+    real(kind=rp), target :: target
+    real(kind=rp) :: value, values(3), after(3)
+    logical :: raised
+    character(len=:), allocatable :: message
+    integer :: n_params, iterations
+
+    call read_p('{"p": "penalties", "p_iterations": "steps"}', sched, &
+         target, value, raised, message)
+    n_params = sched%get_n_params()
+    values = -1.0_rp
+    iterations = -1
+    if (n_params .eq. 1) call schedule_of(sched, values, iterations)
+    ! Two iterations per value: iterations 2, 3 and 5 take values 1, 2, 4.
+    call sched%update(2)
+    after(1) = target
+    call sched%update(3)
+    after(2) = target
+    call sched%update(5)
+    after(3) = target
+    call sched%deregister(target)
+    call sched%free()
+
+    @assertFalse(raised, 'A vector constant raised an error')
+    @assertEqual(1.0_rp, value, 'First value of the vector constant')
+    @assertEqual(1, n_params, 'Parameters registered')
+    @assertEqual([1.0_rp, 2.0_rp, 4.0_rp], values, 'Values registered')
+    @assertEqual(2, iterations, 'Iterations per value, from a constant')
+    @assertEqual([1.0_rp, 2.0_rp, 4.0_rp], after, 'Values stepped through')
+  end subroutine test_vector_constant_is_an_array
+
+  @test(npes=[1])
+  subroutine test_integer_constant_raises(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    type(continuation_scheduler_t) :: sched
+    real(kind=rp), target :: target
+    real(kind=rp) :: value
+    logical :: raised
+    character(len=:), allocatable :: message
+    character(len=:), allocatable :: expected
+
+    call read_p('{"p": "steps"}', sched, target, value, raised, message)
+    call sched%free()
+
+    @assertTrue(raised, 'An integer constant raised no error')
+    expected = "the constant 'steps' is an integer"
+    @assertTrue(index(message, expected) > 0, message)
+  end subroutine test_integer_constant_raises
+
+  @test(npes=[1])
+  subroutine test_missing_constant_raises(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    type(continuation_scheduler_t) :: sched
+    real(kind=rp), target :: target
+    real(kind=rp) :: value
+    logical :: raised
+    character(len=:), allocatable :: message
+    character(len=:), allocatable :: expected
+
+    call read_p('{"p": "no_such_constant"}', sched, target, value, raised, &
+         message)
+    call sched%free()
+
+    @assertTrue(raised, 'A missing constant raised no error')
+    expected = "no real or vector constant 'no_such_constant'"
+    @assertTrue(index(message, expected) > 0, message)
+  end subroutine test_missing_constant_raises
+
+  @test(npes=[1])
+  subroutine test_default_real_constant(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    type(continuation_scheduler_t) :: sched
+    real(kind=rp), target :: target
+    real(kind=rp) :: value
+    logical :: raised
+    character(len=:), allocatable :: message
+    integer :: n_params
+
+    call read_p('{"p": "penalty"}', sched, target, value, raised, message, &
+         default_value = 7.0_rp)
+    n_params = sched%get_n_params()
+    call sched%free()
+
+    @assertFalse(raised, 'A real constant raised an error')
+    @assertEqual(3.0_rp, value, 'Value of the real constant, not the default')
+    @assertEqual(0, n_params, 'A real constant was registered')
+  end subroutine test_default_real_constant
+
+  @test(npes=[1])
+  subroutine test_default_vector_constant(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    type(continuation_scheduler_t) :: sched
+    real(kind=rp), target :: target
+    real(kind=rp) :: value, values(3)
+    logical :: raised
+    character(len=:), allocatable :: message
+    integer :: n_params, iterations
+
+    call read_p('{"p": "penalties", "p_iterations": "steps"}', sched, &
+         target, value, raised, message, default_value = 7.0_rp)
+    n_params = sched%get_n_params()
+    values = -1.0_rp
+    iterations = -1
+    if (n_params .eq. 1) call schedule_of(sched, values, iterations)
+    call sched%deregister(target)
+    call sched%free()
+
+    @assertFalse(raised, 'A vector constant raised an error')
+    @assertEqual(1.0_rp, value, 'First value of the vector, not the default')
+    @assertEqual(1, n_params, 'Parameters registered')
+    @assertEqual([1.0_rp, 2.0_rp, 4.0_rp], values, 'Values registered')
+    @assertEqual(2, iterations, 'Iterations per value, from a constant')
+  end subroutine test_default_vector_constant
+
+  @test(npes=[1])
+  subroutine test_default_missing_parameter(this)
+    class(continuation_scheduler_tc), intent(inout) :: this
+    type(continuation_scheduler_t) :: sched
+    real(kind=rp), target :: target
+    real(kind=rp) :: value
+    logical :: raised
+    character(len=:), allocatable :: message
+    integer :: n_params
+
+    call read_p('{"q": "penalty"}', sched, target, value, raised, message, &
+         default_value = 7.0_rp)
+    n_params = sched%get_n_params()
+    call sched%free()
+
+    @assertFalse(raised, 'A missing parameter with a default raised an error')
+    @assertEqual(7.0_rp, value, 'The default of a missing parameter')
+    @assertEqual(0, n_params, 'A missing parameter was registered')
+  end subroutine test_default_missing_parameter
+
+end module test_continuation_scheduler

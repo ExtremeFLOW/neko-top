@@ -1,0 +1,466 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:optimizer",
+  "$defs": {
+    "maxIterations": {
+      "description": "Optimiser iterations; 0 evaluates only the initial design. Default 100.",
+      "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+    },
+    "enableOutput": {
+      "description": "Write optimiser output. Default true. With false the optimiser skips `optimization_data.csv` and the per-iteration forward and adjoint field output; the design and sensitivity files are always written (mma_optimizer.f90:138-139,197-208,259-266; optimizer.f90:586,587).",
+      "type": "boolean"
+    },
+    "maxRuntime": {
+      "description": "Wall-clock limit as `S`, `M:S`, `H:M:S` or `D-H:M:S`; empty disables it. Default empty. The seconds-only form may be a Fortran list-directed real with a non-negative exponent (`1e3`, `5.`, `+5`, `3.6e+3`), and blanks around the string are allowed. A negative exponent (`1e-3`) aborts, because any `-` is read as the days separator. In the `M:S`, `H:M:S` and `D-H:M:S` forms the fields are plain digits here; the code also accepts list-directed forms there (`1:3e1`, `1:.5`, `+1:00:00`), which this schema does not. A duration of 0 s (`0`, `0:00`) is accepted, but the optimiser then stops after its first iteration, because the runtime-checkpoint lookup only treats a limit above 0 as enabled (optimizer.f90:349,695-711).",
+      "$comment": "optimizer.f90:443-444 calls read_duration, which trims the string and does a list-directed read of the seconds (neko src/common/utils.f90:598,662); the empty string returns early (utils.f90:499). Neko's `job_timelimit` pattern, which uses the same parser, is stricter; it is not referenced because the property path is not a $defs entry and the pattern has no empty alternative. The exponent has no `-` for the reason given above: neko src/common/utils.f90:607-612 reports 'Bad format' for `1e-3`, and optimizer.f90:444 passes no ierr, so it aborts.",
+      "type": "string",
+      "pattern": "^ *(?:$|(?:[+]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eEdD][+]?[0-9]+)?) *$|[0-9]+:(?:[0-5]?[0-9](?:\\.[0-9]*)?) *$|[0-9]+:[0-5]?[0-9]:(?:[0-5]?[0-9](?:\\.[0-9]*)?) *$|[0-9]+-(?:[01]?[0-9]|2[0-3]):[0-5]?[0-9]:(?:[0-5]?[0-9](?:\\.[0-9]*)?) *$)"
+    },
+    "stopDesignChange": {
+      "description": "Stop when the design change falls below this. Default machine epsilon.",
+      "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+    },
+    "restartFile": {
+      "description": "Optimiser checkpoint to restart from; the file must exist and end in `h5`, `hdf5` or `hf5`. Default none, but an empty value does not mean a fresh start when checkpoints of an earlier run are present: the optimiser then restarts from `<checkpoint.path>/optimizer_rt_checkpoint.h5` (only if `max_runtime` is set) or from the newest `<checkpoint.path>/<checkpoint.base>_NNNNN.h5` with NNNNN up to `max_iterations`, even when `checkpoint.interval` is <= 0 (optimizer.f90:349-382).",
+      "$comment": "optimizer.f90:1030-1050. The name is held in a deferred-length allocatable string (optimizer.f90:87), read at optimizer.f90:448-450, so the code imposes no length limit. The `maxLength` and the ASCII pattern are kept from the earlier fixed-length variable.",
+      "type": "string",
+      "pattern": "^$|\\.(h5|hdf5|hf5)$",
+      "maxLength": 256,
+      "allOf": [
+        {
+          "$comment": "maxLength counts code points while the earlier fixed-length variable counted bytes, so non-ASCII names are not accepted (a 133-code-point name is 263 bytes).",
+          "pattern": "^[\\x00-\\x7F]*$"
+        }
+      ]
+    },
+    "checkpoint": {
+      "description": "Optimiser checkpointing. Shared by every solver (optimizer.f90:452-467).",
+      "$comment": "path and base are stored in deferred-length allocatable strings (optimizer.f90:91-92) and the file name `path + '/' + base + '_NNNNN.h5'` is built by concatenation (optimizer.f90:887-895), so the code imposes no limit on their lengths, in a fresh run too (init_base builds a name to look for earlier checkpoints, :367-382). The `maxLength` and ASCII keywords below, and the length bounds between the default of the absent key and the other, date from the earlier fixed-length buffers; they are kept unchanged.",
+      "type": "object",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "path"
+            ],
+            "not": {
+              "required": [
+                "base"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "if": {
+                  "pattern": "/$"
+                },
+                "then": {
+                  "maxLength": 227
+                },
+                "else": {
+                  "maxLength": 226
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "base"
+            ],
+            "not": {
+              "required": [
+                "path"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "base": {
+                "maxLength": 233
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "path": {
+          "description": "Directory, ASCII. Default `./checkpoints/`. The code imposes no length limit (see the `$comment` of `checkpoint`).",
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[\\x00-\\x7F]*$"
+        },
+        "base": {
+          "description": "File name base, ASCII. Default `optimizer_checkpoint`. The code imposes no length limit (see the `$comment` of `checkpoint`).",
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[\\x00-\\x7F]*$"
+        },
+        "format": {
+          "description": "`h5`, `hdf5`, `hf5` or `hdf`. Default `hdf5`.",
+          "$comment": "optimizer.f90:879-885",
+          "enum": [
+            "h5",
+            "hdf5",
+            "hf5",
+            "hdf"
+          ]
+        },
+        "interval": {
+          "description": "Iterations between checkpoints; values <= 0 disable them. Default -1.",
+          "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+        },
+        "overwrite": {
+          "description": "Overwrite an existing checkpoint file (otherwise the run aborts). Default false.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "continuationIterations": {
+      "description": "Default iterations per step of every continuation array. Default 1. A value <= 0 (without a per-key value) is accepted here, but the code no longer guards it: `continuation_parameter_update` divides by the iteration count (continuation_scheduler.f90:94-97,180-181,346), so it does not disable the schedule.",
+      "$ref": "urn:neko-top:schema:common#/$defs/continuationIterations"
+    },
+    "mmaSolver": {
+      "description": "Method of moving asymptotes.",
+      "$comment": "sources/optimizer/mma_optimizer.f90:132-137, sources/mma/mma.f90:286-313,554-560",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "mma"
+        },
+        "tolerance": {
+          "description": "Convergence tolerance. Default 1.0e-3.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "mma": {
+          "type": "object",
+          "properties": {
+            "epsimin": {
+              "description": "Minimum subproblem tolerance; positive (mma.f90:550-552 aborts otherwise). Default 1.0e-9 * sqrt(m + n).",
+              "$comment": "mma.f90:550-552 checks only > 0.",
+              "$ref": "urn:neko:schema:common#/$defs/positiveNumberOrRef"
+            },
+            "max_iter": {
+              "description": "Subsolver iterations. Default 100.",
+              "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+            },
+            "asyinit": {
+              "description": "Initial asymptote distance. Default 0.2.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "asyincr": {
+              "description": "Asymptote increase factor. Default 1.05.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "asydecr": {
+              "description": "Asymptote decrease factor. Default 0.65.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "backend": {
+              "description": "`cpu` or `device`. Default `device` in a device build, `cpu` otherwise.",
+              "$comment": "mma.f90:544-547 aborts for other values; `device` aborts in a build without a device backend (device_mma_math.f90:763-765).",
+              "enum": [
+                "cpu",
+                "device"
+              ]
+            },
+            "subsolver": {
+              "description": "`dip` or `pdip`. Default `dip`.",
+              "$comment": "mma_cpu.f90:123 aborts for other values",
+              "enum": [
+                "dip",
+                "pdip"
+              ]
+            },
+            "bisection": {
+              "description": "Safeguard the dual Newton iteration of the `dip` subsolver by a bracket and bisection. Default false. Needs the subsolver `dip` (mma.f90:555-557 aborts otherwise) and at most one constraint (mma.f90:558-560; see the rule in `optimization`).",
+              "type": "boolean"
+            },
+            "xmin": {
+              "description": "Lower design bound. Default 0.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "xmax": {
+              "description": "Upper design bound. Default 1.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "a0": {
+              "description": "MMA constant a0. Default 1.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "a": {
+              "description": "MMA constant a. Default 0.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "c": {
+              "description": "MMA constant c, the cost of the artificial variable y. Default 1000.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "d": {
+              "description": "MMA constant d. Default 0.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "move_limit": {
+              "description": "Move limit. Values <= 0 disable it, and each update may use the whole `[xmin, xmax]` box (mma_cpu.f90:312-315, mma_device.f90:289-295). Default 0.2.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "scale": {
+              "description": "Scaling of the constraints. Default 1.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "auto_scale": {
+              "description": "Scale by the first constraint value. Default false.",
+              "type": "boolean"
+            }
+          },
+          "if": {
+            "required": [
+              "bisection"
+            ],
+            "properties": {
+              "bisection": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "subsolver": {
+                "const": "dip"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "max_iterations": {
+          "$ref": "#/$defs/maxIterations"
+        },
+        "enable_output": {
+          "$ref": "#/$defs/enableOutput"
+        },
+        "max_runtime": {
+          "$ref": "#/$defs/maxRuntime"
+        },
+        "stop_design_change": {
+          "$ref": "#/$defs/stopDesignChange"
+        },
+        "restart_file": {
+          "$ref": "#/$defs/restartFile"
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/checkpoint"
+        },
+        "continuation_iterations": {
+          "$ref": "#/$defs/continuationIterations"
+        }
+      },
+      "additionalProperties": false
+    },
+    "steepestDescentSolver": {
+      "description": "Steepest descent. It cannot handle constraints.",
+      "$comment": "sources/optimizer/steepest_descent_optimizer.f90:179-246. `tolerance` is read for mma only (mma_optimizer.f90:136-137). Constraints are rejected in the optimisation schema.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "steepest_descent"
+        },
+        "steepest_descent": {
+          "type": "object",
+          "properties": {
+            "xmin": {
+              "description": "Lower design bound. Default 0.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "xmax": {
+              "description": "Upper design bound; must exceed xmin (abort at steepest_descent_optimizer.f90:218). Default 1.0.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "step_length": {
+              "description": "Step length; positive. Default 1.0.",
+              "$ref": "urn:neko:schema:common#/$defs/positiveNumberOrRef"
+            },
+            "move_limit": {
+              "description": "Adaptive move limit.",
+              "type": "object",
+              "properties": {
+                "initial": {
+                  "description": "Initial move limit; not below `min`. Default 0.1.",
+                  "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+                },
+                "min": {
+                  "description": "Smallest move limit; positive. Default 0.001.",
+                  "$ref": "urn:neko:schema:common#/$defs/positiveNumberOrRef"
+                },
+                "max": {
+                  "description": "Largest move limit; not below `initial`. Default 0.1.",
+                  "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+                },
+                "decrease": {
+                  "description": "Decrease factor, in (0, 1]. Default 0.7.",
+                  "oneOf": [
+                    {
+                      "type": "number",
+                      "x-neko-real": true,
+                      "exclusiveMinimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "$ref": "urn:neko:schema:common#/$defs/constRef"
+                    }
+                  ]
+                },
+                "increase": {
+                  "description": "Increase factor, at least 1. Default 1.1.",
+                  "oneOf": [
+                    {
+                      "type": "number",
+                      "x-neko-real": true,
+                      "minimum": 1
+                    },
+                    {
+                      "$ref": "urn:neko:schema:common#/$defs/constRef"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "$comment": "steepest_descent_optimizer.f90:202-208,228-237 abort when initial < min or max < initial, with the defaults initial 0.1, min 0.001, max 0.1 for an absent key. A comparison of keys that are all given cannot be expressed.",
+                  "if": {
+                    "not": {
+                      "required": [
+                        "initial"
+                      ]
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "min": {
+                        "maximum": 0.1
+                      },
+                      "max": {
+                        "minimum": 0.1
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "not": {
+                      "required": [
+                        "max"
+                      ]
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "initial": {
+                        "maximum": 0.1
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "not": {
+                      "required": [
+                        "min"
+                      ]
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "initial": {
+                        "minimum": 0.001
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "$comment": "steepest_descent_optimizer.f90:194-199,216-219 abort when xmin >= xmax, with the defaults xmin 0.0 and xmax 1.0 for an absent key. A comparison of two given values cannot be expressed.",
+              "if": {
+                "not": {
+                  "required": [
+                    "xmax"
+                  ]
+                }
+              },
+              "then": {
+                "properties": {
+                  "xmin": {
+                    "exclusiveMaximum": 1.0
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "not": {
+                  "required": [
+                    "xmin"
+                  ]
+                }
+              },
+              "then": {
+                "properties": {
+                  "xmax": {
+                    "exclusiveMinimum": 0.0
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "max_iterations": {
+          "$ref": "#/$defs/maxIterations"
+        },
+        "enable_output": {
+          "$ref": "#/$defs/enableOutput"
+        },
+        "max_runtime": {
+          "$ref": "#/$defs/maxRuntime"
+        },
+        "stop_design_change": {
+          "$ref": "#/$defs/stopDesignChange"
+        },
+        "restart_file": {
+          "$ref": "#/$defs/restartFile"
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/checkpoint"
+        },
+        "continuation_iterations": {
+          "$ref": "#/$defs/continuationIterations"
+        }
+      },
+      "additionalProperties": false
+    },
+    "solver": {
+      "description": "`optimization.solver`, discriminated by `type`.",
+      "$comment": "Factory: sources/optimizer/optimizer_factory.f90:79-88 (no fallback).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/mmaSolver"
+        },
+        {
+          "$ref": "#/$defs/steepestDescentSolver"
+        }
+      ]
+    }
+  }
+}

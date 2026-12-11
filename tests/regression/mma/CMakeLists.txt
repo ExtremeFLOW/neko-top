@@ -16,6 +16,11 @@ set(CMAKE_Fortran_MODULE_DIRECTORY ${LOCAL_MOD_DIR} CACHE PATH
 # --------------------------------------------------------------------------- #
 # Build the single driver executable for regression
 
+# The cases are read by the driver of this directory, not by the topology
+# optimization drivers. DRIVER_TYPE says so in the way the examples do, which
+# is where scripts/python/validate_case_schema.py looks for it.
+set(DRIVER_TYPE "custom")
+
 add_executable(reg_mma_bin
     ${CMAKE_CURRENT_SOURCE_DIR}/driver.f90
     ${CMAKE_CURRENT_SOURCE_DIR}/example_problem.f90

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:state-recovery",
+  "$defs": {
+    "stateRecovery": {
+      "description": "`state_recovery`: how the forward state is recovered for the adjoint of an unsteady run.",
+      "$comment": "sources/state_recovery/state_recover_fctry.f90:54-75, sources/state_recovery/checkpoint/checkpoint.f90:153-162.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "`checkpoint`, or its alias `simulation_checkpoint`. Default `checkpoint`.",
+          "enum": [
+            "checkpoint",
+            "simulation_checkpoint"
+          ]
+        },
+        "algorithm": {
+          "description": "Checkpointing strategy; only the linear one exists. Default `linear`.",
+          "$comment": "checkpoint.f90:221",
+          "enum": [
+            "linear",
+            "LINEAR",
+            "Linear"
+          ]
+        },
+        "n_memory": {
+          "description": "Checkpoints kept in memory; at least 1. Default 10.",
+          "$comment": "checkpoint_linear.f90:68: 0 divides by zero on the first save; checkpoint.f90:285: a negative value allocates no slots and fails later.",
+          "$ref": "urn:neko:schema:common#/$defs/positiveIntegerOrRef"
+        },
+        "path": {
+          "description": "Directory of the checkpoint files. Default `checkpoints/`.",
+          "type": "string"
+        },
+        "filename": {
+          "description": "File name base. Default `checkpoint`.",
+          "$comment": "It is passed to Neko's chkp_output, where Neko's own case.checkpoint_filename is a non-empty string.",
+          "type": "string"
+        },
+        "format": {
+          "description": "`chkp` or `hdf5`. Default `chkp`.",
+          "enum": [
+            "chkp",
+            "hdf5"
+          ],
+          "$comment": "A deliberate copy of Neko's inline `case.checkpoint_format` enum (no $defs entry to reference): both go to chkp_output_t%init (checkpoint.f90:156-157, neko src/io/chkp_output.f90:69-74), where `hdf5` gives `.h5` and anything else `.chkp`, so another value would silently run as `chkp`; the enum rejects it."
+        },
+        "keep_checkpoints": {
+          "description": "Keep the files after the run. Default false.",
+          "type": "boolean"
+        },
+        "extra_fields": {
+          "description": "Names of further registered fields to checkpoint. They must exist when the simulation is initialised, which excludes the design fields (`design_indicator`, `brinkman_amplitude`, `sensitivity`) and the mapping fields (`<type>_mapping`, `<type>_mapping_2`, ...), registered only after the lookup.",
+          "$comment": "checkpoint.f90:161-166 looks every name up in the registry inside sim%init (simulation.f90:309-311), before the drivers create the design (topopt.f90:90,97); design_brinkman.f90:385-387 and mapping.f90:176-184 register those fields. A name that no startup routine registers aborts with 'Field ... could not be found in the registry' (neko src/registries/registry.f90:562); that cannot be checked here, except for these fixed names.",
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko:schema:common#/$defs/nonEmptyString",
+            "not": {
+              "pattern": "^(design_indicator|brinkman_amplitude|sensitivity|(linear|SIMP|RAMP|Borrvall_Petersson|heaviside|PDE_filter)_mapping(_[0-9]+)?)$"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

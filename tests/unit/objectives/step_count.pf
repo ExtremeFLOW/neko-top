@@ -5,6 +5,13 @@
 !! The case is run once through each branch of `problem_t%compute`, and each
 !! run must take exactly `(end_time - start_time) / dt` timesteps and finish
 !! at `end_time`.
+!!
+!! The adjoint of the unsteady run is then solved once. Neither run may write
+!! time-step controller settings at the root of the case document. They do
+!! when the controller is set up from the whole document instead of
+!! `case.time`, which ignores the settings there. The adjoint run reloads a
+!! checkpoint, so this also covers the controller set up on a checkpoint
+!! reload.
 module step_count
 
   use mpi
@@ -53,7 +60,9 @@ contains
     class(test_step_count_case), intent(inout) :: this
   end subroutine tearDown
 
-  !> A boundary `end_time` must take the expected number of forward steps.
+  !> A boundary `end_time` must take the expected number of forward steps,
+  !! and neither the forward nor the adjoint run may write time-step
+  !! controller settings at the root of the case document.
   @test(npes=[1])
   subroutine stops_at_end_time(this)
     class(test_step_count_case), intent(inout) :: this
@@ -142,6 +151,16 @@ contains
 
        ! Put the flag back the way the case file declared it.
        sim%unsteady = .true.
+
+       call check_root_time_keys(sim%neko_case%params, 'forward', failed, &
+            failure_message)
+
+       call neko_log%section('Step count test, adjoint run')
+       call prob%compute_sensitivity(des, sim)
+       call neko_log%end_section()
+
+       call check_root_time_keys(sim%neko_case%params, 'adjoint', failed, &
+            failure_message)
     end if
 
     call prob%free()
@@ -164,6 +183,30 @@ contains
        name = 'steady'
     end if
   end function path_name
+
+  !> Record a failure if a run wrote time-step controller settings at the
+  !! root of the case document, instead of reading them from `case.time`.
+  !! @param params The case document.
+  !! @param run Name of the run checked, for the message.
+  !! @param failed Set if a setting is found at the root.
+  !! @param failure_message The first failure recorded.
+  subroutine check_root_time_keys(params, run, failed, failure_message)
+    type(json_file), intent(inout) :: params
+    character(len=*), intent(in) :: run
+    logical, intent(inout) :: failed
+    character(len=*), intent(inout) :: failure_message
+    character(len=17), parameter :: keys(2) = [character(len=17) :: &
+         'variable_timestep', 'exact_output_time']
+    integer :: i
+
+    do i = 1, size(keys)
+       if (params%valid_path(keys(i))) then
+          call record_failure(failed, failure_message, 'The ' // run // &
+               ' run wrote ' // keys(i) // ' at the root of the case ' // &
+               'document instead of reading case.time')
+       end if
+    end do
+  end subroutine check_root_time_keys
 
   !> Record a failure without stopping early, so resource cleanup and both
   !! forward-path checks still happen before pFUnit reports it.

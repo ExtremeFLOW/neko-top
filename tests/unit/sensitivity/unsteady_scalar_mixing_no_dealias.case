@@ -137,7 +137,6 @@
     "unsteady": true,
     "state_recovery": {
         "type": "checkpoint",
-        "enabled": true,
         "n_memory": 80,
         "path": "checkpoints_unsteady_scalar_mixing_no_dealias/"
     },

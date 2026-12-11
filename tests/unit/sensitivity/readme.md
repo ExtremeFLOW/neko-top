@@ -531,6 +531,12 @@ Currently, we have added tests for the following components:
   test — with `PASS_REGULAR_EXPRESSION` set to the exact error message, so
   the test is specifically that error and not any crash that happens to
   return a non-zero exit code.
+- The guard against `exact_output_time` in an unsteady problem
+  (`unsteady_exact_output_time.case`), which must stop at set-up with
+  Neko-TOP's error, not at the first forward run with Neko's
+  `exact_output_time requires variable_timestep`. It is not registered with
+  `ctest`; the schema sweep in `tests/schema` expects it to be rejected at
+  `case.time.exact_output_time`.
 - The guard against the `steady` simulation component in an unsteady problem
   (`unsteady_steady_component.case`). The component drives a steady problem
   to convergence and freezes the fluid there, so `simulation_t%init` rejects

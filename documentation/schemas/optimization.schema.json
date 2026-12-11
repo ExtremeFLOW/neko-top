@@ -1,0 +1,326 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:optimization",
+  "$defs": {
+    "optimization": {
+      "description": "The `optimization` object of the topology optimisation drivers.",
+      "$comment": "sources/drivers/topopt.f90:84 (design), sources/optimizer/optimizer_factory.f90:79 (solver), sources/problem/problem.f90:369-392,420.",
+      "type": "object",
+      "required": [
+        "design",
+        "solver"
+      ],
+      "properties": {
+        "design": {
+          "$ref": "urn:neko-top:schema:design#/$defs/design"
+        },
+        "solver": {
+          "$ref": "urn:neko-top:schema:optimizer#/$defs/solver"
+        },
+        "objectives": {
+          "description": "Objective functions.",
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:objectives#/$defs/objective"
+          }
+        },
+        "constraints": {
+          "description": "Constraints.",
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:constraints#/$defs/constraint"
+          }
+        },
+        "augmented_lagrangian": {
+          "description": "Augmented Lagrangian settings.",
+          "type": "object",
+          "properties": {
+            "dealias_sensitivity": {
+              "description": "Dealias the sensitivity. Default `case.numerics.dealias`.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "fd_test_tolerance": {
+          "description": "Read only by the sensitivity test drivers (unit: tests/unit/sensitivity/problem_tester.f90:92-93, default 1.0e-5; regression: tests/regression/sensitivity/problem_tester.f90:104-105, default 1.0e-3). Tolerance on the finite-difference error at the smallest perturbation; above 0, because the tester aborts when abs(error) > tolerance (tests/shared/sensitivity.f90:1778-1781), which a zero or negative value always does.",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_continuation_iteration": {
+          "description": "Read only by the sensitivity test driver (tests/unit/sensitivity/problem_tester.f90:96-98): continuation iteration to test at. Default 0.",
+          "type": "integer"
+        },
+        "fd_test_strict": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:373-374): apply the strict finite-difference criterion. Default false.",
+          "type": "boolean"
+        },
+        "fd_test_order": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:378-379): the truncation order the strict criterion expects. Default 1, or 2 with a central difference. Above 0 (:391-393 aborts otherwise), and larger than `fd_test_order_tolerance` (:410-416).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_order_tolerance": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:380-382): half-width of the accepted band around `fd_test_order`. Above 0 (:394-397 aborts otherwise), and smaller than `fd_test_order` (:410-416).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_plateau_fraction": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:383-385): how flat, as a fraction of the tolerance, a window must be to bound the bias. Above 0 (:398-401 aborts otherwise).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_perturbations": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:260-284), unless NEKO_TOP_FD_PERTURBATIONS is set: the perturbations of the sweep. The unit driver reads it only with `fd_test_strict`. Not empty (:270-272), and every entry above 0 (:283-286).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+          }
+        },
+        "fd_test_central_difference": {
+          "description": "Read only by the regression sensitivity test driver (tests/shared/sensitivity.f90:333-335), unless NEKO_TOP_FD_CENTRAL is set: take a central difference. Default false.",
+          "type": "boolean"
+        },
+        "fd_test_mode": {
+          "description": "Read only by the regression sensitivity test driver (tests/shared/sensitivity.f90:455-478), unless NEKO_TOP_FD_MODE is set: `dof` perturbs a single design degree of freedom, `directional` the whole design along one direction. Compared without regard to case; anything else aborts. Default `dof`.",
+          "type": "string",
+          "pattern": "^[Dd][Oo][Ff]$|^[Dd][Ii][Rr][Ee][Cc][Tt][Ii][Oo][Nn][Aa][Ll]$"
+        },
+        "fd_test_targets": {
+          "description": "Read only by the sensitivity test drivers (tests/unit/sensitivity/problem_tester.f90:125 and the regression driver, through tests/shared/sensitivity.f90:565-701): the functionals whose sensitivity is checked. Default the objective total without constraints, else constraint 1. Not empty when given.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "description": "`objective`, the weighted total of every objective, or `constraint`, which needs exactly one of `index` and `name`. Compared without regard to case.",
+                "type": "string"
+              },
+              "index": {
+                "description": "1-based index of the constraint, in case-file order.",
+                "$ref": "urn:neko:schema:common#/$defs/positiveInteger"
+              },
+              "name": {
+                "description": "Name of the constraint.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "pattern": "^[Oo][Bb][Jj][Ee][Cc][Tt][Ii][Vv][Ee]$"
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "index"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "name"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "pattern": "^[Cc][Oo][Nn][Ss][Tt][Rr][Aa][Ii][Nn][Tt]$"
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "index"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "name"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "time_window_test": {
+          "description": "Read only by the time-window test driver (tests/unit/objectives/time_window_tester.f90:94-134).",
+          "type": "object",
+          "properties": {
+            "tolerance": {
+              "description": "Default 1.0e-12. Not negative: a difference is accepted only if `difference <= tolerance` (time_window_tester.f90:177,196), so a negative value fails every comparison and aborts at :207. 0 asks for a bit-for-bit match.",
+              "$ref": "urn:neko:schema:common#/$defs/nonNegativeRealNumber"
+            },
+            "pairwise": {
+              "description": "Default false.",
+              "type": "boolean"
+            },
+            "compare_steady": {
+              "description": "Default false.",
+              "type": "boolean"
+            },
+            "require_steady_state": {
+              "description": "Default false. Needs `case.fluid.freeze_flow: true`, because nothing else freezes the fluid in an unsteady run.",
+              "type": "boolean"
+            },
+            "end_times": {
+              "description": "End times of the unsteady runs the tester compares; each entry overrides case.time.end_time for one run (time_window_tester.f90:128-134,144,132-133). The objective windows are set by `objectives[].start_time` and `end_time`. Default `[case.time.end_time]`.",
+              "$ref": "urn:neko:schema:common#/$defs/numberArray"
+            }
+          },
+          "additionalProperties": false
+        },
+        "zero_fields": {
+          "description": "Read only by the user module of examples/wiggles (examples/wiggles/user.f90:58). Default false.",
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "steepest_descent_optimizer.f90:183 aborts when the problem has any constraint.",
+          "if": {
+            "required": [
+              "solver"
+            ],
+            "properties": {
+              "solver": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "steepest_descent"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "constraints": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "$comment": "mma.f90:558-560 aborts `mma.bisection` for more than one constraint; an unconstrained problem gets one dummy constraint (mma_optimizer.f90:171-183).",
+          "if": {
+            "required": [
+              "solver"
+            ],
+            "properties": {
+              "solver": {
+                "required": [
+                  "type",
+                  "mma"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "mma"
+                  },
+                  "mma": {
+                    "required": [
+                      "bisection"
+                    ],
+                    "properties": {
+                      "bisection": {
+                        "const": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "constraints": {
+                "maxItems": 1
+              }
+            }
+          }
+        },
+        {
+          "$comment": "design_hdf5_io.f90:256,311-313,355-358: the design name is stored in the HDF5 design checkpoint and read back into character(len=64); a longer name does not fit and the resumed run aborts with 'design: mismatch in name during HDF5 read'. An all-blank max_runtime reads as no limit (neko src/common/utils.f90:499), like the empty string, so it does not count as set. Only runs that write or read a design checkpoint are affected: restart_file, a max_runtime, or checkpoint.interval >= 1 (the automatic lookup of earlier checkpoint files also reads one). A blank name is not rejected: design_hdf5_io.f90:160-164 ignores the status of h5tset_size_f, so no abort is proven.",
+          "if": {
+            "required": [
+              "solver"
+            ],
+            "properties": {
+              "solver": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "restart_file"
+                    ],
+                    "properties": {
+                      "restart_file": {
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "max_runtime"
+                    ],
+                    "properties": {
+                      "max_runtime": {
+                        "pattern": "[^ ]"
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "checkpoint"
+                    ],
+                    "properties": {
+                      "checkpoint": {
+                        "required": [
+                          "interval"
+                        ],
+                        "properties": {
+                          "interval": {
+                            "minimum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "design": {
+                "properties": {
+                  "name": {
+                    "allOf": [
+                      {
+                        "maxLength": 64
+                      },
+                      {
+                        "$comment": "The name is held as bytes (json-fortran returns the UTF-8 bytes; design_hdf5_io.f90:160 sizes the attribute with len_trim), so maxLength, which counts code points, bounds the bytes only for ASCII.",
+                        "pattern": "^[\\x00-\\x7F]*$"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

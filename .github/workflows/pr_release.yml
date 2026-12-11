@@ -148,6 +148,13 @@ jobs:
       pfunit-version: ${{ needs.prepare.outputs.pfunit-version }}
       hdf5-version: ${{ needs.prepare.outputs.hdf5-version }}
 
+  check_examples:
+    name: Examples
+    needs: prepare
+    uses: ./.github/workflows/check_examples.yml
+    with:
+      neko-version: ${{ needs.prepare.outputs.neko-version }}
+
   # -------------------------------------------------------------------------- #
   # Check if all previous jobs passed. If any of the previous jobs failed, the
   # Complete job will fail and print out the failed jobs.
@@ -165,6 +172,7 @@ jobs:
       - check_compile
       - check_scripts
       - check_valgrind
+      - check_examples
 
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -176,6 +184,7 @@ jobs:
       compile_status: ${{ needs.check_compile.result }}
       scripts_status: ${{ needs.check_scripts.result }}
       valgrind_status: ${{ needs.check_valgrind.result }}
+      examples_status: ${{ needs.check_examples.result }}
 
     steps:
       - name: Check status of previous jobs
@@ -221,6 +230,11 @@ jobs:
 
           if [ "$valgrind_status" != "success" ]; then
             fail+=("\t- Valgrind regression check: $valgrind_status")
+            success=false
+          fi
+
+          if [ "$examples_status" != "success" ]; then
+            fail+=("\t- Examples check: $examples_status")
             success=false
           fi
 

@@ -1,14 +1,29 @@
-# Description: This file defines the workflow that will be run when a new
-#              merge group is created. The workflow will run the automated
-#              setup and example execution scripts.
+# Description: This file defines the checks of the examples. The workflow
+#              validates the case files against the schemas and runs the
+#              automated setup and example execution scripts.
 name: Test Examples
 
 # This workflow is only defined here. It is triggered from other workflows.
 on:
   workflow_call:
+    inputs:
+      neko-version:
+        description: "The version of Neko to use."
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
-  merge_group:
-    types: [checks_requested]
+    inputs:
+      neko-version:
+        description: "The version of Neko to use."
+        required: false
+        type: string
+        default: ""
+
+# Every job uses the same Neko: the version given as input, or when none is
+# given the default of config/dependency-versions.env, which setup.sh reads.
+env:
+  NEKO_VERSION: ${{ inputs.neko-version }}
 
 # Read-only access by default. Jobs that need more ask for it themselves.
 permissions:
@@ -18,10 +33,79 @@ permissions:
 # Define the jobs that will be run in this workflow. The jobs are run in a
 
 jobs:
-  # -------------------------------------------------------------------------- #
-  # Define the compilation and testing job that will be run in this workflow.
-  # This job will build the Neko-TOP code in debug mode and run the unit tests.
 
+  # -------------------------------------------------------------------------- #
+  # This job will run the json schema check across all the case files in the
+  # repository to validate that they are well-formed and conform to the schema.
+  # This runs in two steps, first we check the raw Neko schema to see that
+  # simulations are well-formed. Then we run the Neko-TOP schema to check that
+  # the optimization is well formed.
+  check-case-files:
+    name: Validate case files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Neko-TOP's schemas extend Neko's, which are read from a Neko source
+      # tree rather than copied.
+      NEKO_SCHEMA_DIR: ${{ github.workspace }}/external/neko/doc/schemas
+
+    steps:
+      # ---------------------------------------------------------------------- #
+      # Checkout the repository and setup the environment
+      # ---------------------------------------------------------------------- #
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # The same version that setup.sh builds in the other job.
+      - name: Resolve the Neko version
+        id: versions
+        run: |
+          source config/dependency-versions.env
+          echo "neko-version=$NEKO_VERSION" >> $GITHUB_OUTPUT
+
+      # Only the schemas of Neko are needed, so nothing is built.
+      - name: Checkout the Neko schemas
+        uses: actions/checkout@v7
+        with:
+          repository: ExtremeFLOW/neko
+          ref: ${{ steps.versions.outputs.neko-version }}
+          path: external/neko
+          sparse-checkout: doc/schemas
+
+      - name: Setup python environment
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+          cache: "pip"
+          cache-dependency-path: tests/schema/requirements.txt
+
+      - name: Install python dependencies
+        run: |
+          pip install -r tests/schema/requirements.txt
+
+      # ---------------------------------------------------------------------- #
+      # Validate the case files of the examples
+      # ---------------------------------------------------------------------- #
+      # Both checks run even if the first fails, so that one run of the job
+      # reports the problems of the simulation and of the optimization.
+
+      - name: Validate against the Neko schema
+        id: neko
+        run: |
+          python3 scripts/python/validate_case_schema.py --root neko examples/
+
+      - name: Validate against the Neko-TOP schema
+        if: ${{ !cancelled() && steps.neko.conclusion != 'skipped' }}
+        run: |
+          python3 scripts/python/validate_case_schema.py --root neko-top \
+            examples/
+
+
+  # -------------------------------------------------------------------------- #
+  # This workflow will shorten all examples defined in the examples/ directory
+  # to a few timesteps and optimizations and execute them. This will help
+  # discover any runtime errors in the examples and flag regressions.
   execute-scripts:
     name: Execute setup and examples
     runs-on: ubuntu-latest

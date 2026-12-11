@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:adjoint-scalar",
+  "$defs": {
+    "boundaryCondition": {
+      "description": "A boundary condition of the adjoint scalar.",
+      "$comment": "Factory: sources/adjoint/adjoint_scalar_pnpn_bc_fctry.f90:73-91 (no fallback). `dirichlet` and `neumann` are read by Neko's classes, so Neko's union is reused; its `user_dirichlet` and the other types are not factory cases here. Neko's union admits `user` only through its open fallback for registered types (any type outside its six built-ins, with `zone_indices`); the adjoint factory handles `user` itself, not through Neko's registry, so it is a branch of its own: that fallback shape narrowed to `user` and without `name` (the factory fills in `field_name`). Neko reads `name` only in its own scalar BC factory (neko src/scalar/scalar_pnpn_bc_fctry.f90:192), which the adjoint does not call, so the key is rejected on the Neko-reused branch (adjoint_scalar_pnpn_bc_fctry.f90:65-99 reads only `type` and `zone_indices`). The `user` branch is open, like Neko's user_dirichlet and user_neumann.",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "urn:neko:schema:scalar#/$defs/scalarBoundaryCondition"
+            },
+            {
+              "required": [
+                "type",
+                "zone_indices"
+              ],
+              "properties": {
+                "type": {
+                  "enum": [
+                    "dirichlet",
+                    "neumann"
+                  ]
+                },
+                "zone_indices": {
+                  "description": "Zone indices, an array of JSON integers or the name of an integer array constant.",
+                  "$ref": "urn:neko:schema:common#/$defs/integerArrayOrRef"
+                },
+                "name": false
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "zone_indices"
+          ],
+          "properties": {
+            "type": {
+              "const": "user"
+            },
+            "zone_indices": {
+              "description": "Zone indices, an array of JSON integers or the name of an integer array constant.",
+              "$ref": "urn:neko:schema:common#/$defs/integerArrayOrRef"
+            }
+          },
+          "additionalProperties": true
+        }
+      ]
+    },
+    "solver": {
+      "description": "Solver of the adjoint scalar. Each key that is absent here is read from `case.scalar.solver`.",
+      "$comment": "Neko's linear solver objects are open (registered Krylov types define their own keys), so this one is too. sources/adjoint/adjoint_scalar_scheme.f90:291-319,383-392.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Krylov solver type. Falls back to `case.scalar.solver.type`.",
+          "$ref": "urn:neko:schema:common#/$defs/nonEmptyString"
+        },
+        "preconditioner": {
+          "description": "Preconditioner. Falls back to `case.scalar.solver.preconditioner`.",
+          "$ref": "urn:neko:schema:common#/$defs/preconditioner"
+        },
+        "absolute_tolerance": {
+          "description": "Absolute tolerance.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "max_iterations": {
+          "description": "Maximum iterations. Default `case.scalar.solver.max_iterations`, else 1000.",
+          "$ref": "urn:neko:schema:common#/$defs/positiveIntegerOrRef"
+        },
+        "monitor": {
+          "description": "Monitor the solve. Default `case.scalar.solver.monitor`, else false.",
+          "type": "boolean"
+        },
+        "projection_space_size": {
+          "description": "Projection space size. Default `case.scalar.solver.projection_space_size`, else 0.",
+          "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+        },
+        "projection_hold_steps": {
+          "description": "Projection hold steps. Default `case.scalar.solver.projection_hold_steps`, else 5.",
+          "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+        }
+      },
+      "additionalProperties": true
+    },
+    "adjointScalar": {
+      "description": "`case.adjoint_scalar`: the adjoint of the scalar transport equation (a single scalar).",
+      "$comment": "sources/adjoint/adjoint_case.f90:187-269, adjoint_scalar_scheme.f90, adjoint_scalar_pnpn.f90, neko_ext/neko_ext.f90:396-449.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Enable the adjoint scalar. Default true.",
+          "type": "boolean"
+        },
+        "primal_name": {
+          "description": "Name of the primal scalar field; must equal `case.scalar.name`. Default `s`. With `name` absent the default adjoint name `<primal_name>_adj` must fit the same limit as `name`, so `primal_name` is at most 62 characters.",
+          "$ref": "urn:neko:schema:common#/$defs/nonEmptyString"
+        },
+        "name": {
+          "description": "Name of the adjoint scalar. Default `<primal_name>_adj`. At most 66 characters and without `/` or blank. The 66-character limit dates from when the log line (adjoint_scalar_scheme.f90:329) was written through a 79-character buffer, which it no longer is; the checkpoint payload name aborts for `/` or blank (adjoint_scalar_pnpn.f90:264-266). While the adjoint scalar is enabled the schema rejects `abx1` and `abx2`, the scheme's own work fields, which the checkpoint payload registered under the adjoint name would list twice (a rule under `case` in the case-file schema).",
+          "$ref": "urn:neko:schema:common#/$defs/nonEmptyString"
+        },
+        "solver": {
+          "$ref": "#/$defs/solver"
+        },
+        "variable_material_properties": false,
+        "advection": {
+          "description": "Advection of the adjoint scalar. Default true.",
+          "type": "boolean"
+        },
+        "strict_convergence": {
+          "description": "Stop the run when an adjoint scalar solve does not converge. Default `case.scalar.strict_convergence`, else false (adjoint_scalar_scheme.f90:321-325).",
+          "type": "boolean"
+        },
+        "dealias_coupling_term": false,
+        "boundary_conditions": {
+          "description": "Adjoint scalar boundary conditions; every labelled zone of the mesh needs exactly one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/boundaryCondition"
+          }
+        },
+        "initial_condition": {
+          "description": "Initial condition of the adjoint scalar (required; reset every design iteration).",
+          "allOf": [
+            {
+              "$ref": "urn:neko:schema:scalar#/$defs/scalarInitialCondition"
+            },
+            {
+              "$comment": "adjoint_case.f90:341 and neko_ext.f90:432 abort on a `user` adjoint scalar initial condition.",
+              "required": [
+                "type"
+              ],
+              "properties": {
+                "type": {
+                  "enum": [
+                    "uniform",
+                    "expression",
+                    "point_zone",
+                    "field"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$comment": "adjoint_scalar_scheme.f90:329 logs 'Name       : ' // name with neko_log%message, which does not copy it into the 79-character log buffer (neko src/common/log.f90:46), so a name over 66 characters no longer gives 'End of record' there; from 76 characters on, field_series lag names also collide. checkpoint_payload_validate_name aborts for a '/' in the name or a blank one (adjoint_scalar_pnpn.f90:264-268; neko src/common/checkpoint_payload.f90:165-170,600-605).",
+          "if": {
+            "not": {
+              "required": [
+                "enabled"
+              ],
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "name": {
+                "maxLength": 66,
+                "pattern": "^[^/]*[^ /][^/]*$"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "The default name is primal_name//'_adj' (adjoint_scalar_scheme.f90:283-288), which must also fit in 66 characters.",
+          "if": {
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "enabled"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "const": false
+                    }
+                  }
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "primal_name": {
+                "maxLength": 62
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

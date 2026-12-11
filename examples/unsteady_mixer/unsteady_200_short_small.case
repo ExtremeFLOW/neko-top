@@ -145,7 +145,6 @@
     "unsteady": true,
     "state_recovery": {
         "type": "checkpoint",
-        "enabled": true,
         "format": "chkp",
         "n_memory": 200
     },

@@ -1,0 +1,326 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:adjoint-fluid",
+  "$defs": {
+    "boundaryCondition": {
+      "description": "A boundary condition of the adjoint velocity and pressure. For `normal_outflow`, `value` or `file_name` is required syntactically (neko src/bc/non_normal_aligned.f90:122-158 aborts without one), but the adjoint never uses the tangential data: the BC object is not appended to the velocity conditions and only its constraint masks are used (adjoint_fluid_pnpn.f90:1115-1125), so the adjoint tangential velocity on the zone is 0 and `p_adj` is 0 there (adjoint_fluid_pnpn_bc_fctry.f90:90-91). A `file_name` is still imported and must exist.",
+      "$comment": "Factories: sources/adjoint/adjoint_fluid_pnpn_bc_fctry.f90:87-109 (pressure) and :149-191 (velocity); keys are read by Neko's boundary condition classes, so the Neko union is reused. `symmetry` (adjoint_fluid_pnpn.f90:1107-1114), `shear_stress` (:1126-1129) and `wall_model` (:1130-1133) abort and are not listed. `user_velocity_pointwise` is a known type whose factory branch is commented out (adjoint_fluid_pnpn_bc_fctry.f90:178): the zone counts as assigned and gets a natural condition instead of the requested one (adjoint_fluid_pnpn.f90:1093,1097), so it is not accepted. `name` is read only in Neko's own fluid BC factory (neko src/fluid/fluid_pnpn_bc_fctry.f90:505,588), never by the adjoint factories, so it is rejected. `moving` is read only by Neko's no_slip_t (neko src/bc/no_slip.f90:72), while the adjoint builds a zero_dirichlet_t that reads no key, so it is rejected like `name`.",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "urn:neko:schema:fluid-pnpn-boundary-conditions#/$defs/fluidPnpnBoundaryCondition"
+            },
+            {
+              "required": [
+                "type",
+                "zone_indices"
+              ],
+              "properties": {
+                "type": {
+                  "enum": [
+                    "velocity_value",
+                    "no_slip",
+                    "outflow",
+                    "normal_outflow",
+                    "outflow+dong",
+                    "normal_outflow+dong",
+                    "user_velocity",
+                    "user_pressure",
+                    "blasius_profile"
+                  ]
+                },
+                "zone_indices": {
+                  "description": "Zone indices, an array of JSON integers or the name of an integer array constant.",
+                  "$ref": "urn:neko:schema:common#/$defs/integerArrayOrRef"
+                },
+                "name": false,
+                "moving": false
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "velocitySolver": {
+      "description": "Solver of the adjoint velocity. Each key that is absent here is read from `case.fluid.velocity_solver`.",
+      "$comment": "Neko's linear solver objects are open (registered Krylov types define their own keys), so this one is too. sources/adjoint/adjoint_fluid_scheme_incompressible.f90:210-338.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Krylov solver type. Falls back to `case.fluid.velocity_solver.type`.",
+          "$ref": "urn:neko:schema:common#/$defs/nonEmptyString"
+        },
+        "preconditioner": {
+          "description": "Preconditioner. Falls back to `case.fluid.velocity_solver.preconditioner`.",
+          "$ref": "urn:neko:schema:common#/$defs/preconditioner"
+        },
+        "absolute_tolerance": {
+          "description": "Absolute tolerance.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "max_iterations": {
+          "description": "Maximum iterations. Default `case.fluid.velocity_solver.max_iterations`, else 1000.",
+          "$ref": "urn:neko:schema:common#/$defs/positiveIntegerOrRef"
+        },
+        "monitor": {
+          "description": "Monitor the solve. Default `case.fluid.velocity_solver.monitor`, else false.",
+          "type": "boolean"
+        },
+        "projection_space_size": {
+          "description": "Projection space size. Default `case.fluid.velocity_solver.projection_space_size`, else 0.",
+          "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+        },
+        "projection_hold_steps": {
+          "description": "Projection hold steps. Default `case.fluid.velocity_solver.projection_hold_steps`, else 5.",
+          "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+        }
+      },
+      "additionalProperties": true
+    },
+    "pressureSolver": {
+      "description": "Projection settings of the adjoint pressure solver; each key that is absent here is read from `case.fluid.pressure_solver`, and all other pressure solver keys come from there. Other keys are ignored.",
+      "$comment": "sources/adjoint/adjoint_fluid_scheme_incompressible.f90:215-230. Open like the other adjoint linear-solver objects and Neko's own: only the two projection keys are read here; every other key is ignored.",
+      "type": "object",
+      "properties": {
+        "projection_space_size": {
+          "description": "Projection space size. Default `case.fluid.pressure_solver.projection_space_size`, else 0.",
+          "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+        },
+        "projection_hold_steps": {
+          "description": "Projection hold steps. Default `case.fluid.pressure_solver.projection_hold_steps`, else 5.",
+          "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
+        }
+      },
+      "additionalProperties": true
+    },
+    "adjointFluid": {
+      "description": "`case.adjoint_fluid`: the adjoint of the incompressible Navier-Stokes solver.",
+      "$comment": "sources/adjoint/adjoint_case.f90, adjoint_fluid_pnpn.f90, adjoint_fluid_scheme_incompressible.f90, neko_ext/neko_ext.f90:354-449.",
+      "type": "object",
+      "properties": {
+        "initial_condition": {
+          "description": "Initial condition of the adjoint fluid (required; reset every design iteration, with no fallback to `case.fluid`).",
+          "allOf": [
+            {
+              "$ref": "urn:neko:schema:fluid#/$defs/fluidInitialCondition"
+            },
+            {
+              "$comment": "neko_ext.f90:354-371 (reset_adjoint) reads the type with no fallback and aborts on `user` (:370).",
+              "required": [
+                "type"
+              ],
+              "properties": {
+                "type": {
+                  "enum": [
+                    "uniform",
+                    "expression",
+                    "blasius",
+                    "point_zone",
+                    "field"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "boundary_conditions": {
+          "description": "Adjoint boundary conditions; every labelled zone of the mesh needs exactly one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/boundaryCondition"
+          }
+        },
+        "velocity_solver": {
+          "$ref": "#/$defs/velocitySolver"
+        },
+        "pressure_solver": {
+          "$ref": "#/$defs/pressureSolver"
+        },
+        "freeze": {
+          "description": "No effect in a topology optimisation run: reset_adjoint overwrites the adjoint's freeze flag with `freeze_flow` before every adjoint run (neko_ext.f90:449-452, simulation.f90:456-457), so use `freeze_flow`. Read at initialisation (adjoint_fluid_scheme_incompressible.f90:232-234; default `case.fluid.freeze`).",
+          "type": "boolean"
+        },
+        "freeze_flow": {
+          "description": "Freeze the adjoint flow at every design iteration. Default false.",
+          "type": "boolean"
+        },
+        "source_term": {
+          "description": "Source terms of the adjoint momentum equation (note the singular key).",
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "urn:neko:schema:source-terms#/$defs/fluidSourceTerm"
+              },
+              {
+                "$ref": "urn:neko-top:schema:source-terms#/$defs/registeredSourceTerm"
+              }
+            ]
+          },
+          "$comment": "sources/adjoint/adjoint_fluid_scheme_incompressible.f90:372-374 -> neko src/source_terms/source_term_handler.f90:286-301. The state-dependent Neko types read the primal `u`, `v`, `w` (or the primal scalar) from the registry; they run on the adjoint right-hand side without an abort."
+        },
+        "output_filename": {
+          "description": "Base name of the adjoint output. Default `adjoint`.",
+          "type": "string"
+        },
+        "output_format": {
+          "description": "Output format. Default `fld`. `adios2` writes a `.bp` file and needs an ADIOS2-enabled Neko.",
+          "enum": [
+            "fld",
+            "nek5000",
+            "vtkhdf",
+            "adios2"
+          ],
+          "$comment": "adjoint_case.f90:408-409 reads case.output_layout (default 1) and :421-433 pass it with the format to adjoint_output_t%init (sources/adjoint/adjoint_output.f90:92-99), which writes `.bp` for `adios2`, `.vtkhdf` for `vtkhdf` and `.fld` for any other value; bp_file_set_layout aborts unless the layout is 1-3 (neko src/io/bp_file.F90:826-834), which Neko's schema of case.output_layout covers."
+        },
+        "output_mesh_in_all_files": {
+          "description": "Default false.",
+          "type": "boolean"
+        },
+        "output_subdivide": {
+          "description": "Default false.",
+          "type": "boolean"
+        },
+        "output_control": {
+          "description": "When to write output. Default `never`. With `never` the adjoint field is still written once at the end of every adjoint run when `case.output_at_end` is true (the default), because simulation_adjoint_finalize forces a final write (simulation_adjoint.f90:97-99). The adjoint's output controller gets the end time only, so `case.output_at_start` does not apply to it (adjoint_case.f90:421).",
+          "enum": [
+            "org",
+            "never",
+            "tsteps",
+            "nsamples",
+            "simulationtime"
+          ]
+        },
+        "output_value": {
+          "description": "Output frequency or interval, read for `tsteps`, `nsamples` and `simulationtime` only.",
+          "$ref": "urn:neko:schema:common#/$defs/numericOrRef"
+        },
+        "norm_output_control": {
+          "description": "When to write the adjoint norm. Default `never`.",
+          "$ref": "urn:neko:schema:common#/$defs/frequencyControl"
+        },
+        "norm_output_value": {
+          "description": "Interval of the norm output, a positive real or the name of a real constant; read only when `norm_output_control` is not `never`. Default 1.0.",
+          "$ref": "urn:neko:schema:common#/$defs/positiveNumberOrRef"
+        },
+        "norm_output_file": {
+          "description": "File of the norm output, a `.csv` file. Default `adjoint_norm.csv`; read only when `norm_output_control` is not `never`.",
+          "$comment": "The norm is written as a vector_t (adjoint_case.f90:475-478, simulation_adjoint.f90:82,266-268), which only csv_file accepts: every other file_t type aborts on the first write ('Invalid data', neko src/io/fld_file.f90:306) or writes nothing (rea_file.f90:452-456).",
+          "type": "string",
+          "pattern": "\\.csv$"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "adjoint_case.f90:449-458: tsteps and nsamples read an integer, simulationtime a real; both go through the constants lookup. A value must be positive (neko src/common/time_based_controller.f90:210-235). The requirement that output_value is present moves under `optimization` (see case-file), where the topology optimisation drivers read it.",
+          "if": {
+            "required": [
+              "output_control"
+            ],
+            "properties": {
+              "output_control": {
+                "enum": [
+                  "tsteps",
+                  "nsamples"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "output_value": {
+                "$ref": "urn:neko:schema:common#/$defs/positiveIntegerOrRef"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "output_control"
+            ],
+            "properties": {
+              "output_control": {
+                "const": "simulationtime"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "output_value": {
+                "$ref": "urn:neko:schema:common#/$defs/positiveNumberOrRef"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "adjoint_case.f90:449-458 reads output_value only for tsteps, nsamples and simulationtime.",
+          "if": {
+            "required": [
+              "output_control"
+            ],
+            "properties": {
+              "output_control": {
+                "enum": [
+                  "tsteps",
+                  "nsamples",
+                  "simulationtime"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "output_value": false
+            }
+          }
+        },
+        {
+          "$comment": "adjoint_case.f90:469-478 reads norm_output_value and norm_output_file only when norm_output_control is not never.",
+          "if": {
+            "required": [
+              "norm_output_control"
+            ],
+            "properties": {
+              "norm_output_control": {
+                "enum": [
+                  "simulationtime",
+                  "nsamples",
+                  "tsteps"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "norm_output_value": false,
+              "norm_output_file": false
+            }
+          }
+        },
+        {
+          "$comment": "neko src/common/time_based_controller.f90:232-235 aborts for a tsteps interval below 1 (adjoint_case.f90:472-473,479-480).",
+          "if": {
+            "required": [
+              "norm_output_control"
+            ],
+            "properties": {
+              "norm_output_control": {
+                "const": "tsteps"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "norm_output_value": {
+                "minimum": 1.0
+              }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

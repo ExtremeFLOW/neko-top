@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:scalar",
+  "$defs": {
+    "scalarAdditions": {
+      "description": "Neko-TOP additions to Neko's open scalar object (`case.scalar` and the items of `case.scalars`).",
+      "type": "object",
+      "properties": {
+        "source_terms": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:source-terms#/$defs/registeredSourceTerm"
+          }
+        }
+      }
+    },
+    "scalarOptimizing": {
+      "description": "Restrictions on `case.scalar` while the adjoint scalar is enabled.",
+      "$comment": "adjoint_scalar_scheme.f90:362-366 aborts when `variable_material_properties` is present. `variable_material_properties` is what the adjoint guards, and Neko no longer reads it. `Pe`, `lambda` and `cp` go through the constants lookup (:617-645), like Neko's own, so Neko's definitions apply.",
+      "type": "object",
+      "properties": {
+        "variable_material_properties": false
+      }
+    },
+    "scalarForward": {
+      "description": "Restrictions on an enabled `case.scalar` of a case with an `optimization` object.",
+      "$comment": "neko_ext.f90:236-238 reads the scalar initial condition type at every design iteration, with no default and even with `restart_file`.",
+      "type": "object",
+      "required": [
+        "initial_condition"
+      ]
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:fluid",
+  "$defs": {
+    "fluidAdditions": {
+      "description": "Keys Neko-TOP reads under `case.fluid`, added to Neko's open `fluid` object.",
+      "type": "object",
+      "properties": {
+        "freeze_flow": {
+          "description": "Freeze the flow at every design iteration. Default false. Read by the topology optimisation drivers; Neko's own `freeze` has no effect there (sources/neko_ext/neko_ext.f90:263-268).",
+          "type": "boolean"
+        },
+        "source_terms": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:source-terms#/$defs/registeredSourceTerm"
+          }
+        }
+      }
+    },
+    "fluidOptimizing": {
+      "description": "Restrictions on `case.fluid` of a case with an `optimization` object.",
+      "type": "object",
+      "required": [
+        "initial_condition"
+      ],
+      "properties": {
+        "scheme": {
+          "$comment": "adjoint_fluid_fctry.f90:56-60 knows only the Pn/Pn scheme (adjoint_case.f90:147-148).",
+          "const": "pnpn"
+        },
+        "full_stress_formulation": {
+          "$comment": "adjoint_fluid_pnpn.f90:318-320 aborts when it is true.",
+          "const": false
+        },
+        "nut_field": false,
+        "flow_rate_force": false,
+        "cyclic": {
+          "$comment": "adjoint_curl_curl.f90:136-139 aborts when it is true.",
+          "const": false
+        },
+        "boundary_conditions": {
+          "type": "array",
+          "items": {
+            "$comment": "adjoint_curl_curl.f90:128-134 aborts for a symmetry velocity condition, plain or in a split item.",
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "type"
+                  ],
+                  "properties": {
+                    "type": {
+                      "const": "symmetry"
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "velocity"
+                  ],
+                  "properties": {
+                    "velocity": {
+                      "required": [
+                        "type"
+                      ],
+                      "properties": {
+                        "type": {
+                          "const": "symmetry"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "$comment": "`nut_field` (adjoint_fluid_pnpn.f90:340-344) and `flow_rate_force` (adjoint_fluid_scheme_incompressible.f90:243-244) abort when present. `Re`, `mu`, `rho` and the solver keys that the adjoint reads from `case.fluid` go through the constants lookup, like Neko's own, so Neko's definitions apply and nothing is restated here."
+    }
+  }
+}

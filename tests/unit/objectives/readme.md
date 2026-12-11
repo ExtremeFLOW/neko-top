@@ -32,9 +32,9 @@ Only the objectives declared in the case file are checked. `problem_t` appends
 an internal augmented-Lagrangian objective of its own, which the driver skips.
 
 The drivers call `problem_t%compute` and never `compute_sensitivity`, so no
-adjoint is solved. That is what keeps these affordable as unit tests. The one
-exception is `adjoint_sample_steps`, below, which solves a single adjoint of a
-ten-step run with its own driver.
+adjoint is solved. That is what keeps these affordable as unit tests. The two
+exceptions are `end_time_step_count` and `adjoint_sample_steps`, below, each
+of which solves a single adjoint of a ten-step run with its own driver.
 
 ## The scalar setup, restored from the example
 
@@ -130,10 +130,10 @@ window form means.
 The run-length guard. It runs `time_window_run_length.case`, whose
 `end_time = 0.05` lies on a step boundary for its `dt = 0.005`, once through
 each branch of `problem_t%compute`, and requires each run to take exactly ten
-steps and stop at `t = 0.05`. Its pFUnit test, `step_count.pf`, checks nothing
-but where the runs stop, and refuses a case whose
+steps and stop at `t = 0.05`. Its pFUnit test, `step_count.pf`, checks where
+the runs stop, and refuses a case whose
 `end_time` is not on a step boundary, since only there does the check bite. It
-costs under a second.
+costs about 3 s.
 
 This is the property that was broken before. The time accumulated after ten
 steps is `0.049999999999999996`, and the unsteady path's loop compared it
@@ -148,6 +148,14 @@ The unsteady run took 11 steps to t =  0.550000000000000E-01 instead of 10 to t 
 
 while the steady run passes. Both paths are reported before the test fails,
 so a regression in either is named.
+
+The driver then solves the adjoint of the unsteady run once. Neither run may
+write the time-step controller settings `variable_timestep` and
+`exact_output_time` at the root of the case document. Neko's time-step
+controller writes its defaults there when it is set up from the whole document
+rather than from `case.time`, and then ignores the settings in `case.time`.
+The adjoint run reloads a checkpoint, so this also covers the controller set
+up on a checkpoint reload.
 
 ## `adjoint_sample_steps`
 

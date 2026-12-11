@@ -147,7 +147,8 @@ contains
     call json_get(neko_case%params, 'case.fluid.scheme', string_val)
     call adjoint_fluid_scheme_factory(this%fluid_adj, trim(string_val))
 
-    call json_get(neko_case%params, 'case.numerics.polynomial_order', lx)
+    call json_get_or_lookup(neko_case%params, &
+         'case.numerics.polynomial_order', lx)
     lx = lx + 1 ! add 1 to get number of gll points
 
     call this%chkp%init()
@@ -466,7 +467,7 @@ contains
     call json_get_or_default(neko_case%params, &
          'case.adjoint_fluid.norm_output_control', norm_control, 'never')
     if (trim(norm_control) .ne. 'never') then
-       call json_get_or_default(neko_case%params, &
+       call json_get_or_lookup_or_default(neko_case%params, &
             'case.adjoint_fluid.norm_output_value', real_val, 1.0_dp)
        call json_get_or_default(neko_case%params, &
             'case.adjoint_fluid.norm_output_file', norm_file, &

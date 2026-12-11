@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:constraints",
+  "$defs": {
+    "volumeConstraint": {
+      "description": "Volume constraint on the design field.",
+      "$comment": "sources/problem/constraints/volume_constraint.f90:134-143; the constraint needs a Brinkman design (:310).",
+      "type": "object",
+      "required": [
+        "type",
+        "limit"
+      ],
+      "properties": {
+        "type": {
+          "const": "volume"
+        },
+        "limit": {
+          "description": "Limit on the design's volume fraction of the `mask_name` zone (of the whole domain when `mask_name` is empty), not an absolute volume: the constraint value is limit - volume / volume_domain (volume_constraint.f90:186-204,247-250). A minimum unless `is_max`. Required, a JSON real.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "is_max": {
+          "description": "Treat `limit` as a maximum. Default false.",
+          "type": "boolean"
+        },
+        "mask_name": {
+          "description": "Point zone the volume is measured on; empty for the whole domain. The zone also sets the volume the fraction is normalised by (volume_constraint.f90:186-204). Default empty.",
+          "$ref": "urn:neko-top:schema:common#/$defs/pointZoneName"
+        },
+        "name": {
+          "description": "Display name. Default `Volume constraint`.",
+          "type": "string"
+        },
+        "mapping": {
+          "description": "Mapping cascade applied to the design before the volume is measured.",
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:mapping#/$defs/mapping"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "constraint": {
+      "description": "One entry of `optimization.constraints`, discriminated by `type`.",
+      "$comment": "Factory: sources/problem/constraints/constraint_factory.f90:67-72 (no fallback).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/volumeConstraint"
+        }
+      ]
+    }
+  }
+}

@@ -156,14 +156,7 @@
         ]
     },
     "unsteady": false,
-    "state_recovery": {
-        "type": "checkpoint",
-        "enabled": false,
-        "format": "hdf5",
-        "n_memory": 300
-    },
     "optimization": {
-        "zero": true,
         "design": {
             "type": "brinkman",
             "verbose_design": true,

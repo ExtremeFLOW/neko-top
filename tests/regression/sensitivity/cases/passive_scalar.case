@@ -184,7 +184,6 @@
             "type": "mma",
             "max_iterations": 100,
             "tolerance": 1.0e-3,
-            "subsolve": "dip",
             "mma": {
                 "scale": 1000.0,
                 "xmin": 0.0,
