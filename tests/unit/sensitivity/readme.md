@@ -481,18 +481,6 @@ Currently, we have added tests for the following components:
   It fails if the adjoint sizes its time steps by the adjoint velocity, whose
   amplitude follows the weight, instead of by the primal velocity that
   convects it.
-- `adjoint_joblimit_variable_dt.case`, run by its own driver
-  `adjoint_joblimit_tester.f90`. A steady adjoint takes as many steps as the
-  forward run did, with time steps of its own, so its clock can stop short
-  of `end_time`. It must still count as complete and write no job-limit
-  checkpoint. The forward run starts almost at rest, so its first step is
-  the full `timestep`; its later steps follow the CFL of the developing
-  flow. Every adjoint step follows the CFL of the developed flow, which is
-  higher, so the adjoint steps are shorter. `max_timestep` caps every step
-  at 8e-3, which keeps the explicit Brinkman term stable: BDF3/EXT3 needs
-  `chi * dt` below 20/21, and `chi` reaches 100 here. The driver also
-  checks that the adjoint's clock did stop short, so that the check cannot
-  pass vacuously.
 - `adjoint_scalar_capped.case`, `adjoint_scalar_capped_strict.case` and
   `adjoint_scalar_capped_strict_primal.case` check the `strict_convergence`
   key of the adjoint scalar, and compare no sensitivity. Each caps the adjoint
