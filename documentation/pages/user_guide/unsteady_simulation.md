@@ -53,18 +53,20 @@ stops with an error at setup.
 A straight forward approach is to simply store the entire forward state at each
 timestep, and then restore it when needed by the adjoint simulation. However,
 storing all states in memory is impossible for large simulations, while it is
-prohibitively slow to read and write the state to disc for every timestep.
+prohibitively slow to read and write the state to disk for every timestep.
 Therefore we support a checkpoint based system.
 
 During the forward simulation, we determine if the state should be placed in
-memory or written to disc. The disc files are restart capable checkpoints
-directly from Neko and are used to restart the forward simulation. The memory
-checkpoints are a RAM based copy of the required state variables, and not a
-complete memory of the forward state.
+memory or written to disk. The disk files are restart capable checkpoints
+directly from Neko and are used to restart the forward simulation. What they
+hold, in each file format, is described under
+[Checkpoint files](https://neko.cfd/docs/develop/d7/d7f/io.html#checkpoint-files)
+in the Neko documentation. The memory checkpoints are a RAM based copy of the
+required state variables, and not a complete memory of the forward state.
 
 The current checkpoint implementation supports the following algorithms:
 
-- Linear: Store a regular interval of restart capable checkpoints to disc.
+- Linear: Store a regular interval of restart capable checkpoints to disk.
 
 By default, Neko-TOP stores pressure, velocity, every scalar field, and every
 scalar field's first time lag in the checkpoint, and users can specify extra
@@ -75,9 +77,7 @@ state recovery has just restored, which the lag holds (see \ref
 adjoint-scalar-time-levels "Time levels in the unsteady adjoint"). For the
 memory checkpoints, each scalar field therefore costs two stored fields rather
 than one: on top of the four fixed fields for pressure and velocity, a case
-with n scalars stores 2n extra fields per memory checkpoint. Neko's own disc
-checkpoint format already stored every scalar's first lag before this change,
-so a disc checkpoint's size is unaffected.
+with n scalars stores 2n extra fields per memory checkpoint.
 
 ### Parameters
 
@@ -97,7 +97,62 @@ There is no `enabled` key: nothing reads one, and the block is active whenever
 
 ### Linear algorithm
 
-The forward simulation will be restarted from the disc checkpoint when the
+The forward simulation will be restarted from the disk checkpoint when the
 adjoint simulation requires the state. The forward simulation will be
 progressed to the next checkpoint, and the intermediate states will be stored
 in memory.
+
+### Limitations of the recompute
+
+The recompute restarts the forward simulation from a disk checkpoint and
+takes its time steps again in the same way as the forward simulation. It
+therefore restores only what a restart in Neko restores, and the recomputed
+states match those of the forward simulation as far as such a restart allows.
+What a checkpoint holds and what a restart guarantees are described under
+[Checkpoint files](https://neko.cfd/docs/develop/d7/d7f/io.html#checkpoint-files)
+and under "Restarts and joblimit" in the
+[case file](https://neko.cfd/docs/develop/dd/d33/case-file.html)
+documentation of Neko.
+
+Each recomputed time step runs everything a forward time step runs: the
+`preprocess` of the user and of the simulation components, the fluid and the
+scalars, the `compute` of the simulation components and of the user, and the
+output. The adjoint asks for the states from the last time step to the first,
+so the recompute restarts from the disk checkpoints from the last to the
+first, each time stepping forward to the next checkpoint, and the simulation
+time moves back at every restart.
+
+All of this already ran on these time steps in the forward simulation, so the
+case must meet the following:
+
+- No output on the recomputed time steps. Set `case.fluid.output_control` to
+  `"never"`, as well as `case.checkpoint_control` if it is set, and leave out
+  simulation components that write output or gather statistics, such as
+  `probes` and `fluid_stats`. Otherwise the output of the forward simulation
+  is written a second time and statistics count the recomputed time steps
+  twice. The recomputed states and the output of the adjoint simulation are
+  not affected.
+- No dependence on how often a computation ran. The `preprocess` and the
+  `compute` of the user and of the simulation components run again on the
+  recomputed time steps, so they must depend on the time state and the
+  fields only, not on how often or in which order they were called, unless
+  what they depend on is restored at the restart.
+- No time step depending on a result of a `compute`, such as a forcing that
+  the user's `compute` adjusts. A restart does not run the `compute`, so the
+  first time step after it reads the result of the last `compute` before the
+  restart, which belongs to another time step.
+
+Neko-TOP adds the following restrictions of its own:
+
+- Schedules in time steps. The recompute restarts the case at the time step
+  of the disk checkpoint. A schedule in time steps continues from there as
+  Neko continues it after a restart, which need not match the forward
+  simulation.
+- The `extra_fields` of the checkpoint, which are kept in memory only. At the
+  time steps restored from a disk checkpoint, they hold what the restart
+  leaves in them.
+
+The time-step controllers of the forward, the adjoint and the recomputed
+simulations of an unsteady problem are initialised from `case.time`. An
+unsteady problem needs a fixed time step: `case.time.variable_timestep` and
+`case.time.exact_output_time` set to `true` abort at set-up.

@@ -228,12 +228,17 @@ jobs:
       # Build and test the code
       # ---------------------------------------------------------------------- #
 
+      # Configure with the compilers of the matrix. Only the HIP backend
+      # enables C, so the C compiler is passed through CC: CMake reports an
+      # unused CMAKE_C_COMPILER as a warning on the other backends.
       - name: Configuration
         env:
           JSON_FORTRAN_DIR: ${{ steps.get-json-fortran.outputs.install-dir }}
           NEKO_DIR: ${{ steps.get-neko.outputs.install-dir }}
           PFUNIT_DIR: ${{ steps.get-pfunit.outputs.install-dir }}
           HDF5_ROOT: ${{ steps.get-hdf5.outputs.install-dir }}
+          FC: ${{ steps.setup-compiler.outputs.f-compiler }}
+          CC: ${{ steps.setup-compiler.outputs.c-compiler }}
         run: |
           if [ "${{ matrix.backend }}" == "CPU" ]; then
             TEST=ON
@@ -241,6 +246,7 @@ jobs:
             TEST=OFF
           fi
           cmake -B build -S . -G Ninja --fresh \
+            -DCMAKE_Fortran_COMPILER=$FC \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
             -DBUILD_TESTING=$TEST

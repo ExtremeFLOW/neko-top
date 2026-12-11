@@ -3,8 +3,8 @@
   "$id": "urn:neko-top:schema:adjoint-fluid",
   "$defs": {
     "boundaryCondition": {
-      "description": "A boundary condition of the adjoint velocity and pressure. For `normal_outflow`, `value` or `file_name` is required syntactically (neko src/bc/non_normal_aligned.f90:122-158 aborts without one), but the adjoint never uses the tangential data: the BC object is not appended to the velocity conditions and only its constraint masks are used (adjoint_fluid_pnpn.f90:1051-1061), so the adjoint tangential velocity on the zone is 0 and `p_adj` is 0 there (adjoint_fluid_pnpn_bc_fctry.f90:90-91). A `file_name` is still imported and must exist.",
-      "$comment": "Factories: sources/adjoint/adjoint_fluid_pnpn_bc_fctry.f90:87-109 (pressure) and :149-191 (velocity); keys are read by Neko's boundary condition classes, so the Neko union is reused. `symmetry` (adjoint_fluid_pnpn.f90:1043), `shear_stress` (:1061-1064) and `wall_model` (:1065-1068) abort and are not listed. `user_velocity_pointwise` is a known type whose factory branch is commented out (adjoint_fluid_pnpn_bc_fctry.f90:178): the zone counts as assigned and gets a natural condition instead of the requested one (adjoint_fluid_pnpn.f90:1029,1038), so it is not accepted. `name` is read only in Neko's own fluid BC factory (neko src/fluid/fluid_pnpn_bc_fctry.f90:505,588), never by the adjoint factories, so it is rejected. `moving` is read only by Neko's no_slip_t (neko src/bc/no_slip.f90:72), while the adjoint builds a zero_dirichlet_t that reads no key, so it is rejected like `name`.",
+      "description": "A boundary condition of the adjoint velocity and pressure. For `normal_outflow`, `value` or `file_name` is required syntactically (neko src/bc/non_normal_aligned.f90:122-158 aborts without one), but the adjoint never uses the tangential data: the BC object is not appended to the velocity conditions and only its constraint masks are used (adjoint_fluid_pnpn.f90:1110-1120), so the adjoint tangential velocity on the zone is 0 and `p_adj` is 0 there (adjoint_fluid_pnpn_bc_fctry.f90:90-91). A `file_name` is still imported and must exist.",
+      "$comment": "Factories: sources/adjoint/adjoint_fluid_pnpn_bc_fctry.f90:87-109 (pressure) and :149-191 (velocity); keys are read by Neko's boundary condition classes, so the Neko union is reused. `symmetry` (adjoint_fluid_pnpn.f90:1102), `shear_stress` (:1061-1064) and `wall_model` (:1065-1068) abort and are not listed. `user_velocity_pointwise` is a known type whose factory branch is commented out (adjoint_fluid_pnpn_bc_fctry.f90:178): the zone counts as assigned and gets a natural condition instead of the requested one (adjoint_fluid_pnpn.f90:1088,1097), so it is not accepted. `name` is read only in Neko's own fluid BC factory (neko src/fluid/fluid_pnpn_bc_fctry.f90:505,588), never by the adjoint factories, so it is rejected. `moving` is read only by Neko's no_slip_t (neko src/bc/no_slip.f90:72), while the adjoint builds a zero_dirichlet_t that reads no key, so it is rejected like `name`.",
       "oneOf": [
         {
           "allOf": [
@@ -183,7 +183,7 @@
           "type": "boolean"
         },
         "output_control": {
-          "description": "When to write output. Default `never`. With `never` the adjoint field is still written once at the end of every adjoint run when `case.output_at_end` is true (the default), because simulation_adjoint_finalize forces a final write (simulation_adjoint.f90:102-104). The adjoint's output controller gets the end time only, so `case.output_at_start` does not apply to it (adjoint_case.f90:423).",
+          "description": "When to write output. Default `never`. With `never` the adjoint field is still written once at the end of every adjoint run when `case.output_at_end` is true (the default), because simulation_adjoint_finalize forces a final write (simulation_adjoint.f90:97-99). The adjoint's output controller gets the end time only, so `case.output_at_start` does not apply to it (adjoint_case.f90:423).",
           "enum": [
             "org",
             "never",
@@ -206,7 +206,7 @@
         },
         "norm_output_file": {
           "description": "File of the norm output, a `.csv` file. Default `adjoint_norm.csv`; read only when `norm_output_control` is not `never`.",
-          "$comment": "The norm is written as a vector_t (adjoint_case.f90:474-479, simulation_adjoint.f90:83,326-328), which only csv_file accepts: every other file_t type aborts on the first write ('Invalid data', neko src/io/fld_file.f90:306) or writes nothing (rea_file.f90:452-456).",
+          "$comment": "The norm is written as a vector_t (adjoint_case.f90:474-479, simulation_adjoint.f90:82,266-268), which only csv_file accepts: every other file_t type aborts on the first write ('Invalid data', neko src/io/fld_file.f90:306) or writes nothing (rea_file.f90:452-456).",
           "type": "string",
           "pattern": "\\.csv$"
         }

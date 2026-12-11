@@ -7,12 +7,12 @@
       "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
     },
     "enableOutput": {
-      "description": "Write optimiser output. Default true. With false the optimiser skips `optimization_data.csv` and the per-iteration forward and adjoint field output; the design and sensitivity files are always written (mma_optimizer.f90:137-138,199-206,253-258; optimizer.f90:521,548).",
+      "description": "Write optimiser output. Default true. With false the optimiser skips `optimization_data.csv` and the per-iteration forward and adjoint field output; the design and sensitivity files are always written (mma_optimizer.f90:137-138,199-206,256-262; optimizer.f90:526,557).",
       "type": "boolean"
     },
     "maxRuntime": {
-      "description": "Wall-clock limit as `S`, `M:S`, `H:M:S` or `D-H:M:S`; empty disables it. Default empty. The seconds-only form may be a Fortran list-directed real with a non-negative exponent (`1e3`, `5.`, `+5`, `3.6e+3`), and blanks around the string are allowed. A negative exponent (`1e-3`) aborts, because any `-` is read as the days separator. In the `M:S`, `H:M:S` and `D-H:M:S` forms the fields are plain digits here; the code also accepts list-directed forms there (`1:3e1`, `1:.5`, `+1:00:00`), which this schema does not. A duration of 0 s (`0`, `0:00`) is accepted, but the optimiser then stops after its first iteration, because the runtime-checkpoint lookup only treats a limit above 0 as enabled (optimizer.f90:342,656).",
-      "$comment": "optimizer.f90:428-429 calls read_duration, which trims the string and does a list-directed read of the seconds (neko src/common/utils.f90:598,662); the empty string returns early (utils.f90:499). Neko's `job_timelimit` pattern, which uses the same parser, is stricter; it is not referenced because the property path is not a $defs entry and the pattern has no empty alternative. The exponent has no `-` for the reason given above: neko src/common/utils.f90:607-612 reports 'Bad format' for `1e-3`, and optimizer.f90:429 passes no ierr, so it aborts.",
+      "description": "Wall-clock limit as `S`, `M:S`, `H:M:S` or `D-H:M:S`; empty disables it. Default empty. The seconds-only form may be a Fortran list-directed real with a non-negative exponent (`1e3`, `5.`, `+5`, `3.6e+3`), and blanks around the string are allowed. A negative exponent (`1e-3`) aborts, because any `-` is read as the days separator. In the `M:S`, `H:M:S` and `D-H:M:S` forms the fields are plain digits here; the code also accepts list-directed forms there (`1:3e1`, `1:.5`, `+1:00:00`), which this schema does not. A duration of 0 s (`0`, `0:00`) is accepted, but the optimiser then stops after its first iteration, because the runtime-checkpoint lookup only treats a limit above 0 as enabled (optimizer.f90:344,663).",
+      "$comment": "optimizer.f90:430-431 calls read_duration, which trims the string and does a list-directed read of the seconds (neko src/common/utils.f90:598,662); the empty string returns early (utils.f90:499). Neko's `job_timelimit` pattern, which uses the same parser, is stricter; it is not referenced because the property path is not a $defs entry and the pattern has no empty alternative. The exponent has no `-` for the reason given above: neko src/common/utils.f90:607-612 reports 'Bad format' for `1e-3`, and optimizer.f90:431 passes no ierr, so it aborts.",
       "type": "string",
       "pattern": "^ *(?:$|(?:[+]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eEdD][+]?[0-9]+)?) *$|[0-9]+:(?:[0-5]?[0-9](?:\\.[0-9]*)?) *$|[0-9]+:[0-5]?[0-9]:(?:[0-5]?[0-9](?:\\.[0-9]*)?) *$|[0-9]+-(?:[01]?[0-9]|2[0-3]):[0-5]?[0-9]:(?:[0-5]?[0-9](?:\\.[0-9]*)?) *$)"
     },
@@ -21,8 +21,8 @@
       "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
     },
     "restartFile": {
-      "description": "Optimiser checkpoint to restart from; the file must exist and end in `h5`, `hdf5` or `hf5`. At most 256 characters. Default none, but an empty value does not mean a fresh start when checkpoints of an earlier run are present: the optimiser then restarts from `<checkpoint.path>/optimizer_rt_checkpoint.h5` (only if `max_runtime` is set) or from the newest `<checkpoint.path>/<checkpoint.base>_NNNNN.h5` with NNNNN up to `max_iterations`, even when `checkpoint.interval` is <= 0 (optimizer.f90:342-376).",
-      "$comment": "optimizer.f90:1001-1013. The name is stored in character(len=256) (optimizer.f90:86) and cut silently: a longer path is looked up under its first 256 characters (optimizer.f90:435, :987, :999).",
+      "description": "Optimiser checkpoint to restart from; the file must exist and end in `h5`, `hdf5` or `hf5`. At most 256 characters. Default none, but an empty value does not mean a fresh start when checkpoints of an earlier run are present: the optimiser then restarts from `<checkpoint.path>/optimizer_rt_checkpoint.h5` (only if `max_runtime` is set) or from the newest `<checkpoint.path>/<checkpoint.base>_NNNNN.h5` with NNNNN up to `max_iterations`, even when `checkpoint.interval` is <= 0 (optimizer.f90:344-378).",
+      "$comment": "optimizer.f90:1008-1020. The name is stored in character(len=256) (optimizer.f90:86) and cut silently: a longer path is looked up under its first 256 characters (optimizer.f90:437, :987, :999).",
       "type": "string",
       "pattern": "^$|\\.(h5|hdf5|hf5)$",
       "maxLength": 256,
@@ -34,8 +34,8 @@
       ]
     },
     "checkpoint": {
-      "description": "Optimiser checkpointing. Shared by every solver (optimizer.f90:415-450).",
-      "$comment": "path and base are stored in character(len=256) (optimizer.f90:89-90), but the file name `path + '/' + base + '_NNNNN.h5'` is built by an internal write into one character(len=256) (optimizer.f90:827-829,858-862), which aborts with 'End of record' when it is longer, in every fresh run: init_base builds it to look for earlier checkpoints (:363-366), even with checkpointing disabled. Expressed here: the default of the key that is absent (path `./checkpoints/`, 14 characters; base `optimizer_checkpoint`, 20) bounds the other. A sum of two given lengths cannot be expressed, and neither can the runtime checkpoint `optimizer_rt_checkpoint`, which with a non-empty `max_runtime` needs `path` plus a missing '/' to be at most 230 characters (:350-351).",
+      "description": "Optimiser checkpointing. Shared by every solver (optimizer.f90:417-452).",
+      "$comment": "path and base are stored in character(len=256) (optimizer.f90:89-90), but the file name `path + '/' + base + '_NNNNN.h5'` is built by an internal write into one character(len=256) (optimizer.f90:834-836,865-869), which aborts with 'End of record' when it is longer, in every fresh run: init_base builds it to look for earlier checkpoints (:363-366), even with checkpointing disabled. Expressed here: the default of the key that is absent (path `./checkpoints/`, 14 characters; base `optimizer_checkpoint`, 20) bounds the other. A sum of two given lengths cannot be expressed, and neither can the runtime checkpoint `optimizer_rt_checkpoint`, which with a non-empty `max_runtime` needs `path` plus a missing '/' to be at most 230 characters (:350-351).",
       "type": "object",
       "allOf": [
         {
@@ -100,7 +100,7 @@
         },
         "format": {
           "description": "`h5`, `hdf5`, `hf5` or `hdf`. Default `hdf5`.",
-          "$comment": "optimizer.f90:852",
+          "$comment": "optimizer.f90:859",
           "enum": [
             "h5",
             "hdf5",
