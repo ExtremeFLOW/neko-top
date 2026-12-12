@@ -112,6 +112,32 @@ target_link_libraries(neko-top PUBLIC
 
 add_library(${PROJECT_NAME}::neko-top ALIAS neko-top)
 
+# The drivers, as INTERFACE libraries carrying the driver source and linking
+# the library, so that linking one to an executable gives it its main
+# program. They are exported as ${PROJECT_NAME}::driver_<driver>, with the
+# hyphen of the file name replaced by an underscore.
+include(GNUInstallDirs)
+set(NEKO_TOP_DRIVER_INSTALL_DIR ${CMAKE_INSTALL_DATADIR}/neko-top/drivers)
+set(NEKO_TOP_DRIVER_TARGETS "")
+foreach(driver neko neko-user topopt topopt-user)
+    string(REPLACE "-" "_" driver_name "driver_${driver}")
+    add_library(neko-top-${driver_name} INTERFACE)
+    target_sources(neko-top-${driver_name} INTERFACE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/drivers/${driver}.f90>
+        $<INSTALL_INTERFACE:${NEKO_TOP_DRIVER_INSTALL_DIR}/${driver}.f90>
+    )
+    target_link_libraries(neko-top-${driver_name} INTERFACE neko-top)
+    set_target_properties(neko-top-${driver_name} PROPERTIES
+        EXPORT_NAME ${driver_name}
+    )
+    add_library(${PROJECT_NAME}::${driver_name}
+        ALIAS neko-top-${driver_name})
+    list(APPEND NEKO_TOP_DRIVER_TARGETS neko-top-${driver_name})
+    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/${driver}.f90
+        DESTINATION ${NEKO_TOP_DRIVER_INSTALL_DIR}
+    )
+endforeach()
+
 # Install the neko-top library and its modules.
 # These should adhere to the CMake installation conventions.
 
@@ -122,6 +148,7 @@ install(TARGETS neko-top
     RUNTIME DESTINATION bin/neko-top
     INCLUDES DESTINATION include/neko-top
 )
+install(TARGETS ${NEKO_TOP_DRIVER_TARGETS} EXPORT neko-top-targets)
 install(EXPORT neko-top-targets
     NAMESPACE ${PROJECT_NAME}::
     DESTINATION lib/cmake/${PROJECT_NAME}
@@ -129,4 +156,26 @@ install(EXPORT neko-top-targets
 install(DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY}/
     DESTINATION include/neko-top
     FILES_MATCHING PATTERN "*.mod"
+)
+
+# The package configuration, so that an installed Neko-TOP can be found with
+# find_package(Neko-TOP). It records the device backend and the dependencies
+# of this build.
+include(CMakePackageConfigHelpers)
+configure_package_config_file(
+    ${PROJECT_SOURCE_DIR}/cmake/${PROJECT_NAME}Config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake
+    INSTALL_DESTINATION lib/cmake/${PROJECT_NAME}
+    PATH_VARS NEKO_TOP_DRIVER_INSTALL_DIR
+)
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMinorVersion
+)
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake
+    ${PROJECT_SOURCE_DIR}/cmake/NekoTopAddExecutable.cmake
+    DESTINATION lib/cmake/${PROJECT_NAME}
 )
