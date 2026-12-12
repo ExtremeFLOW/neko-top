@@ -2,9 +2,13 @@
 # installed, and the example doing so must reproduce the in-tree example it
 # mirrors. The test installs this build to a prefix in the build tree,
 # configures and builds examples/installed_rugby_ball against it with
-# find_package(Neko-TOP), builds examples/rugby_ball in-tree, runs both for
+# find_package(Neko-TOP), runs it and the in-tree examples/rugby_ball for
 # two optimisation iterations on two ranks, and requires identical output.
 # See check_installed_example.cmake.
+
+# The reference executable is built with the tests, not by the test, which
+# must not rebuild anything it has installed.
+add_dependencies(Tests rugby_ball)
 
 set(work_dir ${CMAKE_CURRENT_BINARY_DIR}/installed_example)
 file(MAKE_DIRECTORY ${work_dir})
@@ -15,7 +19,6 @@ add_test(NAME installed_example
         -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
         -DEXAMPLE_DIR=${CMAKE_SOURCE_DIR}/examples/installed_rugby_ball
         -DWORK_DIR=${work_dir}
-        -DREFERENCE_TARGET=rugby_ball
         -DREFERENCE_EXE=$<TARGET_FILE:rugby_ball>
         -DNEKO_PREFIX=${neko_PREFIX}
         "-DGENERATOR=${CMAKE_GENERATOR}"
