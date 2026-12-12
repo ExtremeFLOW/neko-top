@@ -162,6 +162,19 @@ install(DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY}/
 # find_package(Neko-TOP). It records the device backend and the dependencies
 # of this build.
 include(CMakePackageConfigHelpers)
+
+# Where the build found HDF5: the prefix above the directory of its Fortran
+# library.
+set(NEKO_TOP_HDF5_ROOT "")
+if (HAVE_HDF5 AND HDF5_Fortran_LIBRARIES)
+    list(GET HDF5_Fortran_LIBRARIES 0 hdf5_library)
+    if (IS_ABSOLUTE "${hdf5_library}" AND EXISTS "${hdf5_library}")
+        get_filename_component(hdf5_library_dir "${hdf5_library}" DIRECTORY)
+        get_filename_component(NEKO_TOP_HDF5_ROOT "${hdf5_library_dir}"
+            DIRECTORY)
+    endif()
+endif()
+
 configure_package_config_file(
     ${PROJECT_SOURCE_DIR}/cmake/${PROJECT_NAME}Config.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake

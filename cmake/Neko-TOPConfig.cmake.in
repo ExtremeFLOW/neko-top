@@ -17,13 +17,15 @@
 #
 # The dependencies are resolved as in the build of Neko-TOP: Neko and
 # JSON-Fortran through pkg-config, from the directories they were found in
-# then, and the rest with find_package.
+# then, and the rest with find_package. HDF5 is looked for where the build
+# found it unless HDF5_ROOT is set; MPI and BLAS/LAPACK are found with the
+# caller's settings, such as MPI_Fortran_COMPILER and BLA_VENDOR.
 
 @PACKAGE_INIT@
 
 if (NOT CMAKE_Fortran_COMPILER_LOADED)
     set(Neko-TOP_FOUND FALSE)
-    set(Neko-TOP_NOT_FOUND_MESSAGE
+    string(CONCAT Neko-TOP_NOT_FOUND_MESSAGE
         "Neko-TOP needs Fortran: enable it in project() or with "
         "enable_language(Fortran) before find_package(Neko-TOP).")
     return()
@@ -60,14 +62,42 @@ endif()
 
 if ("@HAVE_HDF5@")
     # As in the build: the HDF5 configuration file does not provide the
-    # Fortran interface on every installation.
+    # Fortran interface on every installation. The caller's setting is
+    # restored afterwards.
+    if (DEFINED HDF5_NO_FIND_PACKAGE_CONFIG_FILE)
+        set(_neko_top_hdf5_no_config "${HDF5_NO_FIND_PACKAGE_CONFIG_FILE}")
+    endif()
     set(HDF5_NO_FIND_PACKAGE_CONFIG_FILE TRUE)
+
+    # Without a location of the caller's, look where the build found HDF5.
+    set(_neko_top_hdf5_root_set FALSE)
+    if (NOT DEFINED HDF5_ROOT AND NOT DEFINED ENV{HDF5_ROOT} AND
+        NOT "@NEKO_TOP_HDF5_ROOT@" STREQUAL "")
+        set(HDF5_ROOT "@NEKO_TOP_HDF5_ROOT@")
+        set(_neko_top_hdf5_root_set TRUE)
+    endif()
+
     find_dependency(HDF5 COMPONENTS Fortran)
+
+    if (_neko_top_hdf5_root_set)
+        unset(HDF5_ROOT)
+    endif()
+    unset(_neko_top_hdf5_root_set)
+    if (DEFINED _neko_top_hdf5_no_config)
+        set(HDF5_NO_FIND_PACKAGE_CONFIG_FILE "${_neko_top_hdf5_no_config}")
+        unset(_neko_top_hdf5_no_config)
+    else()
+        unset(HDF5_NO_FIND_PACKAGE_CONFIG_FILE)
+    endif()
 endif()
 
 if (Neko-TOP_DEVICE_TYPE STREQUAL "CUDA")
     find_dependency(CUDAToolkit)
 elseif (Neko-TOP_DEVICE_TYPE STREQUAL "HIP")
+    # The hipblas and hipsolver packages need C.
+    if (NOT CMAKE_C_COMPILER_LOADED)
+        enable_language(C)
+    endif()
     find_dependency(hipblas)
     find_dependency(hipsolver)
 endif()
@@ -77,6 +107,23 @@ endif()
 # Neko-TOP modules were compiled against these, so no other copy will do.
 
 find_dependency(PkgConfig)
+
+# pkg_check_modules caches its result. When the recorded directories differ
+# from those of the previous configuration of the caller's build, as after
+# Neko-TOP was reinstalled against another Neko, the result is looked up again.
+set(_neko_top_pc_dirs "@NEKO_PC_DIR@:@JSON_FORTRAN_PC_DIR@")
+if (DEFINED _NEKO_TOP_PC_DIRS AND
+    NOT _NEKO_TOP_PC_DIRS STREQUAL _neko_top_pc_dirs)
+    foreach(_neko_top_pkg IN ITEMS neko json-fortran)
+        unset(__pkg_config_checked_${_neko_top_pkg} CACHE)
+        unset(__pkg_config_arguments_${_neko_top_pkg} CACHE)
+        unset(${_neko_top_pkg}_FOUND CACHE)
+    endforeach()
+    unset(_neko_top_pkg)
+endif()
+set(_NEKO_TOP_PC_DIRS "${_neko_top_pc_dirs}" CACHE INTERNAL
+    "pkg-config directories of the Neko-TOP found last")
+unset(_neko_top_pc_dirs)
 
 if (DEFINED ENV{PKG_CONFIG_PATH})
     set(_neko_top_saved_pkg_config_path "$ENV{PKG_CONFIG_PATH}")
@@ -102,7 +149,7 @@ endif()
 
 if (NOT json-fortran_FOUND OR NOT neko_FOUND)
     set(Neko-TOP_FOUND FALSE)
-    set(Neko-TOP_NOT_FOUND_MESSAGE
+    string(CONCAT Neko-TOP_NOT_FOUND_MESSAGE
         "Neko or JSON-Fortran not found by pkg-config. Neko-TOP was built "
         "against @NEKO_PC_DIR@/neko.pc and "
         "@JSON_FORTRAN_PC_DIR@/json-fortran.pc.")
@@ -111,7 +158,7 @@ endif()
 
 if (NOT _neko_top_neko_backend STREQUAL Neko-TOP_DEVICE_TYPE)
     set(Neko-TOP_FOUND FALSE)
-    set(Neko-TOP_NOT_FOUND_MESSAGE
+    string(CONCAT Neko-TOP_NOT_FOUND_MESSAGE
         "Neko-TOP was built for the ${Neko-TOP_DEVICE_TYPE} backend, but the "
         "Neko found is built for ${_neko_top_neko_backend}.")
     return()
