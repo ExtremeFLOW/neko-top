@@ -34,8 +34,9 @@ finds was built for another one. The other dependencies, MPI, OpenMP,
 BLAS/LAPACK, HDF5 and the CUDA or HIP libraries of a device build, are found
 with `find_package` as in the build of Neko-TOP:
 
-- HDF5 is looked for where the build of Neko-TOP found it, unless
-  `HDF5_ROOT` is set, as a CMake or an environment variable.
+- HDF5 is looked for where the build of Neko-TOP found it, if that still
+  exists, unless `HDF5_ROOT` is set, as a CMake or an environment variable.
+  Otherwise it is looked for in the default locations.
 - MPI and BLAS/LAPACK are not recorded. If the build of Neko-TOP needed
   settings to find them, such as `MPI_Fortran_COMPILER` or `BLA_VENDOR`,
   give your project the same ones.

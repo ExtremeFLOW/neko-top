@@ -18,8 +18,9 @@
 # The dependencies are resolved as in the build of Neko-TOP: Neko and
 # JSON-Fortran through pkg-config, from the directories they were found in
 # then, and the rest with find_package. HDF5 is looked for where the build
-# found it unless HDF5_ROOT is set; MPI and BLAS/LAPACK are found with the
-# caller's settings, such as MPI_Fortran_COMPILER and BLA_VENDOR.
+# found it, if that still exists, unless HDF5_ROOT is set; MPI and
+# BLAS/LAPACK are found with the caller's settings, such as
+# MPI_Fortran_COMPILER and BLA_VENDOR.
 
 @PACKAGE_INIT@
 
@@ -69,10 +70,11 @@ if ("@HAVE_HDF5@")
     endif()
     set(HDF5_NO_FIND_PACKAGE_CONFIG_FILE TRUE)
 
-    # Without a location of the caller's, look where the build found HDF5.
+    # Without a location of the caller's, look where the build found HDF5,
+    # if it is still there.
     set(_neko_top_hdf5_root_set FALSE)
     if (NOT DEFINED HDF5_ROOT AND NOT DEFINED ENV{HDF5_ROOT} AND
-        NOT "@NEKO_TOP_HDF5_ROOT@" STREQUAL "")
+        IS_DIRECTORY "@NEKO_TOP_HDF5_ROOT@")
         set(HDF5_ROOT "@NEKO_TOP_HDF5_ROOT@")
         set(_neko_top_hdf5_root_set TRUE)
     endif()
@@ -108,22 +110,15 @@ endif()
 
 find_dependency(PkgConfig)
 
-# pkg_check_modules caches its result. When the recorded directories differ
-# from those of the previous configuration of the caller's build, as after
-# Neko-TOP was reinstalled against another Neko, the result is looked up again.
-set(_neko_top_pc_dirs "@NEKO_PC_DIR@:@JSON_FORTRAN_PC_DIR@")
-if (DEFINED _NEKO_TOP_PC_DIRS AND
-    NOT _NEKO_TOP_PC_DIRS STREQUAL _neko_top_pc_dirs)
-    foreach(_neko_top_pkg IN ITEMS neko json-fortran)
-        unset(__pkg_config_checked_${_neko_top_pkg} CACHE)
-        unset(__pkg_config_arguments_${_neko_top_pkg} CACHE)
-        unset(${_neko_top_pkg}_FOUND CACHE)
-    endforeach()
-    unset(_neko_top_pkg)
-endif()
-set(_NEKO_TOP_PC_DIRS "${_neko_top_pc_dirs}" CACHE INTERNAL
-    "pkg-config directories of the Neko-TOP found last")
-unset(_neko_top_pc_dirs)
+# pkg_check_modules caches its result, and would keep a Neko or JSON-Fortran
+# found before: by the caller, or for a Neko-TOP installed against others.
+# The cached results are dropped, so that the recorded ones are looked up.
+foreach(_neko_top_pkg IN ITEMS neko json-fortran)
+    unset(__pkg_config_checked_${_neko_top_pkg} CACHE)
+    unset(__pkg_config_arguments_${_neko_top_pkg} CACHE)
+    unset(${_neko_top_pkg}_FOUND CACHE)
+endforeach()
+unset(_neko_top_pkg)
 
 if (DEFINED ENV{PKG_CONFIG_PATH})
     set(_neko_top_saved_pkg_config_path "$ENV{PKG_CONFIG_PATH}")

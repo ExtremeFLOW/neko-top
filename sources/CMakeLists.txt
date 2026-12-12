@@ -163,10 +163,14 @@ install(DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY}/
 # of this build.
 include(CMakePackageConfigHelpers)
 
-# Where the build found HDF5: the prefix above the directory of its Fortran
-# library.
+# Where the build found HDF5: the HDF5_ROOT it was given, if absolute, else
+# the prefix above the directory of its Fortran library.
 set(NEKO_TOP_HDF5_ROOT "")
-if (HAVE_HDF5 AND HDF5_Fortran_LIBRARIES)
+if (HAVE_HDF5 AND IS_ABSOLUTE "${HDF5_ROOT}")
+    set(NEKO_TOP_HDF5_ROOT "${HDF5_ROOT}")
+elseif (HAVE_HDF5 AND IS_ABSOLUTE "$ENV{HDF5_ROOT}")
+    set(NEKO_TOP_HDF5_ROOT "$ENV{HDF5_ROOT}")
+elseif (HAVE_HDF5 AND HDF5_Fortran_LIBRARIES)
     list(GET HDF5_Fortran_LIBRARIES 0 hdf5_library)
     if (IS_ABSOLUTE "${hdf5_library}" AND EXISTS "${hdf5_library}")
         get_filename_component(hdf5_library_dir "${hdf5_library}" DIRECTORY)
