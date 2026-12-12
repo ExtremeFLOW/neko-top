@@ -21,6 +21,7 @@ module user
   use mask_ops, only: mask_exterior_const
   use scratch_registry, only: neko_scratch_registry
   use neko_config, only: NEKO_BCKND_DEVICE
+  use utils, only: neko_error
   implicit none
   private
 
@@ -29,6 +30,8 @@ module user
   !> A minimum volume constraint on a point zone,
   !! \f$ V_\text{min} - \frac{1}{|\Omega_O|}\int_{\Omega_O} \rho d\Omega
   !! \le 0 \f$, with \f$\Omega_O\f$ the point zone.
+  !! Unlike the built-in `volume` constraint, it has no maximum volume
+  !! (`is_max`) and no `mapping` of the design.
   type, extends(constraint_t) :: user_volume_t
      !> The minimum volume fraction \f$V_\text{min}\f$
      real(kind=rp) :: limit = 0.0_rp
@@ -89,6 +92,9 @@ contains
     call json_get(json, "limit", this%limit)
 
     call this%init_base(name, design%size(), mask_name)
+    if (.not. this%has_mask) then
+       call neko_error("user_volume: mask_name must name a point zone")
+    end if
     this%c_Xh => simulation%neko_case%fluid%c_Xh
 
     ! The volume of the point zone
@@ -100,6 +106,9 @@ contains
     ! The sensitivity is constant: -1 / |Omega_O| in the zone, 0 outside
     call vector_cfill(this%sensitivity, -1.0_rp / this%volume_domain)
     call mask_exterior_const(this%sensitivity, this%mask, 0.0_rp)
+
+    ! The value is computed by update_value, which the problem calls before
+    ! it uses the value.
   end subroutine user_volume_init_json_sim
 
   !> Destructor.

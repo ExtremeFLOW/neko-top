@@ -20,7 +20,7 @@ under the type name `user_volume`, see
 [Custom objectives and constraints](@ref objectives_custom).
 
 The constraint requires the design to fill at least the fraction `limit` of
-the point zone `mask_name`:
+the point zone `mask_name`, which it requires:
 
 \f[
 V_\text{min} - \frac{1}{|\Omega_O|}\int_{\Omega_O} \rho d\Omega \le 0,
