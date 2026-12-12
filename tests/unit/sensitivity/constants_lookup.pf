@@ -291,7 +291,8 @@ contains
     values = [samples(1)]
     iterations = n_samples
     do k = 2, n_samples
-       if (samples(k) .ne. samples(k - 1)) then
+       if (.not. (samples(k) .ge. samples(k - 1) .and. &
+            samples(k) .le. samples(k - 1))) then
           if (size(values) .eq. 1) iterations = k - 1
           values = [values, samples(k)]
        end if
