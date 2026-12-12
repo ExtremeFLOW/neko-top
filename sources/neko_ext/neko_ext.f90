@@ -43,6 +43,7 @@ module neko_ext
   use case, only: case_t
   use adjoint_case, only: adjoint_case_t
   use json_utils, only: json_get, json_get_or_default
+  use json_utils_ext, only: json_key_fallback
   use num_types, only: rp, dp
   use simcomp_executor, only: neko_simcomps
   use flow_ic, only: set_flow_ic
@@ -238,16 +239,11 @@ contains
        call json_get(neko_case%params, &
             'case.scalar.initial_condition', json_subdict)
        if (trim(string_val) .ne. 'user') then
-          if (trim(neko_case%scalars%scalar_fields(1)%scalar%name) .eq. &
-               'temperature') then
-             call set_scalar_ic(neko_case%scalars%scalar_fields(1)%scalar%s, &
-                  neko_case%fluid%c_Xh, neko_case%fluid%gs_Xh, string_val, &
-                  json_subdict, 0)
-          else
-             call set_scalar_ic(neko_case%scalars%scalar_fields(1)%scalar%s, &
-                  neko_case%fluid%c_Xh, neko_case%fluid%gs_Xh, string_val, &
-                  json_subdict, 1)
-          end if
+          ! Scalar k defaults to field-file slot k - 1, where Neko writes
+          ! it, as in Neko's scalars_set_initial_conditions. Here k = 1.
+          call set_scalar_ic(neko_case%scalars%scalar_fields(1)%scalar%s, &
+               neko_case%fluid%c_Xh, neko_case%fluid%gs_Xh, string_val, &
+               json_subdict, 0)
        else
           call set_scalar_ic(neko_case%scalars%scalar_fields(1)%scalar%name, &
                neko_case%scalars%scalar_fields(1)%scalar%s, &
@@ -264,8 +260,10 @@ contains
     ! Reset the "freeze" parameter of the flow
     ! ------------------------------------------------------------------------ !
 
+    ! Read the key Neko reads at initialisation, so a freeze from the case
+    ! file is kept and one a simulation component set is undone.
     call json_get_or_default(neko_case%params, &
-         'case.fluid.freeze_flow', freezeflow, .false.)
+         'case.fluid.freeze', freezeflow, .false.)
 
     neko_case%fluid%freeze = freezeflow
 
@@ -295,7 +293,7 @@ contains
     character(len=*), intent(in) :: output_base_fname
     real(kind=dp) :: t
     integer :: i
-    character(len=:), allocatable :: string_val
+    character(len=:), allocatable :: string_val, json_key
     logical :: has_scalar, freezeflow
     type(field_t), pointer :: u_adj, v_adj, w_adj, p_adj, s_adj
     type(json_file) :: json_subdict
@@ -416,24 +414,20 @@ contains
           call field_rzero(s_scheme%abx2)
        end select
 
-       ! reset the forward scalar
+       ! reset the adjoint scalar
        call json_get(neko_case%params, &
             'case.adjoint_scalar.initial_condition.type', string_val)
        call json_get(neko_case%params, &
             'case.adjoint_scalar.initial_condition', json_subdict)
        if (trim(string_val) .ne. 'user') then
-          if (trim(neko_case%scalars%scalar_fields(1)%scalar%name) .eq. &
-               'temperature') then
-             call set_scalar_ic( &
-                  adjoint_case%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
-                  adjoint_case%fluid_adj%c_Xh, adjoint_case%fluid_adj%gs_Xh, &
-                  string_val, json_subdict, 0)
-          else
-             call set_scalar_ic( &
-                  adjoint_case%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
-                  adjoint_case%fluid_adj%c_Xh, adjoint_case%fluid_adj%gs_Xh, &
-                  string_val, json_subdict, 1)
-          end if
+          ! Adjoint scalar k defaults to field-file slot k - 1, where
+          ! adjoint_output_t writes it (the first in the temperature slot);
+          ! the same rule as Neko's scalars_set_initial_conditions.
+          ! Here k = 1.
+          call set_scalar_ic( &
+               adjoint_case%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
+               adjoint_case%fluid_adj%c_Xh, adjoint_case%fluid_adj%gs_Xh, &
+               string_val, json_subdict, 0)
        else
           call neko_error("adjoint scalar user IC not supported")
        end if
@@ -446,8 +440,11 @@ contains
     ! Reset the "freeze" parameter of the flow
     ! ------------------------------------------------------------------------ !
 
-    call json_get_or_default(neko_case%params, &
-         'case.adjoint_fluid.freeze_flow', freezeflow, .false.)
+    ! Read the keys the adjoint fluid reads at initialisation, so a frozen
+    ! fluid also freezes its adjoint unless the adjoint fluid sets its own.
+    json_key = json_key_fallback(neko_case%params, &
+         'case.adjoint_fluid.freeze', 'case.fluid.freeze')
+    call json_get_or_default(neko_case%params, json_key, freezeflow, .false.)
 
     adjoint_case%fluid_adj%freeze = freezeflow
 

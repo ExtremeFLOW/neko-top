@@ -111,6 +111,11 @@ Method of Moving Asymptotes, and handles both constrained and unconstrained
 problems. See \subpage MMA for the algorithm and
 \ref configuration-solver-mma "MMA Options" for its case-file settings.
 
+Its `validate` checks the constraint values of the final design exactly. A
+value above zero, however small, stops the run with an error that gives the
+largest constraint value, and a NaN value stops it with an error of its own.
+The decision itself is the pure function `mma_optimizer_feasible`.
+
 ### Steepest descent with move limits {#optimizer-concrete-steepest-descent}
 
 `steepest_descent_optimizer_t`

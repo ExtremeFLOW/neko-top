@@ -14,6 +14,14 @@
 # ranks must match the same solve spread over both, for both subsolvers and
 # both backends. It needs two ranks on every backend, for the same reason.
 #
+# mma_dip_bisection: with the option bisection, the dual subsolver for a
+# single constraint must converge on a subproblem on which the plain Newton
+# iteration on the multiplier cycles between two plateaus of the dual
+# derivative, and must log an epsilon level that ends unconverged. The option
+# must be off by default, and an error with pdip or more than one constraint.
+# The design variables are spread over two ranks, so it is registered here
+# like the other two-rank tests.
+#
 # mma_checkpoint_cpu_backend: saving an HDF5 checkpoint of a cpu-backend MMA
 # must not change its state, which on a device build lives only on the host.
 # It needs HDF5 and two ranks on every backend, for the same reason.
@@ -94,6 +102,29 @@ set_tests_properties(mma_empty_rank PROPERTIES
 
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     target_compile_options(mma_empty_rank PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+add_pfunit_ctest(mma_dip_bisection
+    TEST_SOURCES mma_dip_bisection.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 2
+)
+
+add_dependencies(Unit
+    mma_dip_bisection
+)
+
+set_tests_properties(mma_dip_bisection PROPERTIES
+    LABELS "unit;mma"
+    ENVIRONMENT "NEKO_LOG_FILE=mma_dip_bisection.log"
+    TIMEOUT 120
+)
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(mma_dip_bisection PRIVATE
         $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
     )
 endif()

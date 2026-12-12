@@ -35,13 +35,14 @@ their own options in a nested object named after the type.
 
 ### Common solver settings {#configuration-solver-common}
 
-| Json entry            | Description                                                             | Admissible Values                 | Default value      |
-| ---------------------- | ------------------------------------------------------------------------ | ------------------------------------ | --------------------- |
-| `type`                | Selects the optimizer.                                                  | `"mma"` or `"steepest_descent"`   | *(required)*        |
-| `max_iterations`      | Maximum number of outer optimization iterations.                       | Integer, `> 0`                     | `100`               |
-| `enable_output`       | Write the convergence log (`optimization_data.csv`) and the simulation output at every iteration. | `.true.` or `.false.` | `.true.`            |
-| `stop_design_change`  | Stop once the maximum design change drops strictly below this value.   | Real, `> 0`                        | machine epsilon     |
-| `max_runtime`         | Maximum wall-clock runtime, as a duration string (e.g. `1-12:00:00` for one day and twelve hours). Empty disables the limit. | String                | `""` (disabled)     |
+| Json entry           | Description                                                                                                                                                                                 | Admissible Values               | Default value   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | --------------- |
+| `type`               | Selects the optimizer.                                                                                                                                                                      | `"mma"` or `"steepest_descent"` | *(required)*    |
+| `max_iterations`     | Maximum number of outer optimization iterations.                                                                                                                                            | Integer, `> 0`                  | `100`           |
+| `enable_output`      | Write the convergence log (`optimization_data.csv`) and the simulation output at every iteration.                                                                                           | `.true.` or `.false.`           | `.true.`        |
+| `stop_design_change` | Stop once the maximum design change drops strictly below this value.                                                                                                                        | Real, `> 0`                     | machine epsilon |
+| `tolerance`          | Stop once the KKT infinity-norm residual (`residumax`) drops strictly below this value. Only consulted by the `mma` optimizer (see \ref configuration-solver-steepest-descent-convergence). | Real, `> 0`                     | `1.0e-3`        |
+| `max_runtime`        | Maximum wall-clock runtime, as a duration string (e.g. `1-12:00:00` for one day and twelve hours). Empty disables the limit.                                                                | String                          | `""` (disabled) |
 
 Restart and checkpoint keys (`restart_file`, `checkpoint.*`) are likewise read
 the same way by every optimizer; see
@@ -50,13 +51,15 @@ the same way by every optimizer; see
 ### The Method of Moving Asymptotes (MMA) {#configuration-solver-mma}
 
 In a case file, MMA is configured in `optimization.solver`, with MMA-specific
-settings under `optimization.solver.mma`.
+settings under `optimization.solver.mma`. The exception is `tolerance`, which
+MMA reads from `optimization.solver` itself.
 
 ```json
 {
   "optimization": {
     "solver": {
       "type": "mma",
+      "tolerance": 1.0e-3,
       "mma": {
         // MMA options go here
       }
@@ -65,27 +68,39 @@ settings under `optimization.solver.mma`.
 }
 ```
 
-| Json entry   | Description                                             | Admissible Values     | Default value                                      |
-| ------------ | ------------------------------------------------------- | --------------------- | -------------------------------------------------- |
-| `max_iter`   | Maximum number of iterations in the MMA subsolver.      | Integer, `> 0`        | `100`                                              |
-| `epsimin`    | Minimum barrier parameter used by MMA.                  | Real, `> 0`           | `1.0e-9 * sqrt(m + n_global)`                      |
-| `asyinit`    | Initial asymptote distance factor.                      | Real, `> 0`           | `0.2`                                              |
-| `asyincr`    | Asymptote increase factor.                              | Real, `> 0`           | `1.05`                                             |
-| `asydecr`    | Asymptote decrease factor.                              | Real, `> 0`           | `0.65`                                             |
-| `move_limit` | Per-iteration move cap around current design variables. | Real                  | `0.2`                                              |
-| `backend`    | MMA execution backend.                                  | `"cpu"` or `"device"` | `"cpu"` (or `"device"` when `NEKO_BCKND_DEVICE=1`) |
-| `subsolver`  | Interior-point variant used in MMA subproblems.         | `"dip"` or `"pdip"`   | `"dip"`                                            |
-| `xmin`       | Global lower bound applied to all design variables.     | Real                  | `0.0`                                              |
-| `xmax`       | Global upper bound applied to all design variables.     | Real                  | `1.0`                                              |
-| `a0`         | MMA scalar coefficient \f$a_0\f$.                       | Real                  | `1.0`                                              |
-| `a`          | MMA vector coefficient \f$a_i\f$ (applied uniformly).   | Real                  | `0.0`                                              |
-| `c`          | MMA vector coefficient \f$c_i\f$ (applied uniformly).   | Real                  | `1000.0`                                           |
-| `d`          | MMA vector coefficient \f$d_i\f$ (applied uniformly).   | Real                  | `0.0`                                              |
-| `scale`      | Constraint scaling target value.                        | Real, `> 0`           | `1.0`                                              |
-| `auto_scale` | Enable adaptive scaling of constraints each iteration.  | `.true.` or `.false.` | `.false.`                                          |
+| Json entry   | Description                                                                                                           | Admissible Values     | Default value                                      |
+| ------------ | --------------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------- |
+| `tolerance`  | Set in `optimization.solver`, not in `optimization.solver.mma`. Tolerance on the KKT residual at which the run stops. | Real                  | `1.0e-3`                                           |
+| `max_iter`   | Maximum number of iterations in the MMA subsolver.                                                                    | Integer, `> 0`        | `100`                                              |
+| `epsimin`    | Minimum barrier parameter used by MMA.                                                                                | Real, `> 0`           | `1.0e-9 * sqrt(m + n_global)`                      |
+| `asyinit`    | Initial asymptote distance factor.                                                                                    | Real, `> 0`           | `0.2`                                              |
+| `asyincr`    | Asymptote increase factor.                                                                                            | Real, `> 0`           | `1.05`                                             |
+| `asydecr`    | Asymptote decrease factor.                                                                                            | Real, `> 0`           | `0.65`                                             |
+| `move_limit` | Per-iteration move cap around current design variables.                                                               | Real                  | `0.2`                                              |
+| `backend`    | MMA execution backend.                                                                                                | `"cpu"` or `"device"` | `"cpu"` (or `"device"` when `NEKO_BCKND_DEVICE=1`) |
+| `subsolver`  | Interior-point variant used in MMA subproblems.                                                                       | `"dip"` or `"pdip"`   | `"dip"`                                            |
+| `bisection`  | Bracket and bisection safeguard of the `dip` subsolver.                                                               | `true` or `false`     | `false`                                            |
+| `xmin`       | Global lower bound applied to all design variables.                                                                   | Real                  | `0.0`                                              |
+| `xmax`       | Global upper bound applied to all design variables.                                                                   | Real                  | `1.0`                                              |
+| `a0`         | MMA scalar coefficient \f$a_0\f$.                                                                                     | Real                  | `1.0`                                              |
+| `a`          | MMA vector coefficient \f$a_i\f$ (applied uniformly).                                                                 | Real                  | `0.0`                                              |
+| `c`          | MMA vector coefficient \f$c_i\f$ (applied uniformly).                                                                 | Real                  | `1000.0`                                           |
+| `d`          | MMA vector coefficient \f$d_i\f$ (applied uniformly).                                                                 | Real                  | `0.0`                                              |
+| `scale`      | Constraint scaling target value.                                                                                      | Real, `> 0`           | `1.0`                                              |
+| `auto_scale` | Enable adaptive scaling of constraints each iteration.                                                                | `.true.` or `.false.` | `.false.`                                          |
 
 #### MMA configuration options
+- `tolerance` is the tolerance on the KKT residual: the run stops once the
+  max-norm of the residual is below it; see \ref MMA. It does not loosen the
+  constraint check on the final design, which runs whatever stops the run: a
+  constraint value above zero, however small, or a NaN, stops the run with an
+  error.
 - `subsolver` selects the interior-point variant used inside MMA (`dip`/`pdip`).
+- `bisection` enables the safeguard of the `dip` dual iteration described
+  in @ref MMA_dip_safeguard. It requires the subsolver `dip` and a single
+  constraint, and is an error otherwise. It is not stored in the checkpoint
+  but read from the case file on restart, so it can be switched on at a
+  restart after the log has shown an `MMA dip:` warning.
 - `backend` selects whether MMA update/KKT operations run on CPU or device
   routines.
 
@@ -107,6 +122,18 @@ settings under `optimization.solver.mma`.
 - `scale` sets the constraint scaling magnitude.
 - `auto_scale` enables adaptive scaling from the current constraint value at
   each iteration.
+
+\note **`tolerance` is not mesh- or scale-invariant.** MMA's regularization
+terms, its interior-point barrier floor, and `epsimin` are absolute
+constants (see \ref MMA-kkt-convergence "KKT Convergence" for the exact
+terms), so `residumax` for the same physical optimum changes with mesh
+resolution and with how the sensitivities reaching MMA are scaled. For
+example, `project_sensitivity` on a Brinkman design multiplies the
+sensitivity by `avg_B` (`design_brinkman.f90`), the mean nodal volume, which
+shrinks under mesh refinement. A `tolerance` tuned on one mesh or scaling is
+not guaranteed to remain appropriate after either changes; this is accepted
+behaviour, aligned with `topopt_in_petsc`'s own absolute constants, not a
+bug to work around.
 
 ### Steepest descent with move limits {#configuration-solver-steepest-descent}
 
@@ -141,16 +168,16 @@ optimization with hundreds of millions of local stress constraints", IJNME 122
 }
 ```
 
-| Json entry               | Description                                                                    | Admissible Values | Default value |
-| -------------------------- | --------------------------------------------------------------------------------- | -------------------- | ---------------- |
-| `xmin`                   | Lower bound of the design variables.                                           | Real               | `0.0`          |
-| `xmax`                   | Upper bound of the design variables. Must be larger than `xmin`.               | Real               | `1.0`          |
-| `step_length`            | Step length \f$\Psi\f$ applied to the normalised direction.                    | Real, `> 0`        | `1.0`          |
-| `move_limit.initial`     | Initial per-variable move limit. Must not be smaller than `move_limit.min`.    | Real               | `0.1`          |
-| `move_limit.min`         | Smallest allowed move limit.                                                   | Real, `> 0`        | `0.001`        |
-| `move_limit.max`         | Largest allowed move limit. Must not be smaller than `move_limit.initial`.     | Real               | `0.1`          |
-| `move_limit.decrease`    | Factor applied to a variable's move limit when it oscillates.                 | Real, `(0, 1]`     | `0.7`          |
-| `move_limit.increase`    | Factor applied to a variable's move limit when it moves monotonically.        | Real, `>= 1`       | `1.1`          |
+| Json entry            | Description                                                                 | Admissible Values | Default value |
+| --------------------- | --------------------------------------------------------------------------- | ----------------- | ------------- |
+| `xmin`                | Lower bound of the design variables.                                        | Real              | `0.0`         |
+| `xmax`                | Upper bound of the design variables. Must be larger than `xmin`.            | Real              | `1.0`         |
+| `step_length`         | Step length \f$\Psi\f$ applied to the normalised direction.                 | Real, `> 0`       | `1.0`         |
+| `move_limit.initial`  | Initial per-variable move limit. Must not be smaller than `move_limit.min`. | Real              | `0.1`         |
+| `move_limit.min`      | Smallest allowed move limit.                                                | Real, `> 0`       | `0.001`       |
+| `move_limit.max`      | Largest allowed move limit. Must not be smaller than `move_limit.initial`.  | Real              | `0.1`         |
+| `move_limit.decrease` | Factor applied to a variable's move limit when it oscillates.               | Real, `(0, 1]`    | `0.7`         |
+| `move_limit.increase` | Factor applied to a variable's move limit when it moves monotonically.      | Real, `>= 1`      | `1.1`         |
 
 Violating any of the relations in the "Admissible Values" column above stops
 the run with an error naming the offending key.
@@ -296,13 +323,13 @@ gradient matches the one from the original run.
 Parameters related to checkpointing can be set under the `optimization.solver`
 section of the case file.
 
-| Parameter             | Type    | Default                | Description                                                                                                                                                                                               |
-| --------------------- | ------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `restart_file`        | string  | `""`                   | Filename of a checkpoint file to restart from. If this parameter is set, the optimization will be restarted from the specified checkpoint file.                                                           |
-| `checkpoint.interval` | integer | -1                     | Interval (in iterations) at which checkpoints are emitted. If set to a positive value, a checkpoint will be emitted every `checkpoint.interval` iterations. If set to -1, no checkpoints will be emitted. |
-| `checkpoint.path`     | string  | `"./checkpoints/"`     | Path where checkpoint files will be saved.                                                                                                                                                                 |
-| `checkpoint.base`     | string  | `"optimizer_checkpoint"` | Base name for checkpoint files.                                                                                                                                                                          |
-| `checkpoint.format`   | string  | `"hdf5"`               | Format for checkpoint files. Accepted spellings are `"h5"`, `"hdf5"`, `"hf5"` and `"hdf"`, all of which write an HDF5 file.                                                                                |
+| Parameter             | Type    | Default                  | Description                                                                                                                                                                                               |
+| --------------------- | ------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `restart_file`        | string  | `""`                     | Filename of a checkpoint file to restart from. If this parameter is set, the optimization will be restarted from the specified checkpoint file.                                                           |
+| `checkpoint.interval` | integer | -1                       | Interval (in iterations) at which checkpoints are emitted. If set to a positive value, a checkpoint will be emitted every `checkpoint.interval` iterations. If set to -1, no checkpoints will be emitted. |
+| `checkpoint.path`     | string  | `"./checkpoints/"`       | Path where checkpoint files will be saved.                                                                                                                                                                |
+| `checkpoint.base`     | string  | `"optimizer_checkpoint"` | Base name for checkpoint files.                                                                                                                                                                           |
+| `checkpoint.format`   | string  | `"hdf5"`                 | Format for checkpoint files. Accepted spellings are `"h5"`, `"hdf5"`, `"hf5"` and `"hdf"`, all of which write an HDF5 file.                                                                               |
 
 ## Adjoint over-integration (dealiasing) {#configuration-adjoint-dealias}
 
@@ -312,12 +339,12 @@ of them are switched independently by the keys below. The adjoint
 scalar-velocity coupling term has no key of its own; see
 \ref configuration-adjoint-dealias-coupling "Scalar coupling term" below.
 
-| Key                                                    | Controls                                                                       |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `optimization.design.dealias`                          | The Brinkman source term, in **both** the forward and the adjoint solve.       |
-| `optimization.objectives[i].dealias_forcing`           | The adjoint forcing of a `brinkman_dissipation` objective.                     |
-| `optimization.objectives[i].dealias_sensitivity`       | The sensitivity contribution of a `brinkman_dissipation` objective.            |
-| `optimization.augmented_lagrangian.dealias_sensitivity` | The sensitivity of the augmented Lagrangian objective.                        |
+| Key                                                     | Controls                                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `optimization.design.dealias`                           | The Brinkman source term, in **both** the forward and the adjoint solve. |
+| `optimization.objectives[i].dealias_forcing`            | The adjoint forcing of a `brinkman_dissipation` objective.               |
+| `optimization.objectives[i].dealias_sensitivity`        | The sensitivity contribution of a `brinkman_dissipation` objective.      |
+| `optimization.augmented_lagrangian.dealias_sensitivity` | The sensitivity of the augmented Lagrangian objective.                   |
 
 ### Default behaviour {#configuration-adjoint-dealias-default}
 
@@ -370,6 +397,37 @@ sensitivity something other than the gradient of the objective. The key
 `case.adjoint_scalar.dealias_coupling_term`, which used to switch this term
 separately, has therefore been removed, and a case file that still sets it is
 rejected with an error. Delete the key from such a case file.
+
+## Adjoint scalar solver settings {#configuration-adjoint-scalar-solver}
+
+The adjoint scalar is configured under `case.adjoint_scalar`, as the adjoint of
+the scalar in `case.scalar`. Adjoints of several scalars, under
+`case.adjoint_scalars`, are not supported yet.
+
+Each of the following keys is read from `case.adjoint_scalar` if it is set
+there, and otherwise from `case.scalar`:
+
+- `solver.type`
+- `solver.preconditioner.type`
+- `solver.preconditioner`, the object with the settings of the preconditioner
+- `solver.absolute_tolerance`
+- `solver.max_iterations`
+- `solver.projection_space_size`
+- `solver.projection_hold_steps`
+- `solver.monitor`
+- `strict_convergence`
+
+For example, setting only `solver.max_iterations` under `case.adjoint_scalar`
+changes that limit for the adjoint scalar alone. The adjoint scalar does not
+read `solver.space_size`, so a `gmres` solver for it uses the default Krylov
+space size.
+
+By default, an adjoint scalar solve that does not reach its tolerance within
+its iteration limit is reported in the log, and the run continues. With
+`"strict_convergence": true` the run stops with an error instead. Set in
+`case.scalar`, the key applies to the adjoint scalar too, unless
+`case.adjoint_scalar` sets its own. The adjoint scalar does not follow
+`case.fluid.strict_convergence`.
 
 ## Additional reading {#configuration-additional}
 

@@ -42,8 +42,13 @@ function run {
 
     # ------------------------------------------------------------------------ #
     # Set up the environment and find neko
-    prepare 2>error.log || return 1
-    if [ -s ./error.log ]; then
+    prepare 2>error.log
+    prep_status=$?
+    if [ $prep_status -ne 0 ]; then
+        printf "ERROR: Preparation failed with exit status %d.\n" \
+            $prep_status | tee -a error.log
+        return 1
+    elif [ -s ./error.log ]; then
         printf "ERROR: An error occured during preparation.\n"
         printf "See error.log for details.\n"
         return 1
@@ -175,6 +180,7 @@ function prepare {
     # Ensure the environment is set up
 
     source $MAIN_DIR/scripts/dependencies.sh
+    check_system_dependencies
     find_json_fortran
     find_neko
 
