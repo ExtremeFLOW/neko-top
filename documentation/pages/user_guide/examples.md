@@ -117,12 +117,15 @@ Currently the following clusters are supported:
 - MN5: The MareNostrum 5 cluster at BSC. (Utilizes the SLURM scheduler)
 - LUMI-C: The LUMI CPU partition. (Utilizes the SLURM scheduler)
 - LUMI-G: The LUMI GPU partition. (Utilizes the SLURM scheduler)
-- DTU: The local cluster at the Technical University of Denmark. (Utilizes the
-  LSF10 scheduler; use matching job scripts in `scripts/jobscripts/DTU`)
 
-Unsupported clusters will result in an error message, but, we recommend to
-execute the `run.sh` script with the `--dry-run` switch to organize the job
-files. Then one can manually submit the job to the cluster.
+Job scripts for DTU, the local cluster at the Technical University of Denmark
+(LSF10 scheduler), are kept in `scripts/jobscripts/DTU`, but `run.sh --submit`
+does not currently accept DTU.
+
+Unsupported clusters, including DTU, will result in an error message, also with
+the `--dry-run` switch. Running `run.sh --dry-run` without `--submit` still
+organizes the example files in `logs/`; then one can add a job script and
+manually submit the job to the cluster.
 
 ## Adding examples. {#examples-new}
 
