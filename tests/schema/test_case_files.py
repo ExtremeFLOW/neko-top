@@ -31,7 +31,7 @@ import validate_case_schema as vcs
 from schema_helpers import FIXTURES, TOP_ROOT, error_paths, errors, short
 
 
-def tracked_case_files() -> list[str]:
+def tracked_case_files():
     """The case files git tracks; every one on disk if this is no checkout.
 
     Local runs leave generated, ignored case files behind (for example under
@@ -54,8 +54,8 @@ def tracked_case_files() -> list[str]:
 CASE_FILES = tracked_case_files()
 
 # --------------------------------------------------------------------------- #
-# Fixtures built to make the code abort: file -> (fragment of the path of the
-# error that must be reported, what the code does).
+# Fixtures built to make the code abort, mapping each file to (fragment of
+# the path of the error that must be reported, what the code does).
 # --------------------------------------------------------------------------- #
 EXPECTED_REJECTED = {
     "tests/unit/sensitivity/unsteady_variable_timestep.case": (
@@ -131,7 +131,7 @@ def test_the_fixtures_are_valid():
     assert names <= set(TOP_CASE_FILES)
 
 
-def neko_examples(neko_dir: Path) -> list[Path]:
+def neko_examples(neko_dir: Path):
     """Case files of the Neko tree the schemas come from, if there is one."""
     env = os.environ.get("NEKO_SOURCE_DIR")
     candidates = [Path(env)] if env else []

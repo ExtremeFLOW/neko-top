@@ -35,7 +35,7 @@ REGISTER = re.compile(
     r"^\s*call\s+(register_\w+)\s*\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
 
 
-def read_lines(relative: str) -> list[str]:
+def read_lines(relative: str):
     """Source lines, with comments and continuation noise removed."""
     text = (SOURCE_ROOT / relative).read_text(encoding="utf-8")
     lines = []
@@ -45,12 +45,12 @@ def read_lines(relative: str) -> list[str]:
     return lines
 
 
-def case_labels(relative: str, subroutine: str) -> set[str]:
+def case_labels(relative: str, subroutine: str):
     """The labels of every `case (...)` in the subroutine `subroutine`."""
     return labels_in(read_lines(relative), subroutine)
 
 
-def labels_in(lines: list[str], subroutine: str) -> set[str]:
+def labels_in(lines: list[str], subroutine: str):
     labels: set[str] = set()
     inside = False
     found = False
@@ -70,7 +70,7 @@ def labels_in(lines: list[str], subroutine: str) -> set[str]:
     return labels
 
 
-def registered(relative: str, routine: str) -> set[str]:
+def registered(relative: str, routine: str):
     """The names registered by `call <routine>('name', ...)`."""
     names = set()
     for line in read_lines(relative):
@@ -80,7 +80,7 @@ def registered(relative: str, routine: str) -> set[str]:
     return names
 
 
-def known_list(relative: str, variable: str) -> set[str]:
+def known_list(relative: str, variable: str):
     """The strings of a `character(...) :: VARIABLE(n) = [...]` array."""
     lines = read_lines(relative)
     out: set[str] = set()
@@ -100,7 +100,7 @@ def top_def(schemas, schema: str, name: str):
     return schemas[vcs.TOP_PREFIX + schema.replace("/", ":")]["$defs"][name]
 
 
-def collect(schemas, schema: str, node) -> set[str]:
+def collect(schemas, schema: str, node):
     names: set[str] = set()
     if not isinstance(node, dict):
         return names
@@ -235,15 +235,25 @@ def test_registered_source_terms_equal_register_calls(schemas):
 
 # ------------------------------------------------- the check can go red --- #
 def test_multi_label_cases_count_for_each_label():
-    lines = ["subroutine f()", '  select case (x)', '  case ("a", "b")',
-             "  case ('c')", "  case default", "end subroutine f"]
+    lines = """\
+subroutine f()
+  select case (x)
+  case ("a", "b")
+  case ('c')
+  case default
+end subroutine f""".splitlines()
     assert labels_in(lines, "f") == {"a", "b", "c"}
 
 
 def test_other_subroutines_and_comments_are_ignored():
-    lines = ["subroutine g()", '  case ("other")', "end subroutine g",
-             "subroutine f()", '  ! case ("commented")',
-             '  case ("kept")', "end subroutine f"]
+    lines = """\
+subroutine g()
+  case ("other")
+end subroutine g
+subroutine f()
+  ! case ("commented")
+  case ("kept")
+end subroutine f""".splitlines()
     cleaned = [line.split("!", 1)[0] for line in lines]
     assert labels_in(cleaned, "f") == {"kept"}
 

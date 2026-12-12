@@ -8,7 +8,7 @@ resolve, and only keywords that Neko's own checker (`checkneko`) supports.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterator
+from typing import Any
 
 import jsonschema
 import pytest
@@ -37,9 +37,12 @@ SUBSCHEMA_SINGLE = {"not", "if", "then", "else", "items",
 
 NEKO_REF = re.compile(r"^urn:neko:schema:[a-z_:-]+#/\$defs/\w+$")
 NEKO_ROOT = vcs.ROOT_IDS["neko"]
+# JSON pointers: the whole schema, and the prefix of a local definition.
+ROOT = "#"
+LOCAL_DEFS = ROOT + "/$defs/"
 
 
-def walk(schema: Any, path: str = "#") -> Iterator[tuple[str, dict]]:
+def walk(schema: Any, path: str = ROOT):
     """Yield (path, subschema) for every subschema, boolean ones skipped."""
     if not isinstance(schema, dict):
         return
@@ -83,7 +86,7 @@ def test_id_matches_path(top_dir, top_schemas):
 def test_only_top_level_id(top_schemas):
     for schema_id, schema in top_schemas.items():
         for path, sub in walk(schema):
-            if path != "#":
+            if path != ROOT:
                 assert "$id" not in sub, f"{schema_id}: $id at {path}"
                 assert "$schema" not in sub, f"{schema_id}: $schema at {path}"
 
@@ -102,7 +105,7 @@ def test_refs_are_absolute_urns_or_local(top_schemas):
     for schema_id, schema in top_schemas.items():
         for ref in vcs.iter_refs(schema):
             assert (
-                ref.startswith("#/$defs/")
+                ref.startswith(LOCAL_DEFS)
                 or ref.startswith(vcs.TOP_PREFIX)
                 or ref.startswith(vcs.NEKO_PREFIX)
             ), f"{schema_id}: unexpected $ref {ref}"
@@ -131,7 +134,7 @@ def test_keyword_whitelist(top_schemas):
 def test_boolean_subschemas_are_allowed():
     """The whitelist walk must tolerate boolean schemas (`false`/`true`)."""
     assert list(walk({"properties": {"a": False, "b": True}})) == [
-        ("#", {"properties": {"a": False, "b": True}})
+        (ROOT, {"properties": {"a": False, "b": True}})
     ]
 
 
@@ -173,12 +176,13 @@ def test_root_is_nekos_root_and_neko_tops_part(top_schemas):
 ANNOTATION_STRINGS = {"description", "$comment", "title"}
 ANNOTATIONS_DROPPED = {"default", "examples", "deprecated", "format"}
 
-#: Subschemas of Neko-TOP's schemas that equal a Neko definition without
-#: copying it: (schema id, path) -> why. Empty unless a coincidence is real.
+# Subschemas of Neko-TOP's schemas that equal a Neko definition without
+# copying it, mapping (schema id, path) to why. Empty unless a coincidence
+# is real.
 ALLOWED_COINCIDENCES: dict[tuple[str, str], str] = {}
 
 
-def normalised(node: Any, base: str) -> Any:
+def normalised(node: Any, base: str):
     """`node` without annotations and with local refs made absolute."""
     if isinstance(node, dict):
         out = {}
@@ -188,7 +192,7 @@ def normalised(node: Any, base: str) -> Any:
             if key in ANNOTATION_STRINGS and isinstance(value, str):
                 continue
             if key == "$ref" and isinstance(value, str) \
-                    and value.startswith("#"):
+                    and value.startswith(ROOT):
                 value = base + value
             if key in ("const", "enum", "required"):
                 out[key] = value
@@ -205,7 +209,7 @@ def neko_definitions(schemas):
     for schema_id, schema in schemas.items():
         if schema_id.startswith(vcs.NEKO_PREFIX):
             for name, definition in schema.get("$defs", {}).items():
-                out[f"{schema_id}#/$defs/{name}"] = normalised(
+                out[schema_id + LOCAL_DEFS + name] = normalised(
                     definition, schema_id)
     return out
 

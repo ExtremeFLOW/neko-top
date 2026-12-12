@@ -40,7 +40,7 @@ def registry(loaded):
 
 @pytest.fixture(scope="session")
 def schemas(loaded):
-    """`$id -> schema` for every Neko and Neko-TOP schema."""
+    """Every Neko and Neko-TOP schema, by its `$id`."""
     return loaded.schemas
 
 

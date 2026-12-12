@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run one schema test module with pytest, for CTest.
 
 Exit 77 (CTest's SKIP_RETURN_CODE) when a Python dependency is missing or the
@@ -21,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 MODULES = ("jsonschema", "referencing", "json5", "pytest")
 
 
-def unavailable() -> str | None:
+def unavailable():
     """Return why the schema tests cannot run, or None if they can."""
     for name in MODULES:
         try:
@@ -45,7 +44,7 @@ def unavailable() -> str | None:
     return None
 
 
-def main() -> int:
+def main():
     if len(sys.argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2

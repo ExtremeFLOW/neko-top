@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 TOP_ROOT = Path(os.environ.get("NEKO_TOP_SOURCE_DIR") or HERE.parents[1])
 FIXTURES = HERE / "fixtures"
 
-#: Marks a key to delete in an edit.
+# Marks a key to delete in an edit.
 DEL = object()
 
 BASES = {
@@ -27,27 +27,30 @@ BASES = {
 _STEP = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
 
 
-def steps(path: str) -> list[str | int]:
-    """`optimization.design.mapping[0].f_max` -> list of keys and indices."""
+def steps(path: str):
+    """Split a dotted path into its keys and list indices.
+
+    `optimization.design.mapping[0].f_max` gives
+    `["optimization", "design", "mapping", 0, "f_max"]`.
+    """
     out: list[str | int] = []
     for key, index in _STEP.findall(path):
         out.append(int(index) if index != "" and not key else key)
     return out
 
 
-def load_base(name: str) -> Any:
+def load_base(name: str):
     return vcs.parse_case(BASES[name])
 
 
-def edit(instance: Any, path: str, value: Any) -> None:
+def edit(instance: Any, path: str, value: Any):
     """Set (or with DEL delete) the value at `path`, in place."""
-    parts = steps(path)
+    *parents, last = steps(path)
     node = instance
-    for part in parts[:-1]:
+    for part in parents:
         if value is not DEL and isinstance(part, str) and part not in node:
             node[part] = {}  # a new block, e.g. `solver.checkpoint`
         node = node[part]
-    last = parts[-1]
     if value is DEL:
         if isinstance(node, list):
             del node[last]
@@ -60,7 +63,7 @@ def edit(instance: Any, path: str, value: Any) -> None:
             node[last] = value
 
 
-def build(base: str, edits: dict[str, Any]) -> Any:
+def build(base: str, edits: dict[str, Any]):
     """The fixture `base` with the `edits` ({path: value or DEL}) applied."""
     instance = copy.deepcopy(load_base(base))
     for path, value in edits.items():
@@ -68,7 +71,7 @@ def build(base: str, edits: dict[str, Any]) -> Any:
     return instance
 
 
-def ensure_object(instance: Any, path: str) -> Any:
+def ensure_object(instance: Any, path: str):
     """The object at `path`, created (empty) where it is missing."""
     node = instance
     for part in steps(path):
@@ -78,17 +81,17 @@ def ensure_object(instance: Any, path: str) -> Any:
     return node
 
 
-def errors(validator, instance: Any) -> list[tuple[str, str]]:
+def errors(validator, instance: Any):
     return vcs.validate_instance(validator, instance, all_errors=True)
 
 
-def error_paths(validator, instance: Any) -> set[str]:
+def error_paths(validator, instance: Any):
     return {path for path, _ in errors(validator, instance)}
 
 
-def short(instance_errors: list[tuple[str, str]]) -> str:
+def short(instance_errors: list[tuple[str, str]]):
     return "; ".join(f"{p}: {m[:100]}" for p, m in instance_errors[:4])
 
 
-def dumps(instance: Any) -> str:
+def dumps(instance: Any):
     return json.dumps(instance)

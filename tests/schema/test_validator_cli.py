@@ -40,7 +40,7 @@ def clean_env():
     return env
 
 
-def fake_neko_dir(path: Path) -> Path:
+def fake_neko_dir(path: Path):
     """A directory that passes the discovery check (the id is all it needs)."""
     path.mkdir(parents=True, exist_ok=True)
     (path / "case-file.schema.json").write_text(
@@ -116,7 +116,7 @@ def test_exit_3_without_the_simcomp_fallback(neko_dir, tmp_path):
     assert "registered-type fallback" in result.stderr
 
 
-def dangling_top_dir(tmp_path: Path) -> Path:
+def dangling_top_dir(tmp_path: Path):
     """A Neko-TOP schema directory whose root refers to a Neko definition
     that does not exist."""
     top = tmp_path / "top"
@@ -131,7 +131,7 @@ def dangling_top_dir(tmp_path: Path) -> Path:
     return top
 
 
-def without_fallback(neko_dir: Path, destination: Path) -> Path:
+def without_fallback(neko_dir: Path, destination: Path):
     """A copy of Neko's schemas without the registered-type fallback.
 
     The union of simulation components is replaced by one that admits a
@@ -236,7 +236,7 @@ def test_invalid_schema_file_is_rejected(neko_dir, tmp_path):
 # ----------------------------------------------------------------- discovery #
 
 
-def printed_neko(result) -> str:
+def printed_neko(result):
     assert result.returncode == 0, result.stdout + result.stderr
     line = [x for x in result.stdout.splitlines()
             if x.startswith("neko schemas:")]
@@ -291,9 +291,9 @@ def test_top_schema_dir_discovery(tmp_path, clean_env, neko_dir):
 
 
 # ------------------------------------------------------------ custom drivers #
-#: A case that Neko's root accepts and Neko-TOP's part does not: the
-#: `optimization` object of a driver of its own, without a `design`.
-def own_driver_case(directory: Path) -> Path:
+# A case that Neko's root accepts and Neko-TOP's part does not: the
+# `optimization` object of a driver of its own, without a `design`.
+def own_driver_case(directory: Path):
     instance = vcs.parse_case(
         TOP_ROOT / "tests/schema/fixtures/neko_driver.case")
     instance["optimization"] = {"solver": {"type": "mma"}}
