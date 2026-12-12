@@ -52,6 +52,18 @@ add_subdirectory(${EXAMPLES_DIR}/unsteady_rugby_ball)
 add_subdirectory(${EXAMPLES_DIR}/heat_compliance)
 add_subdirectory(${EXAMPLES_DIR}/wiggles)
 
+# installed_rugby_ball is a project of its own, built against an installed
+# Neko-TOP (see its readme.md), so it is not added as a subdirectory. It is
+# built here from the same sources as well, so that run.sh finds an
+# executable for it.
+function(build_installed_rugby_ball)
+    set(EXAMPLE_NAME installed_rugby_ball)
+    set(DRIVER_TYPE "topopt-user")
+    set(EXTRA_SOURCES ${EXAMPLES_DIR}/installed_rugby_ball/user.f90)
+    build_example(${DRIVER_TYPE})
+endfunction()
+build_installed_rugby_ball()
+
 # If the benchmark_mixer folder exists, add it as well
 if (EXISTS ${EXAMPLES_DIR}/benchmark_mixer/CMakeLists.txt)
     add_subdirectory(${EXAMPLES_DIR}/benchmark_mixer)

@@ -140,3 +140,13 @@ NVidia guideline to how to correctly use WSL and CUDA together. Link 3 is the
 link to download instructions for CUDA toolkit and drivers to WSL. Remember to
 update NVidia graphics drivers on the windows side as well.
 
+## Installing Neko-TOP {#installation-install}
+
+Once built, Neko-TOP can be installed to a prefix with
+
+```sh
+cmake --install build --prefix <prefix>
+```
+
+A CMake project of your own can then use it with `find_package(Neko-TOP)`,
+which also provides the Neko-TOP drivers, see \subpage external_project.
