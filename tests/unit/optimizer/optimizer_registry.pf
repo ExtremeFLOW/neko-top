@@ -4,7 +4,7 @@
 !! `optimizer_factory` from the case file, exactly as a built-in type is. A
 !! registration under the name of a built-in type, or of a type already
 !! registered, is an error, as is a type name that is neither built in nor
-!! registered.
+!! registered, and so is a registered allocator that allocates nothing.
 !!
 !! The registry is a module variable, so a type registered in one test is
 !! still registered in the next. Every test therefore registers the custom
@@ -53,6 +53,10 @@ module optimizer_registry
 
   !> The type name the custom type is registered under.
   character(len=*), parameter :: OPTIMIZER_NAME = "custom_test_optimizer"
+
+  !> The type name registered with an allocator that allocates nothing.
+  character(len=*), parameter :: EMPTY_OPTIMIZER_NAME = &
+       "empty_test_optimizer"
 
   !> The number of design variables of the test design.
   integer, parameter :: N_DESIGN = 8
@@ -202,8 +206,9 @@ contains
     @assertFalse(allocated(opt), message = "unknown optimizer allocated")
   end subroutine unknown_type_is_error
 
-  !> The factory raises one error for an unknown type, and initialises
-  !! nothing, when the error handler does not stop.
+  !> The factory raises two errors for an unknown type, one from the
+  !! allocator and one for the unallocated object, and initialises nothing,
+  !! when the error handler does not stop.
   @test(npes=[1])
   subroutine factory_unknown_type_is_error(this)
     class(test_optimizer_registry_case), intent(inout) :: this
@@ -220,12 +225,37 @@ contains
     n_errors = 0
     throw_error => count_error
     call optimizer_factory(opt, json, prob, des)
-    @assertEqual(1, n_errors, message = "errors for an unknown optimizer")
+    @assertEqual(2, n_errors, message = "errors for an unknown optimizer")
     @assertFalse(allocated(opt), message = "unknown optimizer allocated")
 
     call json%destroy()
     call des%free()
   end subroutine factory_unknown_type_is_error
+
+  !> The factory raises one error for a registered allocator that allocates
+  !! nothing, and initialises nothing, when the error handler does not stop.
+  @test(npes=[1])
+  subroutine factory_unallocated_is_error(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    class(optimizer_t), allocatable :: opt
+    type(problem_t) :: prob
+    type(design_3dto1d_t) :: des
+    type(json_file) :: json
+
+    call des%init_from_components(N_DESIGN)
+    call json%initialize()
+    call json%load_from_string('{"optimization": {"solver": ' // &
+         '{"type": "' // EMPTY_OPTIMIZER_NAME // '"}}}')
+
+    n_errors = 0
+    throw_error => count_error
+    call optimizer_factory(opt, json, prob, des)
+    @assertEqual(1, n_errors, message = "errors for an empty optimizer")
+    @assertFalse(allocated(opt), message = "empty optimizer allocated")
+
+    call json%destroy()
+    call des%free()
+  end subroutine factory_unallocated_is_error
 
   ! ========================================================================== !
   ! Helpers
@@ -239,6 +269,9 @@ contains
 
     allocator => custom_optimizer_allocate
     call register_optimizer(OPTIMIZER_NAME, allocator)
+
+    allocator => empty_optimizer_allocate
+    call register_optimizer(EMPTY_OPTIMIZER_NAME, allocator)
   end subroutine ensure_registered
 
   !> Count an error in place of stopping.
@@ -259,6 +292,12 @@ contains
     class(optimizer_t), allocatable, intent(inout) :: object
     allocate(custom_optimizer_t::object)
   end subroutine custom_optimizer_allocate
+
+  !> Allocate nothing, as a faulty optimizer allocator might.
+  !! @param object The optimizer, left unallocated.
+  subroutine empty_optimizer_allocate(object)
+    class(optimizer_t), allocatable, intent(inout) :: object
+  end subroutine empty_optimizer_allocate
 
   ! ========================================================================== !
   ! The custom optimizer
