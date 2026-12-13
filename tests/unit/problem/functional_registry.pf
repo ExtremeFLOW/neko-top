@@ -244,9 +244,26 @@ contains
     @assertFalse(allocated(con), message = "unknown constraint allocated")
   end subroutine unknown_type_is_error
 
-  !> The factories raise two errors for an unknown type, one from the
-  !! allocator and one for the unallocated object, and initialise nothing,
-  !! when the error handler does not stop.
+  !> A registered allocator that allocates nothing is an error raised by
+  !! the allocator, and nothing is allocated.
+  @test(npes=[1])
+  subroutine unallocated_is_error(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    class(objective_t), allocatable :: obj
+    class(constraint_t), allocatable :: con
+
+    n_errors = 0
+    throw_error => count_error
+    call objective_allocator(obj, EMPTY_OBJECTIVE_NAME)
+    @assertEqual(1, n_errors, message = "errors for an empty objective")
+    @assertFalse(allocated(obj), message = "empty objective allocated")
+    call constraint_allocator(con, EMPTY_CONSTRAINT_NAME)
+    @assertEqual(2, n_errors, message = "errors for an empty constraint")
+    @assertFalse(allocated(con), message = "empty constraint allocated")
+  end subroutine unallocated_is_error
+
+  !> The factories raise one error for an unknown type, and initialise
+  !! nothing, when the error handler does not stop.
   @test(npes=[1])
   subroutine factory_unknown_type_is_error(this)
     class(test_functional_registry_case), intent(inout) :: this
@@ -262,10 +279,10 @@ contains
     n_errors = 0
     throw_error => count_error
     call objective_factory(obj, json, des)
-    @assertEqual(2, n_errors, message = "errors for an unknown objective")
+    @assertEqual(1, n_errors, message = "errors for an unknown objective")
     @assertFalse(allocated(obj), message = "unknown objective allocated")
     call constraint_factory(con, json, des)
-    @assertEqual(4, n_errors, message = "errors for an unknown constraint")
+    @assertEqual(2, n_errors, message = "errors for an unknown constraint")
     @assertFalse(allocated(con), message = "unknown constraint allocated")
 
     call json%destroy()
