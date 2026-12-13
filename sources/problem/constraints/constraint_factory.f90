@@ -35,7 +35,7 @@
 !> Submodule for the constraint function factory
 submodule (constraint) constraint_factory_mod
   use json_utils, only: json_get
-  use utils, only: neko_type_error, neko_type_registration_error
+  use utils, only: neko_error, neko_type_error, neko_type_registration_error
   use utils, only: NEKO_TYPENAME_LEN
 
   ! Import the constraint function types
@@ -86,8 +86,13 @@ contains
     ! Allocate
     call constraint_allocator(object, type_name)
 
-    ! An error handler that does not stop leaves the object unallocated
-    if (.not. allocated(object)) return
+    ! A registered allocator may allocate nothing. Raise an error, and
+    ! initialise nothing if the error handler does not stop.
+    if (.not. allocated(object)) then
+       call neko_error("Constraint type '" // trim(type_name) // &
+            "' was not allocated by its allocator")
+       return
+    end if
 
     ! Initialise
     if (present(simulation)) then

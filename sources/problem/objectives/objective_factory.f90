@@ -35,7 +35,7 @@
 !> Submodule for the objective function factory
 submodule (objective) objective_factory_mod
   use json_utils, only: json_get
-  use utils, only: neko_type_error, neko_type_registration_error
+  use utils, only: neko_error, neko_type_error, neko_type_registration_error
   use utils, only: NEKO_TYPENAME_LEN
 
   ! Import the objective function types
@@ -90,8 +90,13 @@ contains
     ! Allocate
     call objective_allocator(object, type_name)
 
-    ! An error handler that does not stop leaves the object unallocated
-    if (.not. allocated(object)) return
+    ! A registered allocator may allocate nothing. Raise an error, and
+    ! initialise nothing if the error handler does not stop.
+    if (.not. allocated(object)) then
+       call neko_error("Objective type '" // trim(type_name) // &
+            "' was not allocated by its allocator")
+       return
+    end if
 
     ! Initialise
     if (present(simulation)) then
