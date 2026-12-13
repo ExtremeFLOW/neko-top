@@ -96,14 +96,11 @@ on the allocated resources.
 In order to run the examples as a batch job, you can use the following command:
 
 ```bash
-./run.sh --submit LUMI-C EXAMPLE_NAME    # or LUMI-G for the GPU partition
+./run.sh --submit LUMI EXAMPLE_NAME
 ```
 
 Where `EXAMPLE_NAME` is the name of the example you want to run. This command
 will submit the job to the LUMI batch system based on the jobscript provided in
-the `scripts/jobscripts/LUMI-C/` or `scripts/jobscripts/LUMI-G/` folder. The
-jobscript is used to specify options such as the partition, number of tasks,
-and time limit. The jobscript will be submitted to the LUMI batch system using
-the `sbatch` command. The LUMI jobscripts also export `OMP_NUM_THREADS` from
-the `--cpus-per-task` value they request, which overrides any value set in the
-submitting environment.
+`scripts/jobscript/lumi/` folder. The jobscript will used to specify options
+such as the partition, number of tasks, and time limit. The jobscript will be
+submitted to the LUMI batch system using the `sbatch` command.

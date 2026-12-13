@@ -30,22 +30,16 @@ function help() {
     printf "  -%-1s, --%-10s %-60s\n" "s" "submit" "Submit the examples to a cluster."
     printf "  -%-1s, --%-10s %-60s\n" " " "dry-run" "Dry run the script."
     printf "  -%-1s, --%-10s %-60s\n" "r" "re-run" "Re-run the examples."
-    printf "  -%-1s, --%-10s %-60s\n" "p" "procs" "Number of MPI ranks when running with mpirun (not"
-    printf "  %-16s %-60s\n" "" "used with srun or an example's own run.sh)."
+    printf "  -%-1s, --%-10s %-60s\n" "p" "procs" "Number of processors to use."
     printf "  -%-1s, --%-10s %-60s\n" " " "sequential" "Submit the examples sequentially."
 
     printf "\n\e[4mEnvironment:\e[0m\n"
     printf "  -%-1s %-60s\n" "NEKO_DIR" "Path to the Neko installation."
-    printf "  -%-1s %-60s\n" "NPROCS" "Same as -p, --procs."
-    printf "  -%-1s %-60s\n" "OMP_NUM_THREADS" "OpenMP threads per rank, if Neko was built with OpenMP."
-    printf "  %-16s %-60s\n" "" "run.sh never sets it; with --submit, the job script in"
-    printf "  %-16s %-60s\n" "" "scripts/jobscripts/<CLUSTER>/ may set it."
+    printf "  -%-1s %-60s\n" "NPROCS" "Number of processors to use."
 
     printf "\n\e[4mAvailable case files:\e[0m\n"
-    local examples_dir
-    examples_dir="$(dirname "$(realpath "$0")")/examples"
-    for case in $(find $examples_dir -name "*.case" 2>/dev/null); do
-        printf '  - %-s\n' ${case#$examples_dir/}
+    for case in $(find $EPATH -name "*.case" 2>/dev/null); do
+        printf '  - %-s\n' ${case#$EPATH/}
     done
 }
 if [ $# -lt 1 ]; then help; fi
@@ -161,10 +155,8 @@ fi
 set +e # Do not exit on error
 
 example_list=()
-unmatched=()
 for in in $@; do
     [ "$ALL" == true ] && break
-    n_found=${#example_list[@]}
 
     # Decompose the input into the directory and the base name
     [ $(dirname $in) == "." ] && dir="" || dir=$(dirname $in)
@@ -199,7 +191,6 @@ for in in $@; do
         done
 
     done
-    [ ${#example_list[@]} -eq $n_found ] && unmatched+=("$in")
 done
 
 if [ "$ALL" == true ]; then
@@ -290,26 +281,9 @@ for example in ${example_list[@]}; do
     fi
 done
 
-# Every name given must match an example. Suggest case files and folders of
-# the same name deeper in the examples folder, but do not run them.
-if [ ${#unmatched[@]} -gt 0 ]; then
-    for in in "${unmatched[@]}"; do
-        base=$(basename $in)
-        printf >&2 "\e[1;31mInvalid example:\e[m %s\n" "$in"
-        printf >&2 "\tNo example matches this name.\n"
-        for hint in $(find $EPATH -mindepth 1 \( -type d -name "$base" \) -or \
-            \( -type f \( -name "$base.case" -or -name "$base.json" \) \)); do
-            hint=${hint#$EPATH/}
-            [ -f $EPATH/$hint ] && hint=${hint%.*}
-            printf >&2 "\tDid you mean: %s\n" "$hint"
-        done
-    done
-    exit 1
-fi
-
 # Check if any examples were found, if not, exit.
 if [ -z $example_list ]; then
-    printf "No examples found.\n" >&2 && exit 1
+    printf "No examples found.\n" >&2 && exit
 fi
 
 # ============================================================================ #
