@@ -206,9 +206,22 @@ contains
     @assertFalse(allocated(opt), message = "unknown optimizer allocated")
   end subroutine unknown_type_is_error
 
-  !> The factory raises two errors for an unknown type, one from the
-  !! allocator and one for the unallocated object, and initialises nothing,
-  !! when the error handler does not stop.
+  !> A registered allocator that allocates nothing is an error raised by
+  !! the allocator, and nothing is allocated.
+  @test(npes=[1])
+  subroutine unallocated_is_error(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    class(optimizer_t), allocatable :: opt
+
+    n_errors = 0
+    throw_error => count_error
+    call optimizer_allocator(opt, EMPTY_OPTIMIZER_NAME)
+    @assertEqual(1, n_errors, message = "errors for an empty optimizer")
+    @assertFalse(allocated(opt), message = "empty optimizer allocated")
+  end subroutine unallocated_is_error
+
+  !> The factory raises one error for an unknown type, and initialises
+  !! nothing, when the error handler does not stop.
   @test(npes=[1])
   subroutine factory_unknown_type_is_error(this)
     class(test_optimizer_registry_case), intent(inout) :: this
@@ -225,7 +238,7 @@ contains
     n_errors = 0
     throw_error => count_error
     call optimizer_factory(opt, json, prob, des)
-    @assertEqual(2, n_errors, message = "errors for an unknown optimizer")
+    @assertEqual(1, n_errors, message = "errors for an unknown optimizer")
     @assertFalse(allocated(opt), message = "unknown optimizer allocated")
 
     call json%destroy()
