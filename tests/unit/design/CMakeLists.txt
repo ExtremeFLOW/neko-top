@@ -23,6 +23,11 @@
 # Brinkman design restricted to a point zone with no points, must raise an
 # error at initialisation; an empty rank and a non-empty zone must not. It
 # shares the case file and mesh of design_norm, on two ranks.
+#
+# design_registry: a design type registered with register_design must be
+# created by design_factory from its JSON entry; registering a name twice, or
+# under the name of a built-in type, and an unknown type name are errors, the
+# last allocating nothing. Nothing in it depends on the number of ranks.
 
 set(CMAKE_FOLDER "Tests/Unit/Design")
 
@@ -177,10 +182,26 @@ set_tests_properties(design_setup_errors PROPERTIES
     TIMEOUT 120
 )
 
+# ============================================================================ #
+# design_registry
+
+add_pfunit_ctest(design_registry
+    TEST_SOURCES design_registry.pf
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+add_dependencies(Unit design_registry)
+set_tests_properties(design_registry PROPERTIES
+    LABELS "unit;design"
+    ENVIRONMENT
+    "NEKO_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/design_registry.log"
+    TIMEOUT 120
+)
+
 # Disable treating unused-variable as error for pfunit tests
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     foreach(test design_3dto1d_write brinkman_design_no_mapping
-            design_norm design_setup_errors)
+            design_norm design_setup_errors design_registry)
         target_compile_options(${test} PRIVATE
             $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
         )
