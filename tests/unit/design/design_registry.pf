@@ -3,7 +3,8 @@
 !! A type registered with `register_design` must be created by the factory
 !! from its JSON entry, exactly as a built-in type is. A registration under the
 !! name of a built-in type, or of a type already registered, is an error, as is
-!! a type name that is neither built in nor registered.
+!! a type name that is neither built in nor registered, and so is a registered
+!! allocator that allocates nothing.
 !!
 !! The registry is a module variable, so a type registered in one test is
 !! still registered in the next. Every test therefore registers the custom
@@ -42,6 +43,9 @@ module design_registry
 
   !> The type name the custom type is registered under.
   character(len=*), parameter :: DESIGN_NAME = "custom_test_design"
+
+  !> The type name registered with an allocator that allocates nothing.
+  character(len=*), parameter :: EMPTY_DESIGN_NAME = "empty_test_design"
 
   logical :: initialized = .false.
   logical :: registered = .false.
@@ -145,7 +149,9 @@ contains
   end subroutine builtin_name_clash_is_error
 
   !> A type name that is neither built in nor registered is an error, and
-  !! the factory allocates nothing and initialises nothing.
+  !! the factory allocates nothing and initialises nothing. The factory
+  !! raises two errors, one from the allocator and one for the unallocated
+  !! object.
   @test(npes=[1])
   subroutine unknown_type_is_error(this)
     class(test_design_registry_case), intent(inout) :: this
@@ -158,11 +164,31 @@ contains
     n_errors = 0
     throw_error => count_error
     call design_factory(des, json)
-    @assertEqual(1, n_errors, message = "unknown design accepted")
+    @assertEqual(2, n_errors, message = "unknown design accepted")
     @assertFalse(allocated(des), message = "unknown design allocated")
 
     call json%destroy()
   end subroutine unknown_type_is_error
+
+  !> A registered allocator that allocates nothing is an error, and the
+  !! factory initialises nothing.
+  @test(npes=[1])
+  subroutine unallocated_is_error(this)
+    class(test_design_registry_case), intent(inout) :: this
+    class(design_t), allocatable :: des
+    type(json_file) :: json
+
+    call json%initialize()
+    call json%load_from_string('{"type": "' // EMPTY_DESIGN_NAME // '"}')
+
+    n_errors = 0
+    throw_error => count_error
+    call design_factory(des, json)
+    @assertEqual(1, n_errors, message = "errors for an empty design")
+    @assertFalse(allocated(des), message = "empty design allocated")
+
+    call json%destroy()
+  end subroutine unallocated_is_error
 
   ! ========================================================================== !
   ! Helpers
@@ -176,6 +202,9 @@ contains
 
     allocator => custom_design_allocate
     call register_design(DESIGN_NAME, allocator)
+
+    allocator => empty_design_allocate
+    call register_design(EMPTY_DESIGN_NAME, allocator)
   end subroutine ensure_registered
 
   !> Count an error in place of stopping.
@@ -196,6 +225,12 @@ contains
     class(design_t), allocatable, intent(inout) :: object
     allocate(custom_design_t::object)
   end subroutine custom_design_allocate
+
+  !> Allocate nothing, as a faulty design allocator might.
+  !! @param object The design, left unallocated.
+  subroutine empty_design_allocate(object)
+    class(design_t), allocatable, intent(inout) :: object
+  end subroutine empty_design_allocate
 
   ! ========================================================================== !
   ! The custom design

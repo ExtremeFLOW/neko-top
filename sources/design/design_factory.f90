@@ -87,8 +87,13 @@ contains
     ! Allocate
     call design_allocator(object, type_name)
 
-    ! An error handler that does not stop leaves the object unallocated
-    if (.not. allocated(object)) return
+    ! A registered allocator may allocate nothing. Raise an error, and
+    ! initialise nothing if the error handler does not stop.
+    if (.not. allocated(object)) then
+       call neko_error("Design type '" // trim(type_name) // &
+            "' was not allocated by its allocator")
+       return
+    end if
 
     ! Initialise
     if (present(simulation)) then

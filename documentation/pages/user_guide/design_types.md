@@ -210,7 +210,8 @@ called by the `neko-top` drivers.
 A type name must differ from the names of the built-in types and from every
 name registered before it, otherwise the registration stops with an error.
 An unknown `type` in the case file stops with an error listing the built-in
-and the registered types.
+and the registered types, and an allocator that leaves its argument
+unallocated stops with an error naming the type.
 
 Once registered, the type is used like a built-in one:
 
