@@ -40,7 +40,7 @@ find_package(PFUNIT REQUIRED HINTS ${PFUNIT_DIR})
 add_custom_target(Unit COMMENT "Build all unit tests.")
 set_target_properties(Unit PROPERTIES
     FOLDER "Tests/Unit"
-    EXCLUDE_FROM_ALL $<IF:$<BOOL:BUILD_TESTING>,FALSE,TRUE>
+    EXCLUDE_FROM_ALL $<IF:$<BOOL:${BUILD_TESTING}>,FALSE,TRUE>
 )
 add_dependencies(Tests Unit)
 
@@ -52,6 +52,7 @@ add_subdirectory(optimizer)
 add_subdirectory(mapping)
 add_subdirectory(adjoint)
 add_subdirectory(fd_criterion)
+add_subdirectory(fd_argmax_probe)
 add_subdirectory(mma)
 add_subdirectory(constraints)
 add_subdirectory(design)
