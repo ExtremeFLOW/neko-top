@@ -50,6 +50,31 @@ if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
 endif()
 
 # ============================================================================ #
+# optimizer_registry: the registration of user-defined optimizers, and their
+# creation by optimizer_factory. No mesh, no simulation and no HDF5, and
+# nothing in it depends on the number of ranks.
+
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/optimizer_registry)
+
+add_pfunit_ctest(optimizer_registry
+    TEST_SOURCES optimizer_registry.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/optimizer_registry
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+add_dependencies(Unit optimizer_registry)
+set_tests_properties(optimizer_registry PROPERTIES
+    LABELS "unit;optimizer"
+    ENVIRONMENT "NEKO_LOG_FILE=optimizer_registry.log"
+    TIMEOUT 120
+)
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(optimizer_registry PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+# ============================================================================ #
 # steepest_descent_convergence: trajectory, pinning, zero-gradient and CSV
 # continuation-column checks, via the real optimizer (optimizer_factory).
 # No HDF5. Two ranks with an uneven split, since neko_init()'s setUp does a
