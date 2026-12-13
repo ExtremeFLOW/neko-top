@@ -149,9 +149,7 @@ contains
   end subroutine builtin_name_clash_is_error
 
   !> A type name that is neither built in nor registered is an error, and
-  !! the factory allocates nothing and initialises nothing. The factory
-  !! raises two errors, one from the allocator and one for the unallocated
-  !! object.
+  !! the factory allocates nothing and initialises nothing.
   @test(npes=[1])
   subroutine unknown_type_is_error(this)
     class(test_design_registry_case), intent(inout) :: this
@@ -164,28 +162,33 @@ contains
     n_errors = 0
     throw_error => count_error
     call design_factory(des, json)
-    @assertEqual(2, n_errors, message = "unknown design accepted")
+    @assertEqual(1, n_errors, message = "unknown design accepted")
     @assertFalse(allocated(des), message = "unknown design allocated")
 
     call json%destroy()
   end subroutine unknown_type_is_error
 
-  !> A registered allocator that allocates nothing is an error, and the
-  !! factory initialises nothing.
+  !> A registered allocator that allocates nothing is an error raised by
+  !! the allocator, and the factory initialises nothing.
   @test(npes=[1])
   subroutine unallocated_is_error(this)
     class(test_design_registry_case), intent(inout) :: this
     class(design_t), allocatable :: des
     type(json_file) :: json
 
+    n_errors = 0
+    throw_error => count_error
+    call design_allocator(des, EMPTY_DESIGN_NAME)
+    @assertEqual(1, n_errors, message = "allocator errors for an empty design")
+    @assertFalse(allocated(des), message = "allocator allocated empty design")
+
     call json%initialize()
     call json%load_from_string('{"type": "' // EMPTY_DESIGN_NAME // '"}')
 
     n_errors = 0
-    throw_error => count_error
     call design_factory(des, json)
-    @assertEqual(1, n_errors, message = "errors for an empty design")
-    @assertFalse(allocated(des), message = "empty design allocated")
+    @assertEqual(1, n_errors, message = "factory errors for an empty design")
+    @assertFalse(allocated(des), message = "factory allocated empty design")
 
     call json%destroy()
   end subroutine unallocated_is_error
