@@ -4,7 +4,7 @@
 !! be created by the factory from its JSON entry, exactly as a built-in type
 !! is. A registration under the name of a built-in type, or of a type already
 !! registered, is an error, as is a type name that is neither built in nor
-!! registered.
+!! registered, and so is a registered allocator that allocates nothing.
 !!
 !! The registries are module variables, so a type registered in one test is
 !! still registered in the next. Every test therefore registers the custom
@@ -58,6 +58,12 @@ module functional_registry
   !> The type names the custom types are registered under.
   character(len=*), parameter :: OBJECTIVE_NAME = "custom_test_objective"
   character(len=*), parameter :: CONSTRAINT_NAME = "custom_test_constraint"
+
+  !> The type names registered with allocators that allocate nothing.
+  character(len=*), parameter :: EMPTY_OBJECTIVE_NAME = &
+       "empty_test_objective"
+  character(len=*), parameter :: EMPTY_CONSTRAINT_NAME = &
+       "empty_test_constraint"
 
   !> The number of design variables of the test design.
   integer, parameter :: N_DESIGN = 8
@@ -238,8 +244,9 @@ contains
     @assertFalse(allocated(con), message = "unknown constraint allocated")
   end subroutine unknown_type_is_error
 
-  !> The factories raise one error for an unknown type, and initialise
-  !! nothing, when the error handler does not stop.
+  !> The factories raise two errors for an unknown type, one from the
+  !! allocator and one for the unallocated object, and initialise nothing,
+  !! when the error handler does not stop.
   @test(npes=[1])
   subroutine factory_unknown_type_is_error(this)
     class(test_functional_registry_case), intent(inout) :: this
@@ -255,15 +262,48 @@ contains
     n_errors = 0
     throw_error => count_error
     call objective_factory(obj, json, des)
-    @assertEqual(1, n_errors, message = "errors for an unknown objective")
+    @assertEqual(2, n_errors, message = "errors for an unknown objective")
     @assertFalse(allocated(obj), message = "unknown objective allocated")
     call constraint_factory(con, json, des)
-    @assertEqual(2, n_errors, message = "errors for an unknown constraint")
+    @assertEqual(4, n_errors, message = "errors for an unknown constraint")
     @assertFalse(allocated(con), message = "unknown constraint allocated")
 
     call json%destroy()
     call des%free()
   end subroutine factory_unknown_type_is_error
+
+  !> The factories raise one error for a registered allocator that
+  !! allocates nothing, and initialise nothing, when the error handler does
+  !! not stop.
+  @test(npes=[1])
+  subroutine factory_unallocated_is_error(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    class(objective_t), allocatable :: obj
+    class(constraint_t), allocatable :: con
+    type(design_3dto1d_t) :: des
+    type(json_file) :: obj_json, con_json
+
+    call des%init_from_components(N_DESIGN)
+    call obj_json%initialize()
+    call obj_json%load_from_string('{"type": "' // EMPTY_OBJECTIVE_NAME // &
+         '"}')
+    call con_json%initialize()
+    call con_json%load_from_string('{"type": "' // EMPTY_CONSTRAINT_NAME // &
+         '"}')
+
+    n_errors = 0
+    throw_error => count_error
+    call objective_factory(obj, obj_json, des)
+    @assertEqual(1, n_errors, message = "errors for an empty objective")
+    @assertFalse(allocated(obj), message = "empty objective allocated")
+    call constraint_factory(con, con_json, des)
+    @assertEqual(2, n_errors, message = "errors for an empty constraint")
+    @assertFalse(allocated(con), message = "empty constraint allocated")
+
+    call obj_json%destroy()
+    call con_json%destroy()
+    call des%free()
+  end subroutine factory_unallocated_is_error
 
   ! ========================================================================== !
   ! Helpers
@@ -280,6 +320,11 @@ contains
     con_allocator => custom_constraint_allocate
     call register_objective(OBJECTIVE_NAME, obj_allocator)
     call register_constraint(CONSTRAINT_NAME, con_allocator)
+
+    obj_allocator => empty_objective_allocate
+    con_allocator => empty_constraint_allocate
+    call register_objective(EMPTY_OBJECTIVE_NAME, obj_allocator)
+    call register_constraint(EMPTY_CONSTRAINT_NAME, con_allocator)
   end subroutine ensure_registered
 
   !> Count an error in place of stopping.
@@ -307,6 +352,18 @@ contains
     class(constraint_t), allocatable, intent(inout) :: object
     allocate(custom_constraint_t::object)
   end subroutine custom_constraint_allocate
+
+  !> Allocate nothing, as a faulty objective allocator might.
+  !! @param object The objective, left unallocated.
+  subroutine empty_objective_allocate(object)
+    class(objective_t), allocatable, intent(inout) :: object
+  end subroutine empty_objective_allocate
+
+  !> Allocate nothing, as a faulty constraint allocator might.
+  !! @param object The constraint, left unallocated.
+  subroutine empty_constraint_allocate(object)
+    class(constraint_t), allocatable, intent(inout) :: object
+  end subroutine empty_constraint_allocate
 
   ! ========================================================================== !
   ! The custom objective
