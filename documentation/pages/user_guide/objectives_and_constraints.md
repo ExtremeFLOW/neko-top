@@ -42,6 +42,9 @@ and constraints
 1. [Volume constraint](@ref constraint_volume)
 
 have currently been implemented in `neko-top`·
+Objectives and constraints of your own can be added to this list without
+changing `neko-top`, see
+[Custom objectives and constraints](@ref objectives_custom).
 
 ## Objectives {#objectives}
 
@@ -276,3 +279,84 @@ and has the following input parameters:
 | `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$.                                                                     | String                | `""`                |
 | `name`      | The name that will appear in `objective_data.csv`                                                                                    | String                | `Volume constraint` |
 | `mapping`   | A potential to, for instance, compute the volume based on a filtered design. For more information please refer to @ref mixer_mapping | Json                  | `""`                |
+
+## Custom objectives and constraints {#objectives_custom}
+
+An objective or constraint of your own is listed in the case file like a
+built-in one, under a `type` name of your choosing, once its type has been
+registered with `neko-top`. This follows the way Neko injects user-defined
+source terms and simulation components.
+
+### Writing the type
+
+A custom objective extends `objective_t` from the `objective` module, and a
+custom constraint extends `constraint_t` from the `constraint` module. Both
+types must implement `free`, `update_value` and `update_sensitivity`, and a
+constructor taking the JSON entry of the case file:
+
+- `init_json(this, json, design)` when the problem is set up without a
+  simulation, as in the [1D beam example](@ref beam);
+- `init_json_sim(this, json, design, simulation)` when it is set up with one,
+  as by the `topopt` drivers.
+
+The factory calls the first when the problem was given no simulation and the
+second otherwise. The constructor reads its parameters from `json`, which
+holds the entry of this objective or constraint alone, and calls `init_base`.
+
+Alongside the type, write an allocator, a subroutine with the interface
+`objective_allocate` or `constraint_allocate` that allocates its argument to
+the custom type. For the stress constraint of the 1D beam example:
+
+```fortran
+subroutine stress_con_allocate(object)
+  class(constraint_t), allocatable, intent(inout) :: object
+  allocate(stress_con::object)
+end subroutine stress_con_allocate
+```
+
+### Registering the type
+
+The allocator is registered under the type name used in the case file with
+`register_objective` or `register_constraint`:
+
+```fortran
+use constraint, only: constraint_allocate, register_constraint
+
+procedure(constraint_allocate), pointer :: allocator
+
+allocator => stress_con_allocate
+call register_constraint("beam_stress", allocator)
+```
+
+The problem creates its objectives and constraints when it is initialised, so
+the registration must come before `problem_t%init`. Where to put it depends
+on the driver:
+
+- In a driver of your own (`DRIVER_TYPE` `"custom"`, see
+  [Advanced example setups](@ref examples-advanced)), call the registration
+  before `problem_t%init`, as the [1D beam](@ref beam) and [MMA](@ref mma)
+  examples do.
+- With the `"topopt-user"` driver, call it from `user_setup` in your `user`
+  module. The driver calls `user_setup` before it initialises the problem.
+
+The `<module>_register_types` routines that Neko's `makeneko` calls are not
+called by the `neko-top` drivers.
+
+A type name must differ from the names of the built-in types and from every
+name registered before it, otherwise the registration stops with an error.
+An unknown `type` in the case file stops with an error listing the built-in
+and the registered types, and an allocator that leaves its argument
+unallocated stops with an error naming the type.
+
+Once registered, the type is used like a built-in one:
+
+```json
+"constraints": [
+    {
+        "type": "beam_stress",
+        "name": "stress_con_1",
+        "global_index": 1,
+        "sigma_max": 250e6
+    }
+]
+```

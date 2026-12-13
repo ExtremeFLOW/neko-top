@@ -216,3 +216,29 @@ set_tests_properties(problem-sample_time PROPERTIES
     TIMEOUT 120
 )
 add_dependencies(Unit problem-sample_time)
+
+# problem-functional_registry: the registration of user-defined objectives
+# and constraints, and their creation by the factories. Nothing in it depends
+# on the number of ranks.
+add_pfunit_ctest(problem-functional_registry
+    TEST_SOURCES problem/functional_registry.pf
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(problem-functional_registry PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+set_target_properties(problem-functional_registry PROPERTIES
+    FOLDER "Tests/Unit"
+)
+set_tests_properties(problem-functional_registry PROPERTIES
+    LABELS "unit"
+    ENVIRONMENT
+    "NEKO_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/problem-functional_registry.log"
+    TIMEOUT 120
+)
+add_dependencies(Unit problem-functional_registry)

@@ -57,6 +57,11 @@
         }
     },
     "optimization": {
+        "objectives": [
+            {
+                "type": "mma_obj"
+            }
+        ],
         "solver": {
             "type": "mma",
             "max_iterations": 100,
