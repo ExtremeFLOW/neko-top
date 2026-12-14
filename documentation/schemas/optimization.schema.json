@@ -212,7 +212,7 @@
           }
         },
         {
-          "$comment": "mma.f90:558-560 aborts `mma.bisection` for more than one constraint; an unconstrained problem gets one dummy constraint (mma_optimizer.f90:171-183).",
+          "$comment": "sources/mma/mma.f90, mma_init, aborts `mma.bisection` unless there is exactly one constraint (`this%m .ne. 1`). A problem without constraints runs with m = 0, MMA adding no constraint of its own, so a missing `constraints` key or an empty array aborts as well.",
           "if": {
             "required": [
               "solver"
@@ -242,8 +242,12 @@
             }
           },
           "then": {
+            "required": [
+              "constraints"
+            ],
             "properties": {
               "constraints": {
+                "minItems": 1,
                 "maxItems": 1
               }
             }

@@ -679,13 +679,20 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"optimization.constraints": [], "optimization.solver.mma.a": 0.0,
       "optimization.solver.mma.c": 1000.0, "optimization.solver.mma.d": 0.0},
      "optimization.solver.mma"),
-    # mma.f90:558-560: bisection needs a single constraint.
+    # mma.f90 (mma_init): bisection needs exactly one constraint. Without
+    # constraints MMA runs with m = 0 and adds none of its own.
     ("mma_bisection_with_two_constraints", S,
      {"optimization.solver.mma.bisection": True,
       "optimization.constraints[1]": {
           "type": "volume", "mask_name": "optimization_domain",
           "limit": 0.1, "mapping": [{"type": "linear", "f_max": 1.0}]}},
      "constraints"),
+    ("mma_bisection_without_constraints", S,
+     {"optimization.solver.mma.bisection": True,
+      "optimization.constraints": DEL}, "$.optimization"),
+    ("mma_bisection_with_empty_constraints", S,
+     {"optimization.solver.mma.bisection": True,
+      "optimization.constraints": []}, "constraints"),
     ("mma_bisection_string", S,
      {"optimization.solver.mma.bisection": "yes"},
      "optimization.solver.mma"),

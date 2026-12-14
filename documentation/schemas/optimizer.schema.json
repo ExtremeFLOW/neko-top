@@ -179,7 +179,7 @@
               ]
             },
             "bisection": {
-              "description": "Safeguard the dual Newton iteration of the `dip` subsolver by a bracket and bisection. Default false. Needs the subsolver `dip` (mma.f90:555-557 aborts otherwise) and at most one constraint (mma.f90:558-560; see the rule in `optimization`).",
+              "description": "Safeguard the dual Newton iteration of the `dip` subsolver by a bracket and bisection. Default false. Needs the subsolver `dip` and exactly one constraint (sources/mma/mma.f90, mma_init, aborts otherwise; see the rule in `optimization` for the constraint).",
               "type": "boolean"
             },
             "xmin": {
