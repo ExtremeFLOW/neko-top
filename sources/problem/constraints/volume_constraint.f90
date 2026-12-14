@@ -41,7 +41,6 @@ module volume_constraint
   use constraint, only: constraint_t
 
   use design, only: design_t
-  use brinkman_design, only: brinkman_design_t
   use simulation_m, only: simulation_t
   use mapping_handler, only: mapping_handler_t
   use num_types, only: rp
@@ -108,7 +107,7 @@ module volume_constraint
      procedure, public, pass(this) :: get_log_values => &
           volume_constraint_get_log_values
 
-     !> Computes the volume of the brinkman_design.
+     !> Computes the volume of the design.
      procedure, private, pass(this) :: compute_volume
 
   end type volume_constraint_t
@@ -152,6 +151,9 @@ contains
   end subroutine volume_constraint_init_json_sim
 
   !> The direct initializer from attributes.
+  !! @details The design must hold one value per node of the fluid mesh,
+  !! ordered as the fluid dofmap, since its values are weighted with the mass
+  !! matrix, masked by a point zone and mapped as a field.
   !! @param this the constraint.
   !! @param design the design.
   !! @param simulation the simulation.
@@ -171,8 +173,18 @@ contains
 
     type(field_t), pointer :: work
     integer :: temp_indices(1)
+    character(len=40) :: sizes
 
     call this%free()
+
+    if (design%size() .ne. simulation%neko_case%fluid%c_Xh%dof%size()) then
+       write(sizes, '(I0,A,I0)') design%size(), ' values for ', &
+            simulation%neko_case%fluid%c_Xh%dof%size()
+       call neko_error('Volume constraint needs a design with one value ' // &
+            'per node of the fluid mesh, but design "' // &
+            design%get_name() // '" has ' // trim(sizes) // ' nodes')
+       return
+    end if
 
     ! Initialize the base class
     call this%init_base(name, design%size(), mask_name)
@@ -289,35 +301,16 @@ contains
   end subroutine volume_constraint_update_sensitivity
 
   ! ========================================================================== !
-  ! The actual volume computations for different types of designs
+  ! The volume computation
 
   !> Computes the volume of the design.
-  !!
-  !! Automatically select which design type, or throw an error.
+  !! @details The design values are mapped through the cascade, if any, and
+  !! integrated with the mass matrix over the mask, if any.
   !! @param this the constraint.
-  !! @param design the design.
+  !! @param design the design, with one value per node of the fluid mesh.
   function compute_volume(this, design) result(volume)
     class(volume_constraint_t), intent(inout) :: this
     class(design_t), intent(in) :: design
-    real(kind=rp) :: volume
-
-    volume = 0.0_rp
-    select type (design)
-    type is (brinkman_design_t)
-       volume = volume_brinkman_design(this, design)
-
-    class default
-       call neko_error('Volume constraint only works with brinkman_design')
-    end select
-
-  end function compute_volume
-
-  !> Computes the volume of the brinkman_design.
-  !! @param this the constraint.
-  !! @param design the design.
-  function volume_brinkman_design(this, design) result(volume)
-    class(volume_constraint_t), intent(inout) :: this
-    type(brinkman_design_t), intent(in) :: design
     real(kind=rp) :: volume
     type(field_t), pointer :: work
     type(vector_t), pointer :: values, unmapped_values
@@ -364,7 +357,7 @@ contains
 
     call neko_scratch_registry%relinquish(ind_value)
 
-  end function volume_brinkman_design
+  end function compute_volume
 
   !> Return number of log entries for volume constraint.
   !! @param[in] this The constraint object.

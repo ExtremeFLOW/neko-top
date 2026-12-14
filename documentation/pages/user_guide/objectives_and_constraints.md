@@ -264,6 +264,13 @@ denotes the volume of the optimization domain.
 The constraint can be used to enforce either a minimum or maximum volume, i.e.
 \f$ \mathcal{C} > \mathcal{C}_\text{min} \f$ or \f$ \mathcal{C} < \mathcal{C}_\text{max} \f$.
 
+The volume constraint works with any design, built-in or
+[custom](@ref design_types-custom), that holds one value per node of the fluid
+mesh, ordered as the nodes of the fluid, since these values are weighted with
+the mass matrix, masked by the point zone and mapped as a field. The
+`brinkman` design is such a design. A design of any other size stops with an
+error when the constraint is set up.
+
 \note Currently the volume constraint can only be applied to the unfiltered
 material indicator function, but in the future we aim to allow it to be prescribed
 to intermediate stages of the mapping cascade.

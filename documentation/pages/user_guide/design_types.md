@@ -171,6 +171,10 @@ error. The constructor reads its parameters from `parameters`, which holds the
 `optimization.design` entry alone, and calls `init_base` with the name of the
 design and its number of design variables on this rank.
 
+A design with one value per node of the fluid mesh on each rank, ordered as
+the nodes of the fluid, can be constrained with the
+[volume constraint](@ref constraint_volume).
+
 Alongside the type, write an allocator, a subroutine with the interface
 `design_allocate` that allocates its argument to the custom type:
 
