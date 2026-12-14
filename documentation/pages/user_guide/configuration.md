@@ -123,6 +123,10 @@ MMA reads from `optimization.solver` itself.
 | `scale`      | Constraint scaling target value. It scales the constraint values and their sensitivities only, not the objective. Not validated. | Real, normally `> 0` | `1.0`                                              |
 | `auto_scale` | Enable adaptive scaling of constraints each iteration.  | `true` or `false`     | `false`                                            |
 
+\note `a`, `c` and `d` apply only to a problem with constraints: they are the
+penalty parameters of the constraints, and the schema rejects them when
+`optimization.constraints` is absent or empty.
+
 \note There is no `mma.m` key: the number of constraints follows from
 `optimization.constraints`. For an unconstrained problem MMA adds one dummy
 constraint of its own. A `"mma": {"m": 0}` entry, as found in older case files,

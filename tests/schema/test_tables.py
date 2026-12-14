@@ -53,6 +53,13 @@ ACCEPTED_BY_THE_CODE = [
     ("max_runtime_empty", S, {"optimization.solver.max_runtime": ""}),
     # optimizer.f90:433: empty restart_file means no restart.
     ("restart_file_empty", S, {"optimization.solver.restart_file": ""}),
+    # mma.f90 (mma_init_from_json): a, c and d are read only with constraints.
+    ("mma_acd_with_constraints", S,
+     {"optimization.solver.mma.a": 0.0, "optimization.solver.mma.c": 1000.0,
+      "optimization.solver.mma.d": 0.0}),
+    ("mma_unconstrained_without_acd", S, {"optimization.constraints": DEL}),
+    ("mma_empty_constraints_without_acd", S,
+     {"optimization.constraints": []}),
     # mma.f90:290: both backends are known to the MMA object.
     ("mma_backend_cpu", S, {"optimization.solver.mma.backend": "cpu"}),
     # mma.f90:291: the other subsolver.
@@ -102,8 +109,6 @@ ACCEPTED_BY_THE_CODE = [
     ("mma_a0_zero_pdip", S,
      {"optimization.solver.mma.subsolver": "pdip",
       "optimization.solver.mma.a0": 0.0}),
-    ("mma_c_negative_dip_unconstrained", S,
-     {"optimization.constraints": [], "optimization.solver.mma.c": -1.0}),
     # optimizer.f90:826-861: the longest names that still fit in 256.
     ("checkpoint_base_233_default_path", S,
      {"optimization.solver.checkpoint.base": "b" * 233}),
@@ -645,6 +650,34 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("mma_bisection_with_pdip", S,
      {"optimization.solver.mma.bisection": True,
       "optimization.solver.mma.subsolver": "pdip"},
+     "optimization.solver.mma"),
+    # mma.f90 (mma_init_from_json): a, c and d are read only when there are
+    # constraints (m > 0), so they are rejected without any.
+    ("mma_unconstrained_with_a", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.a": 0.0},
+     "optimization.solver.mma"),
+    ("mma_unconstrained_with_c", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.c": 1000.0},
+     "optimization.solver.mma"),
+    ("mma_unconstrained_with_d", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.d": 0.0},
+     "optimization.solver.mma"),
+    ("mma_unconstrained_with_acd", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.a": 0.0,
+      "optimization.solver.mma.c": 1000.0, "optimization.solver.mma.d": 0.0},
+     "optimization.solver.mma"),
+    # Once accepted: c below 0 without constraints. Now c is rejected there
+    # whatever its value, with either subsolver.
+    ("mma_c_negative_dip_unconstrained", S,
+     {"optimization.constraints": [], "optimization.solver.mma.c": -1.0},
+     "optimization.solver.mma"),
+    ("mma_c_negative_pdip_unconstrained", S,
+     {"optimization.constraints": [],
+      "optimization.solver.mma.subsolver": "pdip",
+      "optimization.solver.mma.c": -1.0}, "optimization.solver.mma"),
+    ("mma_empty_constraints_with_acd", S,
+     {"optimization.constraints": [], "optimization.solver.mma.a": 0.0,
+      "optimization.solver.mma.c": 1000.0, "optimization.solver.mma.d": 0.0},
      "optimization.solver.mma"),
     # mma.f90:558-560: bisection needs a single constraint.
     ("mma_bisection_with_two_constraints", S,
@@ -1774,10 +1807,6 @@ ACCEPTED_AFTER_THE_TRIM = [
      {"optimization.solver.mma.c": 0.0}, "mma.c"),
     ("mma_c_negative_with_constraints", S,
      {"optimization.solver.mma.c": -1.0}, "mma.c"),
-    ("mma_c_negative_pdip_unconstrained", S,
-     {"optimization.constraints": [],
-      "optimization.solver.mma.subsolver": "pdip",
-      "optimization.solver.mma.c": -1.0}, "mma.c"),
     ("mma_a0_negative_pdip", S,
      {"optimization.solver.mma.subsolver": "pdip",
       "optimization.solver.mma.a0": -0.001}, "mma.a0"),

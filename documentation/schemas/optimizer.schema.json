@@ -195,15 +195,15 @@
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
             },
             "a": {
-              "description": "MMA constant a. Default 0.0.",
+              "description": "MMA constant a. Default 0.0. Only with constraints: rejected without any (see the rule in `optimization`).",
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
             },
             "c": {
-              "description": "MMA constant c, the cost of the artificial variable y. Default 1000.0.",
+              "description": "MMA constant c, the cost of the artificial variable y. Default 1000.0. Only with constraints: rejected without any (see the rule in `optimization`).",
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
             },
             "d": {
-              "description": "MMA constant d. Default 0.0.",
+              "description": "MMA constant d. Default 0.0. Only with constraints: rejected without any (see the rule in `optimization`).",
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
             },
             "move_limit": {
