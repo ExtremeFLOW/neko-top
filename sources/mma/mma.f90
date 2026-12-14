@@ -350,12 +350,13 @@ contains
     call json_get_or_default(json, 'mma.move_limit', move_limit, move_limit_default)
 
     call json_get_or_default(json, 'mma.scale', scale, scale_default)
-    call json_get_or_default(json, 'mma.auto_scale', auto_scale, auto_scale_default)
 
-    ! The automatic scale is taken from the value of the first constraint
-    if (auto_scale .and. m .eq. 0) then
-       call neko_error("MMA: auto_scale requires at least one constraint, " // &
-            "but the problem has none.")
+    ! The automatic scale is taken from the value of the first constraint, so
+    ! it is only read when there are constraints
+    auto_scale = .false.
+    if (m .gt. 0) then
+       call json_get_or_default(json, 'mma.auto_scale', auto_scale, &
+            auto_scale_default)
     end if
 
     xmin = xmin_const

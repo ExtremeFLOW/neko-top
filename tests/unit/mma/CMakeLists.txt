@@ -183,7 +183,8 @@ endif()
 # separable quadratic with box bounds, with every design variable on one
 # rank or spread over two. A problem with constraints must raise exactly one
 # error per call for missing a, c, d, fval or dfdx, and auto_scale without
-# constraints is a setup error. Two ranks on every backend, as above.
+# constraints is not read and changes nothing. Two ranks on every backend, as
+# above.
 add_pfunit_ctest(mma_unconstrained
     TEST_SOURCES mma_unconstrained.pf
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}

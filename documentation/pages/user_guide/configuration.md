@@ -124,8 +124,8 @@ MMA reads from `optimization.solver` itself.
 #### Scaling options
 - `scale` sets the constraint scaling magnitude.
 - `auto_scale` enables adaptive scaling from the current constraint value at
-  each iteration. It needs at least one constraint, and is an error at setup
-  for a problem without constraints.
+  each iteration. It is taken from the first constraint, and is not used for
+  a problem without constraints.
 
 \note **`tolerance` is not mesh- or scale-invariant.** MMA's regularization
 terms, its interior-point barrier floor, and `epsimin` are absolute

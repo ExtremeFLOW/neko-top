@@ -460,40 +460,58 @@ contains
   end subroutine kkt_missing_constraint_data
 
   !> The automatic scale is the value of the first constraint, so that it is
-  !! a setup error without any. It is reachable at the level of the MMA
-  !! object, through the case file block.
+  !! not used without any: auto_scale in the case file block is then no
+  !! error and is not read, and the update is the one without it.
   @test(npes=[2])
   subroutine auto_scale_without_constraints(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
     type(json_file) :: json
-    real(kind=rp) :: scale
-    logical :: auto_scale
+    real(kind=rp) :: scale, scale_off
+    logical :: auto_scale, auto_scale_off
+    real(kind=rp), allocatable :: x_on(:)
     integer :: n
 
     n = n_global / this%getNumProcesses()
     call build(this, n, 1)
     throw_error => count_error
 
-    ! auto_scale with a constraint is allowed, the control
+    ! auto_scale with a constraint is read, the control
     n_errors = 0
     call json%load_from_string('{"mma": {"auto_scale": true}}')
     call this%mma%init(this%x, n, 1, json, scale, auto_scale)
     call json%destroy()
     @assertEqual(0, n_errors, message = "errors, auto_scale, m = 1")
-    @assertTrue(auto_scale, message = "auto_scale read")
+    @assertTrue(auto_scale, message = "auto_scale read, m = 1")
 
-    ! Without constraints it is one error, and none without auto_scale
+    ! Without constraints it is no error, is not read, and the update is
+    ! the one with auto_scale false
     n_errors = 0
     call json%load_from_string('{"mma": {"auto_scale": true}}')
     call this%mma%init(this%x, n, 0, json, scale, auto_scale)
     call json%destroy()
-    @assertEqual(1, n_errors, message = "errors, auto_scale, m = 0")
+    @assertEqual(0, n_errors, message = "errors, auto_scale, m = 0")
+    @assertFalse(auto_scale, message = "auto_scale not read, m = 0")
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+    allocate(x_on(n))
+    x_on = this%x%x
 
-    n_errors = 0
     call json%load_from_string('{"mma": {"auto_scale": false}}')
-    call this%mma%init(this%x, n, 0, json, scale, auto_scale)
+    call this%mma%init(this%x, n, 0, json, scale_off, auto_scale_off)
     call json%destroy()
     @assertEqual(0, n_errors, message = "errors, no auto_scale, m = 0")
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+
+    ! Guard against a vacuous pass: the update moved the design
+    @assertTrue(maxval(x_on) .lt. x0 - 0.01_rp, message = "design moved")
+    @assertEqual(0.0_rp, maxval(abs(this%x%x - x_on)), &
+         message = "design, auto_scale true vs false, m = 0")
+    @assertEqual(scale_off, scale, message = "scale, auto_scale true vs false")
+    @assertFalse(auto_scale_off, message = "auto_scale false, m = 0")
+    deallocate(x_on)
 
   end subroutine auto_scale_without_constraints
 
