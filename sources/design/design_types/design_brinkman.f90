@@ -241,6 +241,12 @@ module brinkman_design
 
      !> Mass-weighted norm of a design-sized vector.
      procedure, pass(this) :: norm => brinkman_design_norm
+     !> The design has the mass matrix of the fluid mesh.
+     procedure, pass(this) :: has_mass_matrix => &
+          brinkman_design_has_mass_matrix
+     !> Retrieve the mass matrix of the fluid mesh.
+     procedure, pass(this) :: get_mass_matrix => &
+          brinkman_design_get_mass_matrix
 
      ! TODO
      ! maybe it would have been smarter to have a "coeficient" type,
@@ -611,6 +617,38 @@ contains
     end if
 
   end function brinkman_design_norm
+
+  !> The design has a mass matrix, the one of the fluid mesh.
+  !! @param this The design object.
+  !! @return Always true.
+  function brinkman_design_has_mass_matrix(this) result(has_mass)
+    class(brinkman_design_t), intent(in) :: this
+    logical :: has_mass
+
+    has_mass = .true.
+  end function brinkman_design_has_mass_matrix
+
+  !> Retrieve the lumped mass matrix of the fluid mesh, one weight per
+  !! design value.
+  !! @param this The design object.
+  !! @param mass The vector to fill, of the size of the design.
+  subroutine brinkman_design_get_mass_matrix(this, mass)
+    class(brinkman_design_t), intent(in) :: this
+    type(vector_t), intent(inout) :: mass
+    integer :: n
+
+    n = this%size()
+    if (n .ne. mass%size()) then
+       call neko_error('Get mass matrix: size mismatch')
+    end if
+
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       call device_copy(mass%x_d, this%coef%B_d, n)
+    else
+       call copy(mass%x, this%coef%B, n)
+    end if
+
+  end subroutine brinkman_design_get_mass_matrix
 
   subroutine brinkman_design_get_x(this, x)
     class(brinkman_design_t), intent(in) :: this
