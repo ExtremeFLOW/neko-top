@@ -176,3 +176,62 @@ if (HAVE_HDF5)
         )
     endif()
 endif()
+
+# mma_unconstrained: MMA without constraints (m = 0) must initialise without
+# a, c and d, re-initialise to and from m = 1, and update and check KKT
+# without constraint data, converging to the closed-form minimiser of a
+# separable quadratic with box bounds, with every design variable on one
+# rank or spread over two. A problem with constraints must raise exactly one
+# error per call for missing a, c, d, fval or dfdx, and auto_scale without
+# constraints is a setup error. Two ranks on every backend, as above.
+add_pfunit_ctest(mma_unconstrained
+    TEST_SOURCES mma_unconstrained.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 2
+)
+
+add_dependencies(Unit
+    mma_unconstrained
+)
+
+set_tests_properties(mma_unconstrained PROPERTIES
+    LABELS "unit;mma"
+    ENVIRONMENT "NEKO_LOG_FILE=mma_unconstrained.log"
+    TIMEOUT 120
+)
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(mma_unconstrained PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+# mma_unconstrained_hdf5: an HDF5 checkpoint of an MMA without constraints
+# must round-trip, hold no datasets of a, c and d, and resume to the same
+# design bit for bit, with the design variables spread over both ranks and
+# on either one. It needs HDF5 and two ranks on every backend, as above.
+if (HAVE_HDF5)
+    add_pfunit_ctest(mma_unconstrained_hdf5
+        TEST_SOURCES mma_unconstrained_hdf5.pf
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        LINK_LIBRARIES Neko-TOP::neko-top
+        MAX_PES 2
+    )
+
+    add_dependencies(Unit
+        mma_unconstrained_hdf5
+    )
+
+    set_tests_properties(mma_unconstrained_hdf5 PROPERTIES
+        LABELS "unit;mma"
+        ENVIRONMENT "NEKO_LOG_FILE=mma_unconstrained_hdf5.log"
+        TIMEOUT 120
+    )
+
+    if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(mma_unconstrained_hdf5 PRIVATE
+            $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+        )
+    endif()
+endif()
