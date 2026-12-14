@@ -6,6 +6,8 @@
 ! number of values per rank and no mass matrix, or one value per fluid node
 ! and the mass matrix of the fluid mesh. It is not a `brinkman_design_t`.
 ! Every test runs on two ranks, so the sums over the design must be global.
+! Every assertion is on a global quantity, so a failure stops both ranks at
+! the same point, rather than leave one rank alone in a collective call.
 ! Five tests:
 !   1. Without a mass matrix, 7 values per rank, unrelated to the fluid mesh,
 !      give the volume as the mean of the values over both ranks, and the
@@ -42,7 +44,7 @@ module volume_constraint_any_design
   use vector, only: vector_t
   use coefs, only: coef_t
   use num_types, only: rp
-  use math, only: glsum
+  use math, only: glsum, glmax, glmin
   use comm, only: pe_rank
   use registry, only: neko_registry
   use scratch_registry, only: neko_scratch_registry
@@ -193,8 +195,10 @@ contains
     call con%update_sensitivity(des)
     call get_host_sensitivity(con, s)
     @assertEqual(n_local, s%size(), "sensitivity size")
-    @assertEqual(-1.0_rp / n_global, minval(s%x), tol, "min sensitivity")
-    @assertEqual(-1.0_rp / n_global, maxval(s%x), tol, "min sensitivity")
+    @assertEqual(-1.0_rp / n_global, glmin(s%x, n_local), tol, &
+         "min sensitivity")
+    @assertEqual(-1.0_rp / n_global, glmax(s%x, n_local), tol, &
+         "min sensitivity")
 
     ! Maximum volume: V < limit, value = V - limit.
     call con%init_from_components(des, sim, "volume", "", .true., limit)
@@ -204,8 +208,10 @@ contains
     @assertEqual(mean, log_values(2), tol, "max volume ratio")
     call con%update_sensitivity(des)
     call get_host_sensitivity(con, s)
-    @assertEqual(1.0_rp / n_global, minval(s%x), tol, "max sensitivity")
-    @assertEqual(1.0_rp / n_global, maxval(s%x), tol, "max sensitivity")
+    @assertEqual(1.0_rp / n_global, glmin(s%x, n_local), tol, &
+         "max sensitivity")
+    @assertEqual(1.0_rp / n_global, glmax(s%x, n_local), tol, &
+         "max sensitivity")
 
     call s%free()
     call con%free()
@@ -227,7 +233,7 @@ contains
     class(design_t), allocatable :: des
     type(volume_constraint_t) :: con
     type(vector_t) :: s
-    real(kind=rp) :: value_0, fd
+    real(kind=rp) :: value_0, fd, fd_error
     integer :: i, g, k
     logical :: is_max
 
@@ -254,6 +260,7 @@ contains
           value_0 = con%get_value()
 
           ! Perturb one value at a time, on the rank that owns it.
+          fd_error = 0.0_rp
           do g = 1, n_ranks * n_local
              i = g - n_local * pe_rank
              call perturb(des%values, i, h)
@@ -261,9 +268,11 @@ contains
              fd = (con%get_value() - value_0) / h
              call perturb(des%values, i, -h)
              if (i .ge. 1 .and. i .le. n_local) then
-                @assertEqual(s%x(i), fd, fd_tol, "sensitivity is not the FD")
+                fd_error = max(fd_error, abs(fd - s%x(i)))
              end if
           end do
+          @assertEqual(0.0_rp, glmax([fd_error], 1), fd_tol, &
+               "sensitivity is not the FD")
        end do
 
        ! The finite difference must not be inert.
@@ -296,7 +305,7 @@ contains
     type(coef_t), pointer :: coef
     class(point_zone_t), pointer :: zone
     real(kind=rp), allocatable :: b(:), indicator(:), rho(:)
-    real(kind=rp) :: scale, expected, value_0, fd
+    real(kind=rp) :: scale, expected, value_0, fd, fd_error
     logical, allocatable :: inside(:)
     integer :: n, i, j
 
@@ -342,14 +351,15 @@ contains
     @assertEqual(expected, con_t%get_value(), tol, "value")
     call con_t%update_sensitivity(des)
     call get_host_sensitivity(con_t, s_t)
-    @assertEqual(-1.0_rp / box_volume, minval(s_t%x), tol, "sensitivity")
-    @assertEqual(-1.0_rp / box_volume, maxval(s_t%x), tol, "sensitivity")
+    @assertEqual(-1.0_rp / box_volume, glmin(s_t%x, n), tol, "sensitivity")
+    @assertEqual(-1.0_rp / box_volume, glmax(s_t%x, n), tol, "sensitivity")
 
     ! The sensitivity is the gradient weighted with the mass matrix: a
     ! finite difference of the value is the mass times the sensitivity.
     select type (des)
     type is (test_design_t)
        value_0 = con_t%get_value()
+       fd_error = 0.0_rp
        do j = 1, 3
           i = 1 + (j - 1) * (n - 1) / 2
           if (pe_rank .ne. 0) i = 0
@@ -358,10 +368,11 @@ contains
           fd = (con_t%get_value() - value_0) / h
           call perturb(des%values, i, -h)
           if (pe_rank .eq. 0) then
-             @assertEqual(b(i) * s_t%x(i), fd, fd_tol, &
-                  "mass times sensitivity is not the FD")
+             fd_error = max(fd_error, abs(fd - b(i) * s_t%x(i)))
           end if
        end do
+       @assertEqual(0.0_rp, glmax([fd_error], 1), fd_tol, &
+            "mass times sensitivity is not the FD")
     end select
 
     ! With a mask: the mass-weighted mean over the point zone.
@@ -378,7 +389,7 @@ contains
     call get_host_sensitivity(con_b, s_b)
     call con_t%update_sensitivity(des)
     call get_host_sensitivity(con_t, s_t)
-    @assertEqual(0.0_rp, maxval(abs(s_t%x - s_b%x)), tol, &
+    @assertEqual(0.0_rp, glmax(abs(s_t%x - s_b%x), n), tol, &
          "masked sensitivity differs")
 
     ! With the mask and the PDE_filter mapping of the case file.
@@ -394,13 +405,14 @@ contains
     ! The filter must make the sensitivity vary inside the mask, where it
     ! would be constant without one, or the mapping is inert, and the mask
     ! must zero it outside.
-    scale = maxval(abs(s_b%x))
+    scale = glmax(abs(s_b%x), n)
     inside = s_b%x .ne. 0.0_rp
-    @assertGreaterThan(maxval(s_b%x, mask = inside) - &
-         minval(s_b%x, mask = inside), 1.0e-2_rp * scale, "filter is inert")
-    @assertEqual(0.0_rp, minval(abs(s_b%x)), tol, "mask is inert")
+    @assertGreaterThan(glmax([maxval(s_b%x, mask = inside)], 1) - &
+         glmin([minval(s_b%x, mask = inside)], 1), 1.0e-2_rp * scale, &
+         "filter is inert")
+    @assertEqual(0.0_rp, glmin(abs(s_b%x), n), tol, "mask is inert")
     @assertEqual(con_b%get_value(), con_t%get_value(), tol, "value differs")
-    @assertEqual(0.0_rp, maxval(abs(s_t%x - s_b%x)) / scale, tol, &
+    @assertEqual(0.0_rp, glmax(abs(s_t%x - s_b%x), n) / scale, tol, &
          "sensitivity differs")
 
     call s_b%free()
