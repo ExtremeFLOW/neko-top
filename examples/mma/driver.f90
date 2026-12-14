@@ -7,19 +7,17 @@ program usrneko
   use utils, only: neko_error
   use json_utils_ext, only: json_read_file
 
-  use mpi_f08, only: MPI_Init, MPI_Wtime, MPI_COMM_WORLD
+  use mpi_f08, only: MPI_Wtime, MPI_COMM_WORLD, MPI_Barrier
 
-
-  use example_problem_mma, only: mma_obj
-  use objective, only: objective_t
+  use example_problem_mma, only: example_problem_mma_register_types
 
   use simplefield_design, only: simplefield_design_t
-  use neko, only: neko_init, neko_finalize, neko_solve
+  use neko, only: neko_init, neko_finalize
   use case, only: case_t
   use field, only: field_t
-  use num_types, only: rp
+  use num_types, only: rp, dp
   use vector, only: vector_t
-  use matrix, only: matrix_t
+  use math, only: copy
 
   use comm, only: pe_rank
   use device, only: device_memcpy, HOST_TO_DEVICE
@@ -44,19 +42,14 @@ program usrneko
 
   !> The problem type
   type(problem_t) :: prob
-  class(objective_t), allocatable :: obj
+  real(kind=rp) :: objective_value
 
   !> The optimizer (in this case mma)
   class(optimizer_t), allocatable :: opt
 
   integer :: nloc
   type(vector_t) :: xcoord, ycoord, zcoord, initdesign
-  real(kind=rp) :: t_start, t_end
-
-  ! -------------------------------------------------------------------------- !
-  ! Initialize the MPI environment
-
-  call MPI_Init(ierr)
+  real(kind=dp) :: t_start, t_end
 
   ! -------------------------------------------------------------------------- !
   ! Read the parameters file as the first terminal argument
@@ -76,9 +69,9 @@ program usrneko
   call xcoord%init(nloc)
   call ycoord%init(nloc)
   call zcoord%init(nloc)
-  xcoord%x = reshape(neko_field%dof%x, [nloc])
-  ycoord%x = reshape(neko_field%dof%y, [nloc])
-  zcoord%x = reshape(neko_field%dof%z, [nloc])
+  call copy(xcoord%x, neko_field%dof%x%x, nloc)
+  call copy(ycoord%x, neko_field%dof%y%x, nloc)
+  call copy(zcoord%x, neko_field%dof%z%x, nloc)
 
   if (NEKO_BCKND_DEVICE .eq. 1) then
      call device_memcpy(xcoord%x, xcoord%x_d, nloc, &
@@ -98,7 +91,7 @@ program usrneko
           maxval(zcoord%x), "min(zcoord%x)=", minval(zcoord%x)
   end if
 
-  ! initialize the design
+  ! initialise the design
   call initdesign%init(des%size())
   initdesign = 1.0_rp
   call des%update_design(initdesign)
@@ -110,21 +103,21 @@ program usrneko
   ! for the unconstrained problem:
   !   minimize \f$\sum_(j = 1,..,n) (x_j - X_{j,GLL})^2/nglobal \f$
 
-  ! allocate as subtype mma_obj
-  allocate(mma_obj :: obj)
-  call obj%init_json(parameters, des)
+  ! Make the objective known to the factory, so that the problem creates it
+  ! from optimization.objectives in the case file.
+  call example_problem_mma_register_types()
+
+  ! initialise the problem
+  call prob%init(parameters, des)
 
   ! update obj and sensitivities for the init design
-  call obj%update_value(des)
-  call obj%update_sensitivity(des)
+  call prob%update_objectives(des)
+  call prob%update_objective_sensitivities(des)
+  call prob%get_objective_value(objective_value)
 
   if (pe_rank == 0) then
-     print *, "objective value for the initial design=", obj%value
+     print *, "objective value for the initial design:", objective_value
   end if
-
-  ! initialize the problem
-  call prob%init(parameters, des)
-  call prob%add_objective(obj)
 
   ! -------------------------------------------------------------------------- !
   ! Execute the optimization

@@ -27,7 +27,7 @@ contains
     character(len=*), intent(in) :: scheme_name
     type(field_list_t), intent(inout) :: fields
 
-    type(field_t), pointer :: u, v, w, s, brinkman_indicator
+    type(field_t), pointer :: u, v, w, p, s, brinkman_indicator
 
     brinkman_indicator => neko_registry%get_field("brinkman_indicator")
 
@@ -42,11 +42,13 @@ contains
        u => fields%get("u")
        v => fields%get("v")
        w => fields%get("w")
+       p => fields%get("p")
 
        call field_cfill(u, 1.0_rp)
        call field_subcol3(u, u, brinkman_indicator)
        call field_rzero(v)
        call field_rzero(w)
+       call field_rzero(p)
     end if
   end subroutine initial_conditions
 
@@ -78,8 +80,8 @@ contains
        band_size = max(band_size, element_size)
 
        do i = 1, bc%msk(0)
-          y = bc%dof%y(bc%msk(i), 1, 1, 1)
-          z = bc%dof%z(bc%msk(i), 1, 1, 1)
+          y = bc%dof%y%x(bc%msk(i), 1, 1, 1)
+          z = bc%dof%z%x(bc%msk(i), 1, 1, 1)
 
           val_y0 = smooth_step(y, 0.0_rp, band_size)
           val_z0 = smooth_step(z, 0.0_rp, band_size)
@@ -101,7 +103,7 @@ contains
        s => fields%get("temperature")
 
        do i = 1, bc%msk(0)
-          z = bc%dof%z(bc%msk(i), 1, 1, 1)
+          z = bc%dof%z%x(bc%msk(i), 1, 1, 1)
           s%x(bc%msk(i), 1, 1, 1) = smooth_step(z, 0.45_rp, 0.55_rp)
        end do
 

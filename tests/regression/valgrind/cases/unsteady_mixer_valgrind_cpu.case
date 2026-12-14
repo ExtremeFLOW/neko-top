@@ -19,6 +19,7 @@
             "Re": 1000.0,
             "output_control": "never",
             "output_format": "fld",
+            "strict_convergence": true,
             "pressure_solver": {
                 "type": "gmres",
                 "preconditioner": { "type": "hsmg" },
@@ -53,6 +54,7 @@
         "scalar": {
             "enabled": true,
             "Pe": 1000.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {
@@ -139,7 +141,8 @@
         ]
     },
     "unsteady": true,
-    "checkpoints": {
+    "state_recovery": {
+        "type": "checkpoint",
         "enabled": true,
         "format": "chkp",
         "n_memory": 3
@@ -159,8 +162,7 @@
                 {
                     "type": "RAMP",
                     "f_max": 1.0e3,
-                    "q": 3.0,
-                    "convex_up": true
+                    "q": 3.0
                 }
             ],
             "initial_distribution": {

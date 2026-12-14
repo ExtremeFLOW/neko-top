@@ -6,12 +6,14 @@ target_sources(neko-top
         ${CMAKE_CURRENT_SOURCE_DIR}/adjoint_output.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/adjoint_fluid_scheme.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/adjoint_fluid_scheme_incompressible.f90
+        ${CMAKE_CURRENT_SOURCE_DIR}/adjoint_curl_curl.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/adjoint_fluid_fctry.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/adjoint_fluid_pnpn.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/adjoint_fluid_pnpn_bc_fctry.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/adjoint_source_term.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/adv_adjoint_no_dealias.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/adv_adjoint_dealias.f90
+        ${CMAKE_CURRENT_SOURCE_DIR}/adv_adjoint_dummy.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/advection_adjoint.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/advection_adjoint_fctry.f90
         ${CMAKE_CURRENT_SOURCE_DIR}/simulation_adjoint.f90

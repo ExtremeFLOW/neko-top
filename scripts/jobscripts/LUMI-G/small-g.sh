@@ -32,6 +32,7 @@
 # -- Mandatory options, change with great care.
 
 # Definitions of output files.
+#SBATCH --open-mode=append
 #SBATCH --output output.log
 #SBATCH --error error.log
 
@@ -40,7 +41,9 @@
 
 set -e
 
-if [[ -z "$SLURM_JOB_NAME" && (($# > 0)) ]]; then
+if [[ ! -f "functions.sh" ]]; then
+    exit 0
+elif [[ -z "$SLURM_JOB_NAME" && (($# > 0)) ]]; then
     example=$1
 elif [ ! -z "$SLURM_JOB_NAME" ]; then
     example=$SLURM_JOB_NAME

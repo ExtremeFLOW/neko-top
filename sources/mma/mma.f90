@@ -78,10 +78,12 @@ module mma
   use neko_config, only: NEKO_BCKND_DEVICE, NEKO_BCKND_CUDA, NEKO_BCKND_HIP, &
        NEKO_BCKND_OPENCL
   use device, only: device_memcpy, HOST_TO_DEVICE, DEVICE_TO_HOST
+  use device_mma_math, only: device_solve_linear_system_free
   use, intrinsic :: iso_c_binding, only: c_ptr
   use logger, only: neko_log
   use mpi_f08, only: MPI_SUM, MPI_Allreduce, MPI_INTEGER
   use scratch_registry, only: scratch_registry_t
+  use profiler, only: profiler_start_region, profiler_end_region
 
   implicit none
   private
@@ -98,6 +100,8 @@ module mma
      logical :: is_updated = .false.
      type(scratch_registry_t) :: scratch
      character(len=:), allocatable :: subsolver, bcknd
+     !> Bracket and bisection safeguard in the dip subsolver (m = 1)
+     logical :: bisection = .false.
 
      ! Internal dummy variables for MMA
      type(vector_t) :: p0j, q0j
@@ -146,7 +150,7 @@ module mma
 
   real(kind=rp), parameter :: a0_default = 1.0_rp
   real(kind=rp), parameter :: a_default = 0.0_rp
-  real(kind=rp), parameter :: c_default = 100.0_rp
+  real(kind=rp), parameter :: c_default = 1000.0_rp
   real(kind=rp), parameter :: d_default = 0.0_rp
   real(kind=rp), parameter :: xmin_default = 0.0_rp
   real(kind=rp), parameter :: xmax_default = 1.0_rp
@@ -160,6 +164,7 @@ module mma
   character(len=*), parameter :: subsolver_default = "dip"
   real(kind=rp), parameter :: scale_default = 1.0_rp
   logical, parameter :: auto_scale_default = .false.
+  logical, parameter :: dip_bisection_default = .false.
 
   ! ========================================================================== !
   ! interface for cpu backend module subroutines
@@ -233,9 +238,9 @@ contains
     ! m: number of constraints                              !
     !                                                       !
     ! Note that residumax & residunorm of the KKT conditions!
-    ! are initialized with 10^5. This is done to avoid      !
-    ! unnecessary extera computation of KKT norms for the   !
-    ! initial design.                                       !
+    ! are initialized with huge(0.0_rp). This is done to    !
+    ! avoid unnecessary extra computation of KKT norms for  !
+    ! the initial design.                                   !
     ! ----------------------------------------------------- !
     class(mma_t), intent(inout) :: this
     integer, intent(in) :: n, m
@@ -260,6 +265,7 @@ contains
     ! For reading the values from json and then set the value for the arrays
     real(kind=rp) :: a0 , xmax_const, xmin_const, a_const, c_const, d_const
     real(kind=rp) :: move_limit
+    logical :: bisection
 
     integer :: max_iter, n_global, ierr
     real(kind=rp) :: epsimin, asyinit, asyincr, asydecr
@@ -288,6 +294,8 @@ contains
 
     call json_get_or_default(json, 'mma.backend', bcknd, bcknd_default)
     call json_get_or_default(json, 'mma.subsolver', subsolver, subsolver_default)
+    call json_get_or_default(json, 'mma.bisection', bisection, &
+         dip_bisection_default)
 
     call json_get_or_default(json, 'mma.xmin', xmin_const, xmin_default)
     call json_get_or_default(json, 'mma.xmax', xmax_const, xmax_default)
@@ -312,7 +320,7 @@ contains
 
     call this%init(x, n, m, a0, a, c, d, xmin, xmax, &
          max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
-         move_limit)
+         move_limit, bisection)
 
   end subroutine mma_init_from_json
 
@@ -346,14 +354,46 @@ contains
     call this%qij%free()
     call this%scratch%free()
 
+    ! Release the solver handle and the buffers that the device linear solver
+    ! keeps between solves
+    if (NEKO_BCKND_DEVICE .eq. 1) call device_solve_linear_system_free()
+
     this%is_initialized = .false.
     this%is_updated = .false.
   end subroutine mma_free
 
-  !> Initialize the mma object based on the attributes from the json file
+  !> Initialize the mma object from its components
+  !! @param this The mma object.
+  !! @param x The initial design variables, stored as the two previous
+  !! iterates.
+  !! @param n Number of design variables on this rank.
+  !! @param m Number of constraints.
+  !! @param a0 MMA parameter \f$ a_0 \f$, the coefficient of z in the
+  !! objective of the subproblem.
+  !! @param a MMA parameters \f$ a_i \f$, of size m, the coefficients of z
+  !! in the constraints.
+  !! @param c MMA parameters \f$ c_i \f$, of size m, the linear penalties
+  !! on y.
+  !! @param d MMA parameters \f$ d_i \f$, of size m, the quadratic
+  !! penalties on y.
+  !! @param xmin Lower bounds of the design variables, of size n.
+  !! @param xmax Upper bounds of the design variables, of size n.
+  !! @param max_iter Max iterations for the subproblem (default 100).
+  !! @param epsimin Smallest barrier parameter of the subsolvers, must be
+  !! positive (default 1e-9 * sqrt(m + n_global)).
+  !! @param asyinit Initial asymptote distance (default 0.2).
+  !! @param asyincr Asymptote expansion (default 1.05).
+  !! @param asydecr Asymptote contraction (default 0.65).
+  !! @param bcknd Backend, "cpu" or "device" (default "cpu" on a host
+  !! build, "device" on a device build).
+  !! @param subsolver Subsolver type (default "dip").
+  !! @param move_limit Move limit for updating the design variables
+  !! (default 0.2).
+  !! @param bisection Bracket and bisection safeguard in the dip
+  !! subsolver, for a single constraint only (default false).
   subroutine mma_init_from_components(this, x, n, m, a0, a, c, d, xmin, xmax, &
        max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
-       move_limit)
+       move_limit, bisection)
     ! ----------------------------------------------------- !
     ! Initializing the mma object and all the parameters    !
     ! required for MMA method. (a_i, c_i, d_i, ...)         !
@@ -361,9 +401,9 @@ contains
     ! m: number of constraints                              !
     !                                                       !
     ! Note that residumax & residunorm of the KKT conditions!
-    ! are initialized with 10^5. This is done to avoid      !
-    ! unnecessary extera computation of KKT norms for the   !
-    ! initial design.                                       !
+    ! are initialized with huge(0.0_rp). This is done to    !
+    ! avoid unnecessary extra computation of KKT norms for  !
+    ! the initial design.                                   !
     ! ----------------------------------------------------- !
     class(mma_t), intent(inout) :: this
     integer, intent(in) :: n, m
@@ -382,6 +422,7 @@ contains
     real(kind=rp), intent(in), optional :: epsimin, asyinit, asyincr, asydecr
     real(kind=rp), intent(in), optional :: move_limit
     character(len=*), intent(in), optional :: bcknd, subsolver
+    logical, intent(in), optional :: bisection
     character(len=256) :: log_msg
     integer :: i, ierr
 
@@ -391,25 +432,31 @@ contains
     this%n = n
     this%m = m
 
-    call this%xold1%init(n)
-    call this%xold2%init(n)
+    call mma_vector_init(this%xold1, n)
+    call mma_vector_init(this%xold2, n)
     this%xold1 = x
     this%xold2 = x
+    ! On device builds the assignment copies device memory only, while the
+    ! cpu backend keeps its state on the host
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       call this%xold1%copy_from(DEVICE_TO_HOST, sync = .false.)
+       call this%xold2%copy_from(DEVICE_TO_HOST, sync = .true.)
+    end if
 
-    call this%alpha%init(n)
-    call this%beta%init(n)
+    call mma_vector_init(this%alpha, n)
+    call mma_vector_init(this%beta, n)
 
     call this%a%init(m)
     call this%c%init(m)
     call this%d%init(m)
-    call this%low%init(n)
-    call this%upp%init(n)
-    call this%xmax%init(n)
-    call this%xmin%init(n)
+    call mma_vector_init(this%low, n)
+    call mma_vector_init(this%upp, n)
+    call mma_vector_init(this%xmax, n)
+    call mma_vector_init(this%xmin, n)
 
     !internal dummy variables for MMA
-    call this%p0j%init(n)
-    call this%q0j%init(n)
+    call mma_vector_init(this%p0j, n)
+    call mma_vector_init(this%q0j, n)
     call this%pij%init(m, n)
     call this%qij%init(m, n)
     call this%bi%init(m)
@@ -419,8 +466,10 @@ contains
     call this%lambda%init(m)
     call this%s%init(m)
     call this%mu%init(m)
-    call this%xsi%init(n)
-    call this%eta%init(n)
+    call mma_vector_init(this%xsi, n)
+    call mma_vector_init(this%eta, n)
+    this%z = 0.0_rp
+    this%zeta = 0.0_rp
 
     this%a0 = a0
     this%a%x = a
@@ -471,6 +520,7 @@ contains
 
     ! Set default subsolver
     if (.not. present(subsolver)) this%subsolver = subsolver_default
+    this%bisection = dip_bisection_default
 
     ! Assign values from inputs when present
     if (present(max_iter)) this%max_iter = max_iter
@@ -481,13 +531,31 @@ contains
     if (present(move_limit)) this%move_limit = move_limit
     if (present(bcknd)) this%bcknd = bcknd
     if (present(subsolver)) this%subsolver = subsolver
+    if (present(bisection)) this%bisection = bisection
+
+    ! The backend selects the implementation of the update and the KKT check
+    if (this%bcknd .ne. "cpu" .and. this%bcknd .ne. "device") then
+       call neko_error("MMA: unknown backend '" // trim(this%bcknd) // &
+            "', expected 'cpu' or 'device'.")
+    end if
+
+    ! The subsolvers reduce epsilon towards epsimin by factors of 10
+    if (.not. (this%epsimin .gt. 0.0_rp)) then
+       call neko_error("MMA: epsimin must be positive.")
+    end if
+
+    ! The safeguard exists in the dip subsolver for a single constraint only
+    if (this%bisection .and. this%subsolver .ne. "dip") then
+       call neko_error("MMA: DIP bisection requires subsolver 'dip'.")
+    end if
+    if (this%bisection .and. this%m .ne. 1) then
+       call neko_error("MMA: DIP bisection requires a single constraint.")
+    end if
 
     call neko_log%section('MMA Parameters')
 
-    write(log_msg, '(A10,1X,A)') 'backend   ', trim(this%bcknd)
-    call neko_log%message(log_msg)
-    write(log_msg, '(A10,1X,A)') 'subsolver ', trim(this%subsolver)
-    call neko_log%message(log_msg)
+    call neko_log%message('backend    ' // trim(this%bcknd))
+    call neko_log%message('subsolver  ' // trim(this%subsolver))
 
     write(log_msg, '(A10,1X,I0)') 'n         ', this%n_global
     call neko_log%message(log_msg)
@@ -495,6 +563,11 @@ contains
     call neko_log%message(log_msg)
     write(log_msg, '(A10,1X,I0)') 'max_iter  ', this%max_iter
     call neko_log%message(log_msg)
+
+    if (trim(this%subsolver) == 'dip') then
+       write(log_msg, '(A10,1X,L1)') 'DIP bisect', this%bisection
+       call neko_log%message(log_msg)
+    end if
 
     write(log_msg, '(A10,1X,E11.5)') 'epsimin   ', this%epsimin
     call neko_log%message(log_msg)
@@ -542,9 +615,12 @@ contains
     type(vector_t), intent(inout) :: x
     type(vector_t), intent(inout) :: df0dx, fval
     type(matrix_t), intent(inout) :: dfdx
+    real(kind=rp) :: x_empty(0), df0dx_empty(0)
 
+    call profiler_start_region('FullMMAupdate')
     ! Select backend type
     select case (this%bcknd)
+
     case ("cpu")
        if (NEKO_BCKND_DEVICE .eq. 1) then
           call x%copy_from(DEVICE_TO_HOST, sync = .false.)
@@ -553,7 +629,14 @@ contains
           call dfdx%copy_from(DEVICE_TO_HOST, sync = .true.)
        end if
 
-       call mma_update_cpu(this, iter, x%x, df0dx%x, fval%x, dfdx%x)
+       ! The host arrays of the design and its sensitivities may be
+       ! unallocated on a rank without design variables
+       if (this%n .gt. 0) then
+          call mma_update_cpu(this, iter, x%x, df0dx%x, fval%x, dfdx%x)
+       else
+          call mma_update_cpu(this, iter, x_empty, df0dx_empty, fval%x, &
+               dfdx%x)
+       end if
 
        if (NEKO_BCKND_DEVICE .eq. 1) then
           call x%copy_from(HOST_TO_DEVICE, sync = .true.)
@@ -561,8 +644,11 @@ contains
 
     case ("device")
        call mma_update_device(this, iter, x%x_d, df0dx%x_d, fval%x_d, dfdx%x_d)
+    case default
+       call neko_error('mma_update_vector: Unknown backend: ' // &
+            trim(this%bcknd))
     end select
-
+    call profiler_end_region('FullMMAupdate')
   end subroutine mma_update_vector
 
   !> Call the KKT ckeck function based on the backend
@@ -570,24 +656,30 @@ contains
     class(mma_t), intent(inout) :: this
     type(vector_t), intent(inout) :: x, df0dx, fval
     type(matrix_t), intent(inout) :: dfdx
+    real(kind=rp) :: x_empty(0), df0dx_empty(0)
 
     ! Select backend type
     select case (this%bcknd )
     case ("cpu")
        if (NEKO_BCKND_DEVICE .eq. 1) then
-          call device_memcpy(x%x, x%x_d, this%n, DEVICE_TO_HOST, &
-               sync = .false.)
-          call device_memcpy(df0dx%x, df0dx%x_d, this%n, DEVICE_TO_HOST, &
-               sync = .false.)
-          call device_memcpy(fval%x, fval%x_d, this%m, DEVICE_TO_HOST, &
-               sync = .false.)
-          call device_memcpy(dfdx%x, dfdx%x_d, this%m * this%n, DEVICE_TO_HOST,&
-               sync = .true.)
+          call x%copy_from(DEVICE_TO_HOST, sync = .false.)
+          call df0dx%copy_from(DEVICE_TO_HOST, sync = .false.)
+          call fval%copy_from(DEVICE_TO_HOST, sync = .false.)
+          call dfdx%copy_from(DEVICE_TO_HOST, sync = .true.)
        end if
 
-       call mma_KKT_cpu(this, x%x, df0dx%x, fval%x, dfdx%x)
+       ! The host arrays of the design and its sensitivities may be
+       ! unallocated on a rank without design variables
+       if (this%n .gt. 0) then
+          call mma_KKT_cpu(this, x%x, df0dx%x, fval%x, dfdx%x)
+       else
+          call mma_KKT_cpu(this, x_empty, df0dx_empty, fval%x, dfdx%x)
+       end if
     case ("device")
        call mma_KKT_device(this, x%x_d, df0dx%x_d, fval%x_d, dfdx%x_d)
+    case default
+       call neko_error('mma_KKT_vector: Unknown backend: ' // &
+            trim(this%bcknd))
     end select
   end subroutine mma_KKT_vector
 
@@ -698,11 +790,36 @@ contains
   ! ========================================================================== !
   ! Private utilities
 
-  !> Sync device memory to host for all internal vectors/matrices
+  !> Initialise a vector of n design variables, with a host array also for
+  !! n = 0. vector_t leaves the host array of an empty vector unallocated,
+  !! but the cpu backend references the host arrays of these vectors on every
+  !! rank, so a rank without design variables gets zero-size ones. They are
+  !! allocated before the vector is initialised, which then keeps them and
+  !! does not pass an unallocated array on.
+  !! @param v The vector.
+  !! @param n The number of design variables on this rank.
+  subroutine mma_vector_init(v, n)
+    type(vector_t), intent(inout) :: v
+    integer, intent(in) :: n
+
+    if (n .eq. 0 .and. .not. allocated(v%x)) allocate(v%x(0))
+    call v%init(n)
+
+  end subroutine mma_vector_init
+
+  !> Copy all internal vectors/matrices between host and device.
+  !! Only the device backend keeps the state on the device. With the cpu
+  !! backend the live state is on the host and the device copies are stale,
+  !! so nothing is copied.
+  !! @param this The MMA object.
+  !! @param direction HOST_TO_DEVICE or DEVICE_TO_HOST.
+  !! @param sync Whether to synchronise after the last copy.
   subroutine mma_copy_from(this, direction, sync)
     class(mma_t), intent(inout) :: this
     integer, intent(in) :: direction
     logical, intent(in) :: sync
+
+    if (this%bcknd .ne. "device") return
 
     call this%xold1%copy_from(direction, sync = .false.)
     call this%xold2%copy_from(direction, sync = .false.)

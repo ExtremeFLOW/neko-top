@@ -42,19 +42,6 @@ on:
   push:
     branches:
       - develop
-      - main
-
-# ---------------------------------------------------------------------------- #
-# Define the global environment variables, these control versioning and other
-# useful settings in a unified way. Due to limitations in the GitHub Actions
-# environment, we cannot pass these as inputs to the jobs, so the prepare job
-# will store them in a file that the other jobs can read.
-
-env:
-  PFUNIT_VERSION: v4.12.0
-  JSON_FORTRAN_VERSION: 9.2.1
-  NEKO_VERSION: neko-top
-  HDF5_VERSION: hdf5_1_14_6
 
 # ---------------------------------------------------------------------------- #
 # Allow only one concurrent deployment, skipping runs queued between the run
@@ -65,6 +52,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Read-only access by default. Jobs that need more ask for it themselves.
+permissions:
+  contents: read
+
 # ---------------------------------------------------------------------------- #
 # Define the jobs that will be run in this workflow. The jobs are run in a
 # sequence, where the Prepare job is run first. The Linting, Formatting, and
@@ -74,6 +65,7 @@ jobs:
   prepare:
     name: Prepare the environment
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       pfunit-version: ${{ steps.store.outputs.pfunit-version }}
       json-fortran-version: ${{ steps.store.outputs.json-fortran-version }}
@@ -89,9 +81,16 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - name: Store environment variables
         id: store
         run: |
+          source $GITHUB_WORKSPACE/config/dependency-versions.env
+
           echo "pfunit-version=$PFUNIT_VERSION" >> $GITHUB_OUTPUT
           echo "json-fortran-version=$JSON_FORTRAN_VERSION" >> $GITHUB_OUTPUT
           echo "hdf5-version=$HDF5_VERSION" >> $GITHUB_OUTPUT
@@ -167,6 +166,7 @@ jobs:
       - check_valgrind
 
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     env:
       draft_status: ${{ needs.prepare.result }}
       lint_status: ${{ needs.check_lint.result }}
@@ -243,4 +243,6 @@ jobs:
     if: ${{ github.event_name == 'merge_group' && always() }}
     name: Cleanup merge group caches
     needs: check_complete
+    permissions:
+      actions: write # To delete the merge group's caches
     uses: ./.github/workflows/cleanup.yml

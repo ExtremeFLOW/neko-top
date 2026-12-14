@@ -17,6 +17,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 200.0,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 1.0, 0.1, 0.0 ]
@@ -91,7 +92,8 @@
         ]
     },
     "unsteady": true,
-    "checkpoints": {
+    "state_recovery": {
+        "type": "checkpoint",
         "enabled": true,
         "n_memory": 100
     },
@@ -106,8 +108,7 @@
                 {
                     "type": "RAMP",
                     "f_max": 100.0,
-                    "q": 3.0,
-                    "convex_up": true
+                    "q": 3.0
                 }
             ],
             "initial_distribution": {

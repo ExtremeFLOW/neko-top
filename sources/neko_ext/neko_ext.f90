@@ -43,26 +43,30 @@ module neko_ext
   use case, only: case_t
   use adjoint_case, only: adjoint_case_t
   use json_utils, only: json_get, json_get_or_default
-  use num_types, only: rp
+  use json_utils_ext, only: json_key_fallback
+  use num_types, only: rp, dp
   use simcomp_executor, only: neko_simcomps
   use flow_ic, only: set_flow_ic
   use scalar_ic, only: set_scalar_ic
   use field, only: field_t
   use chkp_output, only: chkp_output_t
   use output_controller, only: output_controller_t
-  ! for vector/field math
   use math, only: copy
   use device_math, only: device_copy
   use neko_config, only : NEKO_BCKND_DEVICE
   use vector, only: vector_t
   use field, only: field_t
-  use utils, only: neko_error
+  use utils, only: neko_error, filename_suffix_pos, filename_suffix
   use json_module, only : json_file
   use scalars, only: scalars_t
   use adjoint_scalars, only: adjoint_scalars_t
   use field_math, only: field_rzero, field_copy
   use fluid_pnpn, only: fluid_pnpn_t
   use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
+  use scalar_pnpn, only: scalar_pnpn_t
+  use adjoint_scalar_pnpn, only: adjoint_scalar_pnpn_t
+  use time_state, only: time_state_t
+  use time_scheme_controller, only: time_scheme_controller_t
 
   implicit none
 
@@ -71,7 +75,7 @@ module neko_ext
   ! ========================================================================= !
   private
   public :: reset, reset_adjoint, field_to_vector, vector_to_field, &
-       get_scalar_indicies
+       get_scalar_indicies, set_time_scheme_coeffs
 
 contains
 
@@ -87,9 +91,17 @@ contains
   !> and scalar fields, and the simulation components.
   !>
   !> @param[inout] neko_case Case data structure.
-  subroutine reset(neko_case)
+  !> @param[in] design_iteration The current design iteration. Spliced into
+  !> `neko_case%f_out`'s filename so each design iteration's field output is
+  !> kept, rather than every iteration overwriting the same numbered files.
+  !> @param[in] output_base_fname `neko_case%f_out`'s pristine base filename,
+  !> as configured from the case file (i.e. before any design-iteration tag
+  !> has ever been spliced into it).
+  subroutine reset(neko_case, design_iteration, output_base_fname)
     type(case_t), intent(inout) :: neko_case
-    real(kind=rp) :: t
+    integer, intent(in) :: design_iteration
+    character(len=*), intent(in) :: output_base_fname
+    real(kind=dp) :: t
     integer :: i
     character(len=:), allocatable :: string_val
     logical :: has_scalar, freezeflow
@@ -117,11 +129,26 @@ contains
     call neko_case%time%reset()
     t = neko_case%time%start_time
     do i = 1, size(neko_case%time%tlag)
-       neko_case%time%tlag(i) = t - i*neko_case%time%dtlag(i)
+       neko_case%time%tlag(i) = t - real(i, kind=dp) * neko_case%time%dtlag(i)
     end do
+
+    ! Tag the field output filename with the design iteration, so this
+    ! iteration's forward field output does not overwrite the previous one.
+    ! Calling the base `generic_file_t%init` directly (rather than the
+    ! reallocating `file_t%init` wrapper) only touches the filename and
+    ! write counter, leaving the case-file-configured precision/layout/
+    ! subdivide/overwrite settings on the underlying `fld_file_t` untouched.
+    call neko_case%f_out%file_%file_type%init( &
+         trim(design_iteration_fname(output_base_fname, design_iteration)))
 
     ! Reset the time step counter
     call neko_case%output_controller%set_counter(neko_case%time)
+
+    ! Keep per-design-iteration output numbering anchored at 0.
+    ! output_controller%set_counter sets start_counter based on controller
+    ! executions (typically 1 at reset), so override it for this stream.
+    call neko_case%f_out%set_start_counter(0)
+    call neko_case%f_out%set_counter(-1)
 
     ! Restart the fields
     call neko_case%fluid%restart(neko_case%chkp)
@@ -131,7 +158,7 @@ contains
 
     ! Reset the external BDF coefficients
     do i = 1, size(neko_case%time%dtlag)
-       call neko_case%fluid%ext_bdf%set_coeffs(neko_case%time%dtlag)
+       call set_time_scheme_coeffs(neko_case%fluid%ext_bdf, neko_case%time)
     end do
 
     ! Restart the simulation components
@@ -145,6 +172,12 @@ contains
          'case.fluid.initial_condition.type', string_val)
     call json_get(neko_case%params, 'case.fluid.initial_condition', &
          json_subdict)
+
+    ! Reset the fields. The ICs often assumes these are 0.
+    call field_rzero(p)
+    call field_rzero(u)
+    call field_rzero(v)
+    call field_rzero(w)
 
     if (trim(string_val) .ne. 'user') then
        call set_flow_ic(u, v, w, p, &
@@ -191,22 +224,26 @@ contains
        end if
        ! zero out RHS
        call field_rzero(neko_case%scalars%scalar_fields(1)%scalar%f_Xh)
+
+       ! zero out the Adams-Bashforth history, mirroring the fluid above.
+       select type (s_scheme => &
+            neko_case%scalars%scalar_fields(1)%scalar)
+       type is (scalar_pnpn_t)
+          call field_rzero(s_scheme%abx1)
+          call field_rzero(s_scheme%abx2)
+       end select
+
        ! reset the forward scalar
        call json_get(neko_case%params, &
             'case.scalar.initial_condition.type', string_val)
        call json_get(neko_case%params, &
             'case.scalar.initial_condition', json_subdict)
        if (trim(string_val) .ne. 'user') then
-          if (trim(neko_case%scalars%scalar_fields(1)%scalar%name) .eq. &
-               'temperature') then
-             call set_scalar_ic(neko_case%scalars%scalar_fields(1)%scalar%s, &
-                  neko_case%fluid%c_Xh, neko_case%fluid%gs_Xh, string_val, &
-                  json_subdict, 0)
-          else
-             call set_scalar_ic(neko_case%scalars%scalar_fields(1)%scalar%s, &
-                  neko_case%fluid%c_Xh, neko_case%fluid%gs_Xh, string_val, &
-                  json_subdict, 1)
-          end if
+          ! Scalar k defaults to field-file slot k - 1, where Neko writes
+          ! it, as in Neko's scalars_set_initial_conditions. Here k = 1.
+          call set_scalar_ic(neko_case%scalars%scalar_fields(1)%scalar%s, &
+               neko_case%fluid%c_Xh, neko_case%fluid%gs_Xh, string_val, &
+               json_subdict, 0)
        else
           call set_scalar_ic(neko_case%scalars%scalar_fields(1)%scalar%name, &
                neko_case%scalars%scalar_fields(1)%scalar%s, &
@@ -223,8 +260,10 @@ contains
     ! Reset the "freeze" parameter of the flow
     ! ------------------------------------------------------------------------ !
 
+    ! Read the key Neko reads at initialisation, so a freeze from the case
+    ! file is kept and one a simulation component set is undone.
     call json_get_or_default(neko_case%params, &
-         'case.fluid.freeze_flow', freezeflow, .false.)
+         'case.fluid.freeze', freezeflow, .false.)
 
     neko_case%fluid%freeze = freezeflow
 
@@ -239,12 +278,22 @@ contains
   !!
   !! @param[inout] adjoint_case Adjoint case data structure.
   !! @param[in] neko_case Primal case.
-  subroutine reset_adjoint(adjoint_case, neko_case)
+  !! @param[in] design_iteration The current design iteration. Spliced into
+  !! `adjoint_case%f_out`'s filename so each design iteration's adjoint
+  !! output is kept, rather than every iteration overwriting the same
+  !! numbered files.
+  !! @param[in] output_base_fname `adjoint_case%f_out`'s pristine base
+  !! filename, as configured from the case file (i.e. before any
+  !! design-iteration tag has ever been spliced into it).
+  subroutine reset_adjoint(adjoint_case, neko_case, design_iteration, &
+       output_base_fname)
     type(adjoint_case_t), intent(inout) :: adjoint_case
     type(case_t), intent(inout) :: neko_case
-    real(kind=rp) :: t
+    integer, intent(in) :: design_iteration
+    character(len=*), intent(in) :: output_base_fname
+    real(kind=dp) :: t
     integer :: i
-    character(len=:), allocatable :: string_val
+    character(len=:), allocatable :: string_val, json_key
     logical :: has_scalar, freezeflow
     type(field_t), pointer :: u_adj, v_adj, w_adj, p_adj, s_adj
     type(json_file) :: json_subdict
@@ -270,8 +319,16 @@ contains
     call adjoint_case%time%reset()
     t = adjoint_case%time%start_time
     do i = 1, size(adjoint_case%time%tlag)
-       adjoint_case%time%tlag(i) = t - i*adjoint_case%time%dtlag(i)
+       adjoint_case%time%tlag(i) = t - &
+            real(i, kind=dp) * adjoint_case%time%dtlag(i)
     end do
+
+    ! Tag the field output filename with the design iteration, so this
+    ! iteration's adjoint field output does not overwrite the previous one.
+    ! See the equivalent call in `reset` for why the base
+    ! `generic_file_t%init` is called directly here.
+    call adjoint_case%f_out%file_%file_type%init( &
+         trim(design_iteration_fname(output_base_fname, design_iteration)))
 
     ! Reset the time step counter
     call adjoint_case%output_controller%set_counter(adjoint_case%time)
@@ -279,9 +336,14 @@ contains
        call adjoint_case%norm_output_ctrl%set_counter(adjoint_case%time)
     end if
 
+    ! Keep per-design-iteration output numbering anchored at 0.
+    call adjoint_case%f_out%set_start_counter(0)
+    call adjoint_case%f_out%set_counter(-1)
+
     ! Reset the external BDF coefficients
     do i = 1, size(adjoint_case%time%dtlag)
-       call adjoint_case%fluid_adj%ext_bdf%set_coeffs(adjoint_case%time%dtlag)
+       call set_time_scheme_coeffs(adjoint_case%fluid_adj%ext_bdf, &
+            adjoint_case%time)
     end do
 
     ! ------------------------------------------------------------------------ !
@@ -293,6 +355,12 @@ contains
          'case.adjoint_fluid.initial_condition.type', string_val)
     call json_get(neko_case%params, 'case.adjoint_fluid.initial_condition', &
          json_subdict)
+
+    ! Zero the adjoint pressure first, for the same reason as in `reset`.
+    call field_rzero(p_adj)
+    call field_rzero(u_adj)
+    call field_rzero(v_adj)
+    call field_rzero(w_adj)
 
     if (trim(string_val) .ne. 'user') then
        call set_flow_ic(u_adj, v_adj, w_adj, p_adj, &
@@ -337,24 +405,29 @@ contains
        ! zero out lag terms
        call field_rzero( &
             adjoint_case%adjoint_scalars%adjoint_scalar_fields(1)%f_Xh)
-       ! reset the forward scalar
+
+       ! zero out the Adams-Bashforth history, mirroring the fluid above.
+       select type (s_scheme => &
+            adjoint_case%adjoint_scalars%adjoint_scalar_fields(1))
+       type is (adjoint_scalar_pnpn_t)
+          call field_rzero(s_scheme%abx1)
+          call field_rzero(s_scheme%abx2)
+       end select
+
+       ! reset the adjoint scalar
        call json_get(neko_case%params, &
             'case.adjoint_scalar.initial_condition.type', string_val)
        call json_get(neko_case%params, &
             'case.adjoint_scalar.initial_condition', json_subdict)
        if (trim(string_val) .ne. 'user') then
-          if (trim(neko_case%scalars%scalar_fields(1)%scalar%name) .eq. &
-               'temperature') then
-             call set_scalar_ic( &
-                  adjoint_case%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
-                  adjoint_case%fluid_adj%c_Xh, adjoint_case%fluid_adj%gs_Xh, &
-                  string_val, json_subdict, 0)
-          else
-             call set_scalar_ic( &
-                  adjoint_case%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
-                  adjoint_case%fluid_adj%c_Xh, adjoint_case%fluid_adj%gs_Xh, &
-                  string_val, json_subdict, 1)
-          end if
+          ! Adjoint scalar k defaults to field-file slot k - 1, where
+          ! adjoint_output_t writes it (the first in the temperature slot);
+          ! the same rule as Neko's scalars_set_initial_conditions.
+          ! Here k = 1.
+          call set_scalar_ic( &
+               adjoint_case%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
+               adjoint_case%fluid_adj%c_Xh, adjoint_case%fluid_adj%gs_Xh, &
+               string_val, json_subdict, 0)
        else
           call neko_error("adjoint scalar user IC not supported")
        end if
@@ -367,8 +440,11 @@ contains
     ! Reset the "freeze" parameter of the flow
     ! ------------------------------------------------------------------------ !
 
-    call json_get_or_default(neko_case%params, &
-         'case.adjoint_fluid.freeze_flow', freezeflow, .false.)
+    ! Read the keys the adjoint fluid reads at initialisation, so a frozen
+    ! fluid also freezes its adjoint unless the adjoint fluid sets its own.
+    json_key = json_key_fallback(neko_case%params, &
+         'case.adjoint_fluid.freeze', 'case.fluid.freeze')
+    call json_get_or_default(neko_case%params, json_key, freezeflow, .false.)
 
     adjoint_case%fluid_adj%freeze = freezeflow
 
@@ -471,5 +547,80 @@ contains
     end if
 
   end subroutine get_scalar_indicies
+
+  !> Set the coefficients of a time scheme from the lagged time steps.
+  !! @details The time scheme takes the lagged time steps in working
+  !! precision, while the time state keeps them in double precision. They are
+  !! converted one at a time into a local array.
+  !! @param[inout] ext_bdf The time scheme.
+  !! @param[in] time The time state holding the lagged time steps.
+  subroutine set_time_scheme_coeffs(ext_bdf, time)
+    type(time_scheme_controller_t), intent(inout) :: ext_bdf
+    type(time_state_t), intent(in) :: time
+    real(kind=rp) :: dtlag(size(time%dtlag))
+    integer :: i
+
+    do i = 1, size(dtlag)
+       dtlag(i) = real(time%dtlag(i), kind=rp)
+    end do
+    call ext_bdf%set_coeffs(dtlag)
+
+  end subroutine set_time_scheme_coeffs
+
+  ! ========================================================================= !
+  ! Private routines
+  ! ========================================================================= !
+
+  !> @brief Splice a design-iteration tag into a base output filename,
+  !! immediately before its suffix.
+  !!
+  !! @details E.g. `design_iteration_fname("field.fld", 3)` returns
+  !! `"field_iter00003_.fld"`. The trailing underscore keeps the file's own
+  !! per-write numeric identifier visually separated from the
+  !! design-iteration tag, but each `output_format` backend builds its
+  !! on-disk name from the resulting base name differently:
+  !! - `fld_file_t` (the default `output_format`) does not splice its
+  !!   counter into the suffix the way `generic_file_get_fname` does for
+  !!   other formats - it builds nek5000-style names from the base name
+  !!   instead, so this yields e.g. `field_iter00003_0.f00000`,
+  !!   `field_iter00003_0.f00001`, ... plus a `field_iter00003_0.nek5000`
+  !!   series file, one such series per design iteration.
+  !! - `vtkhdf_file_t` builds its name from the base name plus its own
+  !!   `start_counter`-based suffix, so this yields e.g.
+  !!   `field_iter00003_0.vtkhdf` plus a companion
+  !!   `field_iter00003_0.data/` directory it uses for external HDF5
+  !!   datasets, one such pair per design iteration.
+  !!
+  !! @param[in] base_fname The pristine base filename, before any
+  !! design-iteration tag has been spliced into it.
+  !! @param[in] design_iteration The design iteration to tag it with.
+  !! @return The base filename with the design-iteration tag spliced in.
+  function design_iteration_fname(base_fname, design_iteration) result(fname)
+    character(len=*), intent(in) :: base_fname
+    integer, intent(in) :: design_iteration
+    character(len=1024) :: fname
+    character(len=80) :: suffix
+    integer :: suffix_pos
+    character(len=32) :: tag
+
+    call filename_suffix(base_fname, suffix)
+    suffix_pos = filename_suffix_pos(base_fname)
+    write(tag, '(a,i5.5)') '_iter', design_iteration
+
+    ! Add extra underscore to the tag if the suffix is `fld` or `nek5000`, so that
+    ! the file's own per-write numeric identifier is visually separated from the
+    ! design-iteration tag.
+    if (trim(suffix) .eq. 'fld' .or. trim(suffix) .eq. 'nek5000') then
+       tag = trim(tag) // '_'
+    end if
+
+    if (suffix_pos .eq. 0) then
+       fname = trim(base_fname) // trim(tag)
+    else
+       fname = base_fname(1:suffix_pos - 1) // trim(tag) // &
+            base_fname(suffix_pos:len_trim(base_fname))
+    end if
+
+  end function design_iteration_fname
 
 end module neko_ext

@@ -17,6 +17,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 100.0,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
@@ -84,13 +85,15 @@
         ]
     },
     "unsteady": true,
-    "checkpoints": {
+    "state_recovery": {
+        "type": "checkpoint",
         "enabled": true,
         "n_memory": 20
     },
     "optimization": {
         "design": {
             "type": "brinkman",
+            "dealias": true,
             "mapping": [
                 {
                     "type": "PDE_filter",
@@ -112,6 +115,9 @@
                 "type": "point_zone",
                 "zone_name": "optimization_domain"
             }
+        },
+        "augmented_lagrangian": {
+            "dealias_sensitivity": true
         },
         "solver": {
             "type": "mma",

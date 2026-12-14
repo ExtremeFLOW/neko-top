@@ -29,6 +29,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 2.0,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
@@ -95,8 +96,7 @@
                 {
                     "type": "RAMP",
                     "f_max": 100.0,
-                    "q": 3.0,
-                    "convex_up": true
+                    "q": 3.0
                 }
             ],
             "initial_distribution": {
