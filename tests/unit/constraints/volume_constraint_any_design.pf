@@ -89,20 +89,28 @@ module volume_constraint_any_design
 contains
 
   !> Initialise Neko and register the Neko-TOP types and the nodal test
-  !! design, once per test run.
+  !! design, once per test run, and empty the registries before every test.
   !! @param this The test case.
   subroutine setUp(this)
     class(test_volume_any_design), intent(inout) :: this
     procedure(design_allocate), pointer :: allocator
 
-    if (initialized_lock) return
-    initialized_lock = .true.
+    if (.not. initialized_lock) then
+       initialized_lock = .true.
 
-    call neko_init()
-    call neko_top_register_types()
+       call neko_init()
+       call neko_top_register_types()
 
-    allocator => nodal_design_allocate
-    call register_design(DESIGN_NAME, allocator)
+       allocator => nodal_design_allocate
+       call register_design(DESIGN_NAME, allocator)
+    end if
+
+    ! A failed assertion returns before free_simulation, leaving the fields
+    ! of that test registered, and the next sim%init would then stop.
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
 
   end subroutine setUp
 
