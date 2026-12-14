@@ -183,7 +183,9 @@ module optimizer
 
      !> Interface for running an optimization initialization
      !! This subroutine initializes the optimizer before starting the
-     !! optimization loop.
+     !! optimization loop. It writes the simulation output of the starting
+     !! design only on a fresh start (`get_iteration() == 0`); on a restart,
+     !! that output was written by the run that produced the checkpoint.
      subroutine optimizer_initialize(this, problem, design, simulation)
        import optimizer_t, simulation_t, problem_t, design_t
        class(optimizer_t), intent(inout) :: this
@@ -245,11 +247,14 @@ module optimizer
   ! Interfaces for the factory functions
 
   !> Factory function for the optimizer
+  !! Allocates and initialises an optimizer from the case file. The type is
+  !! given by `optimization.solver.type`, either built-in or registered with
+  !! `register_optimizer`.
   !! @param object The optimizer object to be created.
   !! @param parameters The JSON file containing the optimizer parameters.
   !! @param problem The problem object.
   !! @param design The design object.
-  !! @param simulation The simulation object.
+  !! @param simulation The simulation object. [optional]
   interface optimizer_factory
      module subroutine optimizer_factory(object, parameters, problem, design, &
           simulation)
@@ -260,6 +265,44 @@ module optimizer
        type(simulation_t), optional, intent(in) :: simulation
      end subroutine optimizer_factory
   end interface optimizer_factory
+
+  !> Allocator
+  !! Allocates an optimizer of the type with the given name, looking first
+  !! among the built-in types and then among the registered ones.
+  !! @param object The optimizer to be allocated.
+  !! @param type_name The name of the type to allocate.
+  interface optimizer_allocator
+     module subroutine optimizer_allocator(object, type_name)
+       class(optimizer_t), allocatable, intent(inout) :: object
+       character(len=*), intent(in) :: type_name
+     end subroutine optimizer_allocator
+  end interface optimizer_allocator
+
+  ! -------------------------------------------------------------------------- !
+  ! Machinery for injecting user-defined types
+
+  !> Interface for an optimizer allocator.
+  !! Implemented in user code, it should allocate `object` to the custom
+  !! optimizer type.
+  !! @param object The optimizer to be allocated.
+  abstract interface
+     subroutine optimizer_allocate(object)
+       import optimizer_t
+       class(optimizer_t), allocatable, intent(inout) :: object
+     end subroutine optimizer_allocate
+  end interface
+
+  !> Register a custom optimizer type.
+  !! Called in user code, before the optimizer is created, to make a custom
+  !! optimizer available to the case file under a type name.
+  !! @param type_name The name of the type, as given in the case file.
+  !! @param allocator The allocator for the custom type.
+  interface register_optimizer
+     module subroutine register_optimizer(type_name, allocator)
+       character(len=*), intent(in) :: type_name
+       procedure(optimizer_allocate), pointer, intent(in) :: allocator
+     end subroutine register_optimizer
+  end interface register_optimizer
 
   ! -------------------------------------------------------------------------- !
   ! IO routines for HDF5 checkpoints
@@ -281,6 +324,7 @@ module optimizer
   end interface
 
   public :: optimizer_factory
+  public :: optimizer_allocator, register_optimizer, optimizer_allocate
 
 contains
 
@@ -497,7 +541,10 @@ contains
   !!
   !! When restarting from a checkpoint, the continuation parameters are set to
   !! their values at the checkpointed iteration before the problem is
-  !! re-evaluated.
+  !! re-evaluated. The log entry and the field output of the checkpointed
+  !! iteration are not written again, as the run that produced the checkpoint
+  !! already wrote them; the first output after a restart is that of the
+  !! following iteration.
   !!
   !! @param this The optimizer object.
   !! @param problem The problem object.
@@ -521,11 +568,14 @@ contains
        call this%load_checkpoint(design, this%restart_file)
     end if
 
-    ! compute potential internals for for a potential restart
+    ! On a restart, the output of the checkpointed iteration was already
+    ! written by the earlier run and is not written again. Set the output
+    ! counters to the checkpointed iteration, so that the next sample, of
+    ! iteration current_iteration + 1, is appended as the step after it.
     if (this%current_iteration .ne. 0) then
-       call design%set_output_counter(this%current_iteration - 1)
+       call design%set_output_counter(this%current_iteration)
        if (present(simulation)) then
-          call simulation%set_output_counter(this%current_iteration - 1)
+          call simulation%set_output_counter(this%current_iteration)
        end if
     end if
 
@@ -543,13 +593,12 @@ contains
     end if
     call this%initialize(problem, design, simulation)
 
-    ! Log the initial state of the problem.
+    ! Log and save the initial state of the problem. On a restart, both were
+    ! written by the run that produced the checkpoint.
     if (this%current_iteration .eq. 0) then
        call this%write(this%current_iteration, problem)
+       call design%write(this%current_iteration)
     end if
-
-    ! Save the current design state.
-    call design%write(this%current_iteration)
 
     call neko_log%section('Optimization Loop')
 

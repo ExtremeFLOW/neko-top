@@ -50,6 +50,7 @@ module objective
   private
 
   public :: objective_t, objective_factory, objective_wrapper_t
+  public :: objective_allocator, register_objective, objective_allocate
 
   !> The abstract objective type.
   !!
@@ -109,11 +110,14 @@ module objective
   ! Explicit interfaces
 
   !> Factory function
-  !! Allocates and initializes an objective function object
-  !! @param object The objective function object to be created
-  !! @param type The type of the objective function
-  !! @param design The design object
-  !! @param simulation The simulation object
+  !! Allocates and initialises an objective from its JSON entry. The type is
+  !! given by the entry's `type`, either built-in or registered with
+  !! `register_objective`. The objective is initialised with the simulation
+  !! when one is given and without it otherwise.
+  !! @param object The objective to be created.
+  !! @param json The JSON entry of the objective.
+  !! @param design The design.
+  !! @param simulation The simulation. [optional]
   interface objective_factory
      module subroutine objective_factory(object, json, design, simulation)
        class(objective_t), allocatable, intent(inout) :: object
@@ -122,6 +126,44 @@ module objective
        type(simulation_t), target, optional, intent(inout) :: simulation
      end subroutine objective_factory
   end interface objective_factory
+
+  !> Allocator
+  !! Allocates an objective of the type with the given name, looking first
+  !! among the built-in types and then among the registered ones.
+  !! @param object The objective to be allocated.
+  !! @param type_name The name of the type to allocate.
+  interface objective_allocator
+     module subroutine objective_allocator(object, type_name)
+       class(objective_t), allocatable, intent(inout) :: object
+       character(len=*), intent(in) :: type_name
+     end subroutine objective_allocator
+  end interface objective_allocator
+
+  ! -------------------------------------------------------------------------- !
+  ! Machinery for injecting user-defined types
+
+  !> Interface for an objective allocator.
+  !! Implemented in user code, it should allocate `object` to the custom
+  !! objective type.
+  !! @param object The objective to be allocated.
+  abstract interface
+     subroutine objective_allocate(object)
+       import objective_t
+       class(objective_t), allocatable, intent(inout) :: object
+     end subroutine objective_allocate
+  end interface
+
+  !> Register a custom objective type.
+  !! Called in user code, before the problem is initialised, to make a
+  !! custom objective available to the case file under a type name.
+  !! @param type_name The name of the type, as given in the case file.
+  !! @param allocator The allocator for the custom type.
+  interface register_objective
+     module subroutine register_objective(type_name, allocator)
+       character(len=*), intent(in) :: type_name
+       procedure(objective_allocate), pointer, intent(in) :: allocator
+     end subroutine register_objective
+  end interface register_objective
 
 contains
 

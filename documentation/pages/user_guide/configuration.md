@@ -31,7 +31,9 @@ Neko-TOP has two optimizers, selected with `optimization.solver.type`:
   which handles **unconstrained** problems only.
 
 Both read a handful of settings directly from `optimization.solver`, and keep
-their own options in a nested object named after the type.
+their own options in a nested object named after the type. An optimizer of
+your own can be selected the same way without changing `neko-top`, see
+\ref configuration-solver-custom "Custom optimizers".
 
 ### Common solver settings {#configuration-solver-common}
 
@@ -286,6 +288,82 @@ move limits \f$\delta\f$ are saved to, and restored from, the checkpoint under
 general checkpoint settings). A restart must use the same number of MPI ranks
 as the run that produced the checkpoint.
 
+### Custom optimizers {#configuration-solver-custom}
+
+An optimizer of your own is selected in the case file like a built-in one,
+under an `optimization.solver.type` of your choosing, once its type has been
+registered with `neko-top`. This follows the way Neko injects user-defined
+source terms and simulation components.
+
+#### Writing the type
+
+A custom optimizer extends `optimizer_t` from the `optimizer` module and
+implements its deferred procedures, `init_from_json`, `free`, `initialize`,
+`step`, `validate`, `write`, `save_checkpoint_components` and
+`load_checkpoint_components`;
+\ref optimizer-interface "The optimizer_t interface" describes what each must
+do. The constructor is
+
+- `init_from_json(this, parameters, problem, design, simulation)`,
+
+where `parameters` is the whole case file, so the optimizer reads its
+settings from `optimization.solver`. The simulation is optional: the factory
+passes it on when the driver gives one, as the `topopt` drivers do, and
+leaves it absent otherwise, as in the [1D beam example](@ref beam).
+
+Alongside the type, write an allocator, a subroutine with the interface
+`optimizer_allocate` that allocates its argument to the custom type:
+
+```fortran
+subroutine my_optimizer_allocate(object)
+  class(optimizer_t), allocatable, intent(inout) :: object
+  allocate(my_optimizer_t::object)
+end subroutine my_optimizer_allocate
+```
+
+#### Registering the type
+
+The allocator is registered under the type name used in the case file with
+`register_optimizer`:
+
+```fortran
+use optimizer, only: optimizer_allocate, register_optimizer
+
+procedure(optimizer_allocate), pointer :: allocator
+
+allocator => my_optimizer_allocate
+call register_optimizer("my_optimizer", allocator)
+```
+
+The registration must come before `optimizer_factory` creates the optimizer.
+Where to put it depends on the driver:
+
+- In a driver of your own (`DRIVER_TYPE` `"custom"`, see
+  [Advanced example setups](@ref examples-advanced)), call the registration
+  before `optimizer_factory`.
+- With the `"topopt-user"` driver, call it from `user_setup` in your `user`
+  module. The driver calls `user_setup` before it creates the optimizer.
+
+The `<module>_register_types` routines that Neko's `makeneko` calls are not
+called by the `neko-top` drivers.
+
+A type name must differ from `"mma"` and `"steepest_descent"` and from every
+name registered before it, otherwise the registration stops with an error. An
+unknown `optimization.solver.type` stops with an error listing the built-in
+and the registered types, and an allocator that leaves its argument
+unallocated stops with an error naming the type.
+
+Once registered, the type is used like a built-in one:
+
+```json
+"optimization": {
+    "solver": {
+        "type": "my_optimizer",
+        "max_iterations": 50
+    }
+}
+```
+
 ### Checkpointing and restart {#configuration-checkpointing}
 
 Neko-TOP supports checkpointing and restart of optimization runs. This is
@@ -318,7 +396,10 @@ checkpoint.
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the
 problem is re-evaluated at the restored design — so the first post-restart
-gradient matches the one from the original run.
+gradient matches the one from the original run. The optimization log and the
+optimizer's design, sensitivity, forward and adjoint output of the
+checkpointed iteration are not written again, since the run that produced the
+checkpoint already wrote them: the output continues with the next iteration.
 
 Parameters related to checkpointing can be set under the `optimization.solver`
 section of the case file.

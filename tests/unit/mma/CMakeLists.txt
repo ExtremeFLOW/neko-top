@@ -14,7 +14,7 @@
 # ranks must match the same solve spread over both, for both subsolvers and
 # both backends. It needs two ranks on every backend, for the same reason.
 #
-# mma_dip_bisection: with the option dip_bisection, the dual subsolver for a
+# mma_dip_bisection: with the option bisection, the dual subsolver for a
 # single constraint must converge on a subproblem on which the plain Newton
 # iteration on the multiplier cycles between two plateaus of the dual
 # derivative, and must log an epsilon level that ends unconverged. The option

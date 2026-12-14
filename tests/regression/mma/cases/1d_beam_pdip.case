@@ -58,6 +58,77 @@
         }
     },
     "optimization": {
+        "objectives": [
+            {
+                "type": "beam_weight",
+                "weight": 1.0
+            }
+        ],
+        "constraints": [
+            {
+                "type": "tip_deflection"
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_1",
+                "global_index": 1,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_2",
+                "global_index": 22120,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_3",
+                "global_index": 44239,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_4",
+                "global_index": 66358,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_5",
+                "global_index": 88477,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_6",
+                "global_index": 110595,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_7",
+                "global_index": 132713,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_8",
+                "global_index": 154831,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_9",
+                "global_index": 176949,
+                "sigma_max": 250e6
+            },
+            {
+                "type": "beam_stress",
+                "name": "stress_con_10",
+                "global_index": 199067,
+                "sigma_max": 250e6
+            }
+        ],
         "solver": {
             "type": "mma",
             "max_iterations": 20,
