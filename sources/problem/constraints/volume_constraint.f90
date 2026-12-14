@@ -137,6 +137,8 @@ contains
 
     call this%init_from_components(design, simulation, name, mask_name, &
          is_max, limit)
+    ! A design of the wrong size was rejected, and nothing set up
+    if (.not. associated(this%c_Xh)) return
 
     ! check if we have a mapping
     if ('mapping' .in. json) then

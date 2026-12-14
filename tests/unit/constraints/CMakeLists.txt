@@ -77,7 +77,8 @@ endif()
 # ============================================================================ #
 # volume_constraint_any_design
 
-set(VOLUME_DESIGN_DIR ${CMAKE_CURRENT_BINARY_DIR}/run/volume_constraint_any_design)
+set(VOLUME_DESIGN_DIR
+    ${CMAKE_CURRENT_BINARY_DIR}/run/volume_constraint_any_design)
 file(MAKE_DIRECTORY ${VOLUME_DESIGN_DIR})
 
 add_custom_command(
