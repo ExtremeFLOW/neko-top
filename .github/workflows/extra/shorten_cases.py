@@ -6,6 +6,11 @@ mesh, but its end time is capped to a few timesteps and its optimization loop
 to a few iterations. Values that are already smaller are left unchanged, and
 linear solver settings are not touched.
 
+A case can set its own iteration cap, a positive integer, in a top-level "ci"
+object, as in {"ci": {"iterations": 20}}. The optimizers validate their final
+design, so a case whose constraints take more than a few iterations to
+satisfy needs one.
+
 Neko reads case files with json-fortran, which accepts a single trailing comma
 in objects and arrays. Those commas are removed before parsing, and the files
 are written back as plain JSON.
@@ -24,6 +29,13 @@ def shorten(path, steps, iterations):
     """Shorten one case file in place and return a description of changes."""
     data = json.loads(TRAILING_COMMA.sub(r"\1", path.read_text()))
     changes = []
+    ci = data.get("ci", {})
+    if not isinstance(ci, dict):
+        raise TypeError('"ci" must be an object')
+    if "iterations" in ci:
+        iterations = ci["iterations"]
+        if type(iterations) is not int or iterations < 1:
+            raise ValueError('"ci.iterations" must be a positive integer')
 
     time = data.get("case", {}).get("time", {})
     if "end_time" in time and "timestep" in time:
@@ -53,7 +65,8 @@ def main():
         help="number of timesteps to run (default: %(default)s)")
     parser.add_argument(
         "--iterations", type=int, default=2,
-        help="number of optimization iterations (default: %(default)s)")
+        help="number of optimization iterations, unless the case sets "
+        "ci.iterations (default: %(default)s)")
     args = parser.parse_args()
 
     cases = []

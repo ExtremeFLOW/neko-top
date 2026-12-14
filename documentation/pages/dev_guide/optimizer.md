@@ -30,7 +30,9 @@ procedures:
 - `free()` — releases the optimizer's own state, then calls
   `this%free_base()`.
 - `initialize(problem, design, simulation)` — evaluates the problem (and its
-  sensitivity) at the starting design, before the first iteration.
+  sensitivity) at the starting design, before the first iteration. It writes
+  the simulation output of the starting design only on a fresh start
+  (`get_iteration() == 0`).
 - `step(iter, problem, design, simulation)` — performs one optimization
   iteration: computes an update from the current sensitivity, applies it to
   `design` (`design%update_design`), and re-evaluates the problem at the new
@@ -38,10 +40,13 @@ procedures:
   meaning of "converged" is specific to the method); returning `.false.`
   leaves convergence to the base run loop's own criteria.
   \warning `step` **must** set `this%max_design_change` and
-  `this%norm2_design_change` on every call, including any early-return path.
+  `this%norm_design_change` on every call, including any early-return path.
   The base run loop reads both immediately after `step` returns — to decide
   the `stop_design_change` criterion and to log them — so an iteration that
   does not set them stalls that criterion or logs stale values.
+  `norm_design_change` is `design%norm` of the change: the Euclidean norm,
+  or the mass-weighted norm \f$ \sqrt{\sum_i B_i \Delta x_i^2} \f$ for a
+  `brinkman_design_t`.
 - `validate(problem, design)` — checked once, after the loop ends, against
   the final design.
 - `write(iter, problem)` — appends the optimizer's convergence log entry
@@ -75,16 +80,22 @@ shared by every optimizer:
    `this%current_iteration` to the checkpointed iteration.
 2. **Continuation restore.** If restarting (`current_iteration > 0`), the
    design's and simulation's output counters are set to
-   `current_iteration - 1`, and the \ref continuation "continuation"
-   scheduler is updated to `current_iteration`, so the problem below is
-   re-evaluated with the same continuation parameter values as the
-   checkpointed iteration. A fresh start skips this (`update(0)` would index
-   the scheduler's value array out of range).
+   `current_iteration`, so that the output continues with the next sample,
+   of iteration `current_iteration + 1`; and the
+   \ref continuation "continuation" scheduler is updated to
+   `current_iteration`, so the problem below is re-evaluated with the same
+   continuation parameter values as the checkpointed iteration. A fresh
+   start skips this (`update(0)` would index the scheduler's value array out
+   of range).
 3. **Initialize.** `simulation%set_design_iteration` (if a simulation is
    present) and then `this%initialize(problem, design, simulation)` evaluate
    the problem and its sensitivity at the starting design.
-4. **Initial log entry.** On a fresh start only, `this%write(0, problem)` logs
-   the starting point; `design%write(current_iteration)` always runs.
+4. **Initial output.** On a fresh start only, `this%write(0, problem)` logs
+   the starting point and `design%write(0)` saves the starting design. On a
+   restart, the log entry and the optimizer's output (design, sensitivity,
+   `forward_fields` and `adjoint_fields`) of the checkpointed iteration are
+   not written again: the run that produced the checkpoint already wrote
+   them.
 5. **Per-iteration loop**, while `current_iteration < max_iterations`:
    increment `current_iteration`; update the continuation scheduler and
    `simulation%set_design_iteration` for the new iteration; call
@@ -108,6 +119,11 @@ Method of Moving Asymptotes, and handles both constrained and unconstrained
 problems. See \subpage MMA for the algorithm and
 \ref configuration-solver-mma "MMA Options" for its case-file settings.
 
+Its `validate` checks the constraint values of the final design exactly. A
+value above zero, however small, stops the run with an error that gives the
+largest constraint value, and a NaN value stops it with an error of its own.
+The decision itself is the pure function `mma_optimizer_feasible`.
+
 ### Steepest descent with move limits {#optimizer-concrete-steepest-descent}
 
 `steepest_descent_optimizer_t`
@@ -126,6 +142,12 @@ pattern described below for a new optimizer's own kernels.
 
 ## Adding a new optimizer {#optimizer-adding}
 
+An optimizer kept in user code, outside `neko-top`, needs only the type of
+the first step below, in the user's own sources: it is registered at run time
+with `register_optimizer` instead of being added to the factory, see
+\ref configuration-solver-custom "Custom optimizers". The steps below add an
+optimizer to `neko-top` itself.
+
 1. Define a type `extends(optimizer_t)` in its own module under
    `sources/optimizer/`, implementing every deferred procedure above (see
    `steepest_descent_optimizer.f90` for a complete, currently-unconstrained
@@ -133,9 +155,9 @@ pattern described below for a new optimizer's own kernels.
 2. Register it in the factory submodule,
    `sources/optimizer/optimizer_factory.f90`: add its case-file type string
    to the `KNOWN_TYPES` array (used in the error message when `type` is
-   unrecognized) and add a matching `case` branch in `optimizer_factory` that
-   allocates the new type before the shared `call
-   object%init_from_json(...)`.
+   unrecognised) and add a matching `case` branch in `optimizer_allocator`
+   that allocates the new type. `optimizer_factory` then calls its
+   `init_from_json`.
 3. Add its sources to `sources/optimizer/CMakeLists.txt`. Any CUDA/HIP
    sources and their include directories go behind `if(DEVICE_TYPE STREQUAL
    "CUDA")` / `elseif(DEVICE_TYPE STREQUAL "HIP")` guards, as the steepest

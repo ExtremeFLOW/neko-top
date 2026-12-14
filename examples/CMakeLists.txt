@@ -52,6 +52,19 @@ add_subdirectory(${EXAMPLES_DIR}/unsteady_rugby_ball)
 add_subdirectory(${EXAMPLES_DIR}/heat_compliance)
 add_subdirectory(${EXAMPLES_DIR}/wiggles)
 
+# borrvall-petersson_validation is a project of its own, built against an
+# installed Neko-TOP (see its readme.md), so it is not added as a
+# subdirectory. It is built here from the same sources as well, so that
+# run.sh finds an executable for it.
+function(build_borrvall_petersson_validation)
+    set(EXAMPLE_NAME borrvall-petersson_validation)
+    set(DRIVER_TYPE "topopt-user")
+    set(EXTRA_SOURCES
+        ${EXAMPLES_DIR}/borrvall-petersson_validation/user.f90)
+    build_example(${DRIVER_TYPE})
+endfunction()
+build_borrvall_petersson_validation()
+
 # If the benchmark_mixer folder exists, add it as well
 if (EXISTS ${EXAMPLES_DIR}/benchmark_mixer/CMakeLists.txt)
     add_subdirectory(${EXAMPLES_DIR}/benchmark_mixer)

@@ -25,9 +25,15 @@ The run script supports the following switches:
 - `-s`, `--submit CLUSTER`: Submit prepared examples to a batch system.
 - `--dry-run`: Prepare logs/job files and stop before execution/submission.
 - `-r`, `--re-run`: Re-run examples even if results already exist.
-- `-p`, `--procs N`: Set number of MPI processes for local execution.
+- `-p`, `--procs N`: Set the number of MPI ranks for local execution with
+  `mpirun` (it has no effect when `srun` is found or the example has its own
+  `run.sh`). The environment variable `NPROCS` does the same. `run.sh` never
+  sets the number of OpenMP threads: if Neko was built with OpenMP, a local
+  run uses `OMP_NUM_THREADS` from the environment, and a submitted job uses
+  whatever its job script under `scripts/jobscripts/CLUSTER/` sets; some of
+  them export `OMP_NUM_THREADS` from the Slurm `--cpus-per-task` value and so
+  override the environment.
 - `--sequential`: Chain submitted examples through scheduler dependencies.
-- `--njobs N`: Submit `N` jobs per queued example in sequence.
 
 Examples:
 
@@ -38,8 +44,8 @@ Examples:
 # Run Neko examples from NEKO_DIR
 ./run.sh --neko tgv
 
-# Submit to a cluster with three sequential jobs per example
-./run.sh --submit MN5 --njobs 3 --sequential static_mixer
+# Submit to a cluster, each example after the previous one
+./run.sh --submit MN5 --sequential static_mixer passive_scalar
 
 # Prepare everything without running/submitting
 ./run.sh --submit LUMI-G --dry-run thermal_mix_channel
@@ -53,7 +59,12 @@ either executes locally or submits with a scheduler.
 
 Input selection supports names, simple patterns, and direct paths to example
 folders/case files. Case files can be either `.case` or `.json`. When multiple
-files match, all valid matches are queued.
+files match, all valid matches are queued. A name is looked up directly under
+`examples/` (or under the folder given with it, as in `easy-E/easy-E_10`). If
+any name matches nothing, the script names it, suggests case files and folders
+of that name deeper in `examples/`, and stops with exit status 1 before anything
+is built or run. When no examples are found at all (for example with `--all`
+on an empty folder), it prints `No examples found.` and exits with status 1.
 
 Before execution/submission, run setup does the following for each queued
 example:
@@ -68,7 +79,11 @@ If a previous run failed, existing log files are archived under `run_XX`
 subfolders and a fresh run state is prepared.
 
 For local Neko-TOP examples, the script also builds the `Examples` target from
-the project build tree before running.
+the project build tree before running, with as many parallel jobs as the build
+tool chooses. On a machine with little memory, build the examples beforehand
+with a job limit (`./setup.sh -e -j N`, or
+`cmake --build build --target Examples --parallel N`); the build in `run.sh`
+then has nothing left to compile.
 
 ```sh
 ./run.sh --neko tgv
@@ -86,7 +101,6 @@ falls back to `default.sh` in parent folders.
 
 Submission behavior:
 
-- If `--njobs N` is set, `N` jobs are submitted per example in sequential order.
 - If `--sequential` is set, dependencies are also chained across examples, so
   the next example starts after previously submitted jobs complete.
 - Existing queued jobs with the same name are skipped.
@@ -103,12 +117,15 @@ Currently the following clusters are supported:
 - MN5: The MareNostrum 5 cluster at BSC. (Utilizes the SLURM scheduler)
 - LUMI-C: The LUMI CPU partition. (Utilizes the SLURM scheduler)
 - LUMI-G: The LUMI GPU partition. (Utilizes the SLURM scheduler)
-- DTU: The local cluster at the Technical University of Denmark. (Utilizes the
-  LSF10 scheduler; use matching job scripts in `scripts/jobscripts/DTU`)
 
-Unsupported clusters will result in an error message, but, we recommend to
-execute the `run.sh` script with the `--dry-run` switch to organize the job
-files. Then one can manually submit the job to the cluster.
+Job scripts for DTU, the local cluster at the Technical University of Denmark
+(LSF10 scheduler), are kept in `scripts/jobscripts/DTU`, but `run.sh --submit`
+does not currently accept DTU.
+
+Unsupported clusters, including DTU, will result in an error message, also with
+the `--dry-run` switch. Running `run.sh --dry-run` without `--submit` still
+organizes the example files in `logs/`; then one can add a job script and
+manually submit the job to the cluster.
 
 ## Adding examples. {#examples-new}
 
@@ -124,6 +141,12 @@ are required:
 - The example may contain any number of case files, but if there is no `run.sh`
   script, all of them should be placed in the same subfolder of the example.
   Otherwise, each folder containing a case file will be considered an example.
+- The folder needs its own `CMakeLists.txt` (see
+  [advanced example setups](@ref examples-advanced)), and the folder must be
+  registered with an `add_subdirectory(${EXAMPLES_DIR}/<name>)` line in
+  `examples/CMakeLists.txt`. Without it no driver is built for the example, and
+  `run.sh` falls back to the plain Neko executable, which does not know the
+  Neko-TOP types.
 
 ## Case files and meshes. {#examples-data}
 
@@ -134,6 +157,13 @@ meshes to a folder accessible to all examples to reduce need for redundancy.
 This folder can include anything needed by the examples to run. In general it is
 used for local copies of meshes which can be accessed by all examples to avoid
 redundancy and copying massive folders around.
+
+The CI job that runs all the examples caps each optimization at two
+iterations. A case whose final design needs more iterations to satisfy its
+constraints can set its own number in a top-level `ci` object, as in
+`"ci": {"iterations": 20}`. The object is read by the case shortener of the
+job, `.github/workflows/extra/shorten_cases.py`, which needs to support it; an
+older shortener ignores it, as does Neko.
 
 Additionally, we avoid copying meshes contained in the examples by creating a
 link to any `.nmsh` files contained in the example folder. This is done to avoid

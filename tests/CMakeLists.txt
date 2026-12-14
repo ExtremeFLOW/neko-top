@@ -10,7 +10,7 @@ add_custom_target(Tests
     DEPENDS neko-top
 )
 set_target_properties(Tests PROPERTIES
-    EXCLUDE_FROM_ALL $<IF:$<BOOL:BUILD_TESTING>,FALSE,TRUE>
+    EXCLUDE_FROM_ALL $<IF:$<BOOL:${BUILD_TESTING}>,FALSE,TRUE>
     FOLDER "Tests"
 )
 
@@ -19,10 +19,11 @@ set_target_properties(Tests PROPERTIES
 set(SHARED_TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/shared)
 
 # ============================================================================ #
-# Add subdirectories for unit and regression tests.
+# Add subdirectories for unit, regression and install tests.
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/unit)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/regression)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/install)
 
 # ============================================================================ #
 # Lint the registered tests: every DEPENDS entry must name an existing test.
@@ -37,6 +38,23 @@ add_test(NAME lint_test_depends
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_test_depends.cmake
 )
 set_tests_properties(lint_test_depends PROPERTIES
+    LABELS "lint;unit"
+    TIMEOUT 60
+)
+
+# ============================================================================ #
+# Lint the library: every MPI call must go through an mpi_f08 interface. A call
+# to a routine missing from the file's `use mpi_f08, only:` list compiles, but
+# links to the F77 MPI binding instead, which can corrupt memory. Labelled
+# "unit" for the same reason as above; it needs the built library only.
+
+add_test(NAME lint_mpi_bindings
+    COMMAND ${CMAKE_COMMAND}
+        -DNM=${CMAKE_NM}
+        -DLIBRARY=$<TARGET_FILE:neko-top>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_mpi_bindings.cmake
+)
+set_tests_properties(lint_mpi_bindings PROPERTIES
     LABELS "lint;unit"
     TIMEOUT 60
 )

@@ -33,6 +33,9 @@ Neko library and the Neko-TOP library. The system dependencies are:
 8. A BLAS/LAPACK library
 9. Autotools
 10. PKG-Config
+11. rsync (used by `run.sh`)
+12. Python 3 (used by the `prepare.sh` mesh scripts of some examples and
+    tests)
 
 ### External libraries {#installation-external}
 
@@ -101,6 +104,11 @@ is reused as-is with its existing flags; pass `--clean-neko` to reconfigure it
 with new ones. Note that `--clean-neko` also wipes Neko-TOP's own `build/`
 directory.
 
+By default every build step of `setup.sh` (Neko-TOP, Neko and any dependency
+it builds) runs with as many parallel jobs as the build tool chooses, which can
+exhaust the memory of a small machine. `-j N` (or `--jobs N`) limits each of
+them to `N` jobs, for example `./setup.sh -t -j 4`.
+
 These can be defined either on the command line by the user or in a
 `prepare.env` file which is loaded by the setup script if it exists in the root
 of Neko-TOP. This preparation script will also be loaded by the `run.sh` script,
@@ -140,3 +148,13 @@ NVidia guideline to how to correctly use WSL and CUDA together. Link 3 is the
 link to download instructions for CUDA toolkit and drivers to WSL. Remember to
 update NVidia graphics drivers on the windows side as well.
 
+## Installing Neko-TOP {#installation-install}
+
+Once built, Neko-TOP can be installed to a prefix with
+
+```sh
+cmake --install build --prefix <prefix>
+```
+
+A CMake project of your own can then use it with `find_package(Neko-TOP)`,
+which also provides the Neko-TOP drivers, see \subpage external_project.
