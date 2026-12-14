@@ -96,18 +96,11 @@ module sensitivity
        FD_STATUS_OK, FD_STATUS_FLOOR_EXCEEDED, FD_STATUS_INCONCLUSIVE, &
        FD_STATUS_UNREACHABLE
   implicit none
-
-  ! Everything the drivers do not call. The module parameters belong here
-  ! too: they are implementation constants of the harness, and the list named
-  ! only one of them, silently leaving the rest part of the module's
-  ! interface.
-  private :: count_tokens, fd_lowercase, fd_sync_to_host, fd_project, &
-       fd_step_headroom, fd_report_probe, fd_run_sweep, fd_global_offset, &
-       fd_write_verdict, fd_sensitivity_floor, fd_sensitivity_scale, &
-       fd_assert_verdict, fd_env_truncated, &
-       fd_name_targets, &
-       fd_default_perturbations, fd_strict_perturbations, fd_design_lower, &
-       fd_design_upper, fd_no_limit, fd_direction_floor
+  private
+  public :: compute_sensitivity, compute_sensitivity_directional
+  public :: fd_read_perturbations, fd_read_central_difference, fd_read_mode
+  public :: fd_read_probe_index, fd_read_strict_options, fd_read_targets
+  public :: fd_resolve_probe_index, fd_argmax_probe_index
 
   !> One thing a finite-difference driver checks: either the weighted total
   !! of every objective, or one individual constraint.
@@ -862,21 +855,6 @@ contains
 
   end subroutine fd_lowercase
 
-  !> Copy a vector's device buffer back to the host, if there is one.
-  !!
-  !! Every reduction and loop in this module works on the host array, so a
-  !! device build has to synchronise first.
-  !!
-  !! @param vec The vector to synchronise.
-  subroutine fd_sync_to_host(vec)
-    type(vector_t), intent(inout) :: vec
-
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(vec%x, vec%x_d, vec%size(), DEVICE_TO_HOST, .true.)
-    end if
-
-  end subroutine fd_sync_to_host
-
   !> Count the blank-separated tokens in a string.
   !! @param string The string to inspect.
   !! @return The number of tokens found.
@@ -1179,7 +1157,7 @@ contains
     integer, intent(in), optional :: constraint_index
     character(len=*), intent(in), optional :: name_suffix
 
-    real(kind=rp), allocatable :: direction(:)
+    type(vector_t) :: direction
     real(kind=rp) :: target_sensitivity_i, eps_sens
     type(fd_strict_options_t) :: strict
     character(len=64) :: suffix
@@ -1195,7 +1173,7 @@ contains
     if (present(name_suffix)) suffix = name_suffix
 
     n = des%size()
-    call fd_sync_to_host(target_sensitivities)
+    call target_sensitivities%copy_from(DEVICE_TO_HOST, sync = .true.)
     call fd_require_sensitivity(target_sensitivities)
     eps_sens = fd_sensitivity_scale(target_sensitivities, n)
 
@@ -1205,13 +1183,16 @@ contains
     ! element-local copy of the dof, on every rank holding one. Perturbing only
     ! the owning index would leave the design multi-valued at that point, which
     ! is not a perturbation of any real design variable.
-    allocate(direction(n))
-    direction = 0.0_rp
+    ! A `vector_t`, not a plain array: in a device build the gather-scatter
+    ! works on the device buffer, which a host-only array does not have.
+    call direction%init(n)
     ! `.gt. 0`, not `.ge. 0`: the index is 1-based, so 0 is not an owned
     ! entry -- it is what `maxloc` returns on a zero-size local design, and
     ! `direction(0)` is a write past the start of the array.
-    if (i .gt. 0) direction(i) = 1.0_rp
-    call gs_h%op(direction, n, GS_OP_ADD)
+    if (i .gt. 0) direction%x(i) = 1.0_rp
+    call direction%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call gs_h%op(direction%x, n, GS_OP_ADD)
+    call direction%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     ! The target is the derivative summed over every copy of the dof, which is
     ! what moving all the copies together responds to -- see `fd_project`.
@@ -1220,13 +1201,14 @@ contains
     ! single copy's derivative reports a spurious ~-95% error while comparing
     ! against the assembled sum reports the same ~2.5% as the single-copy
     ! formulation. For an element-interior dof the sum is over one entry.
-    target_sensitivity_i = fd_project(target_sensitivities%x, direction, n)
+    target_sensitivity_i = fd_project(target_sensitivities%x, direction%x, &
+         n)
 
-    call fd_run_sweep(problem, sim, des, direction, target_sensitivity_i, i, &
-         perturbations, tolerance, file_name, is_objective, central, &
+    call fd_run_sweep(problem, sim, des, direction%x, target_sensitivity_i, &
+         i, perturbations, tolerance, file_name, is_objective, central, &
          .false., eps_sens, strict, i_constraint, trim(suffix))
 
-    deallocate(direction)
+    call direction%free()
 
   end subroutine compute_sensitivity_i
 
@@ -1290,7 +1272,7 @@ contains
     integer, intent(in), optional :: constraint_index
     character(len=*), intent(in), optional :: name_suffix
 
-    real(kind=rp), allocatable :: direction(:), copies(:)
+    type(vector_t) :: direction, copies
     real(kind=rp) :: work_arr(1), gradient_norm, projection, max_component
     real(kind=rp) :: n_design, eps_sens
     type(fd_strict_options_t) :: strict
@@ -1311,11 +1293,13 @@ contains
        call neko_error('compute_sensitivity_directional: the sensitivity ' // &
             'vector is shorter than the design')
     end if
-    call fd_sync_to_host(target_sensitivities)
+    call target_sensitivities%copy_from(DEVICE_TO_HOST, sync = .true.)
     eps_sens = fd_sensitivity_scale(target_sensitivities, n)
 
-    allocate(direction(n))
-    allocate(copies(n))
+    ! `vector_t`s, not plain arrays: in a device build the gather-scatter
+    ! works on the device buffer, which a host-only array does not have.
+    call direction%init(n)
+    call copies%init(n)
 
     ! Assemble the gradient. `target_sensitivities` holds one partial
     ! derivative per *copy* of a shared dof; GS_OP_ADD leaves their sum -- the
@@ -1324,19 +1308,26 @@ contains
     ! what makes it a perturbation of real design variables and what makes
     ! `fd_project` exact.
     do j = 1, n
-       direction(j) = target_sensitivities%x(j)
+       direction%x(j) = target_sensitivities%x(j)
     end do
-    call gs_h%op(direction, n, GS_OP_ADD)
+    call direction%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call gs_h%op(direction%x, n, GS_OP_ADD)
+    call direction%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     ! Number of copies of each dof, built the way Neko builds multiplicity, so
     ! that the norm below counts each design variable exactly once instead of
     ! once per element touching it.
-    copies = 1.0_rp
-    call gs_h%op(copies, n, GS_OP_ADD)
+    do j = 1, n
+       copies%x(j) = 1.0_rp
+    end do
+    call copies%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call gs_h%op(copies%x, n, GS_OP_ADD)
+    call copies%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     work_arr(1) = 0.0_rp
     do j = 1, n
-       work_arr(1) = work_arr(1) + direction(j)*direction(j) / copies(j)
+       work_arr(1) = work_arr(1) + direction%x(j)*direction%x(j) / &
+            copies%x(j)
     end do
     gradient_norm = sqrt(glsum(work_arr, 1))
 
@@ -1349,21 +1340,23 @@ contains
     end if
 
     do j = 1, n
-       direction(j) = direction(j) / gradient_norm
+       direction%x(j) = direction%x(j) / gradient_norm
     end do
 
-    projection = fd_project(target_sensitivities%x, direction, n)
+    projection = fd_project(target_sensitivities%x, direction%x, n)
 
     ! Reported so that an inconsistency between the normalisation and the
     ! projection is visible rather than silent: with a consistent inner
     ! product these two numbers are the same, because <g, g/||g||> = ||g||.
     work_arr(1) = 0.0_rp
     do j = 1, n
-       work_arr(1) = work_arr(1) + 1.0_rp / copies(j)
+       work_arr(1) = work_arr(1) + 1.0_rp / copies%x(j)
     end do
     n_design = glsum(work_arr, 1)
-    copies = abs(direction)
-    max_component = glmax(copies, n)
+    do j = 1, n
+       copies%x(j) = abs(direction%x(j))
+    end do
+    max_component = glmax(copies%x, n)
 
     if (pe_rank .eq. 0) then
        write(*, '(A,E15.6E3,A,E15.6E3)') &
@@ -1378,12 +1371,12 @@ contains
             // 'weighting is already inside g).'
     end if
 
-    call fd_run_sweep(problem, sim, des, direction, projection, -1, &
+    call fd_run_sweep(problem, sim, des, direction%x, projection, -1, &
          perturbations, tolerance, file_name, is_objective, central, .true., &
          eps_sens, strict, i_constraint, trim(suffix))
 
-    deallocate(direction)
-    deallocate(copies)
+    call direction%free()
+    call copies%free()
 
   end subroutine compute_sensitivity_directional
 
