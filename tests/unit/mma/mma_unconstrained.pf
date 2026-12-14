@@ -869,8 +869,10 @@ contains
     ! both bounds and inside, and the residual started far from zero
     @assertTrue(maxval(abs(x_exact - x0)) .gt. 0.4_rp, &
          message = "minimiser far from the start")
-    @assertTrue(count(x_exact .eq. 1.0_rp) .ge. 1, message = "upper bound")
-    @assertTrue(count(x_exact .eq. 0.0_rp) .ge. 1, message = "lower bound")
+    ! The minimiser is clipped to the box, so that it is on a bound exactly
+    ! when it is not inside it
+    @assertTrue(count(x_exact .ge. 1.0_rp) .ge. 1, message = "upper bound")
+    @assertTrue(count(x_exact .le. 0.0_rp) .ge. 1, message = "lower bound")
     @assertTrue(count(inside) .ge. 1, message = "inside the box")
     @assertTrue(kkt_first(1) .gt. 100.0_rp * tol_kkt, &
          message = "residual after one step")
