@@ -149,8 +149,8 @@ module mma
 
      ! Private utilities
      procedure, pass(this) :: copy_from => mma_copy_from
-     procedure, pass(this) :: check_constraint_data => &
-          mma_check_constraint_data
+     procedure, private, pass(this) :: has_constraint_data => &
+          mma_has_constraint_data
 
   end type mma_t
 
@@ -175,12 +175,24 @@ module mma
   logical, parameter :: auto_scale_default = .false.
   logical, parameter :: dip_bisection_default = .false.
 
+  !> Error message for constraint data missing with constraints
+  character(len=*), parameter :: missing_constraint_data = &
+       "MMA: the constraint values and sensitivities are required " // &
+       "when there are constraints."
+
   ! ========================================================================== !
   ! interface for cpu backend module subroutines
 
   interface
-     ! CPU update function, runs one iteration of MMA. fval and dfdx are
-     ! required when m > 0 and not referenced when m = 0.
+     !> CPU update function, runs one iteration of MMA.
+     !! @param this The MMA object.
+     !! @param iter The outer iteration number.
+     !! @param x The design variables, updated in place.
+     !! @param df0dx The sensitivities of the objective.
+     !! @param fval The constraint values, of size m. Required when m > 0,
+     !! not referenced when m = 0.
+     !! @param dfdx The constraint sensitivities, m x n. Required when
+     !! m > 0, not referenced when m = 0.
      module subroutine mma_update_cpu(this, iter, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        integer, intent(in) :: iter
@@ -190,8 +202,14 @@ module mma
        real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
      end subroutine mma_update_cpu
 
-     ! CPU KKT check for convergence. fval and dfdx are required when m > 0
-     ! and not referenced when m = 0.
+     !> CPU KKT check for convergence.
+     !! @param this The MMA object.
+     !! @param x The design variables.
+     !! @param df0dx The sensitivities of the objective.
+     !! @param fval The constraint values, of size m. Required when m > 0,
+     !! not referenced when m = 0.
+     !! @param dfdx The constraint sensitivities, m x n. Required when
+     !! m > 0, not referenced when m = 0.
      module subroutine mma_KKT_cpu(this, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        real(kind=rp), dimension(this%n), intent(in) :: x
@@ -203,8 +221,16 @@ module mma
      ! ========================================================================== !
      ! interface for device backend module subroutines
 
-     ! Device update function, runs one iteration of MMA. fval and dfdx are
-     ! required when m > 0 and not referenced when m = 0.
+     !> Device update function, runs one iteration of MMA.
+     !! @param this The MMA object.
+     !! @param iter The outer iteration number.
+     !! @param x The device pointer of the design variables, updated in
+     !! place.
+     !! @param df0dx The device pointer of the sensitivities of the objective.
+     !! @param fval The device pointer of the constraint values. Required
+     !! when m > 0, not referenced when m = 0.
+     !! @param dfdx The device pointer of the constraint sensitivities.
+     !! Required when m > 0, not referenced when m = 0.
      module subroutine mma_update_device(this, iter, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        integer, intent(in) :: iter
@@ -213,8 +239,14 @@ module mma
        type(c_ptr), intent(in), optional :: fval, dfdx
      end subroutine mma_update_device
 
-     !> Device KKT check for convergence. fval and dfdx are required when
-     !! m > 0 and not referenced when m = 0.
+     !> Device KKT check for convergence.
+     !! @param this The MMA object.
+     !! @param x The device pointer of the design variables.
+     !! @param df0dx The device pointer of the sensitivities of the objective.
+     !! @param fval The device pointer of the constraint values. Required
+     !! when m > 0, not referenced when m = 0.
+     !! @param dfdx The device pointer of the constraint sensitivities.
+     !! Required when m > 0, not referenced when m = 0.
      module subroutine mma_KKT_device(this, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        type(c_ptr), intent(in) :: x, df0dx
@@ -469,6 +501,7 @@ contains
          .not. (present(a) .and. present(c) .and. present(d))) then
        call neko_error("MMA: the parameters a, c and d are required " // &
             "when there are constraints.")
+       return
     end if
 
     call mma_vector_init(this%xold1, n)
@@ -679,7 +712,10 @@ contains
        call mma_update_unconstrained_vector(this, iter, x, df0dx)
        return
     end if
-    call this%check_constraint_data(present(fval), present(dfdx))
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     call profiler_start_region('FullMMAupdate')
     ! Select backend type
@@ -776,7 +812,10 @@ contains
        call mma_KKT_unconstrained_vector(this, x, df0dx)
        return
     end if
-    call this%check_constraint_data(present(fval), present(dfdx))
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     ! Select backend type
     select case (this%bcknd )
@@ -942,22 +981,22 @@ contains
   ! ========================================================================== !
   ! Private utilities
 
-  !> Stop with an error when the constraint data is missing for a problem
-  !! with constraints.
+  !> Whether the constraint data needed by the problem was passed: none
+  !! without constraints, the values and the sensitivities with constraints.
   !! @param this The MMA object.
   !! @param has_fval Whether the constraint values were passed.
   !! @param has_dfdx Whether the constraint sensitivities were passed.
-  subroutine mma_check_constraint_data(this, has_fval, has_dfdx)
+  !! @return `.true.` if the problem has no constraints, or if both were
+  !! passed.
+  pure function mma_has_constraint_data(this, has_fval, has_dfdx) &
+       result(has_data)
     class(mma_t), intent(in) :: this
     logical, intent(in) :: has_fval, has_dfdx
+    logical :: has_data
 
-    if (this%unconstrained_problem) return
-    if (.not. (has_fval .and. has_dfdx)) then
-       call neko_error("MMA: the constraint values and sensitivities are " // &
-            "required when there are constraints.")
-    end if
+    has_data = this%unconstrained_problem .or. (has_fval .and. has_dfdx)
 
-  end subroutine mma_check_constraint_data
+  end function mma_has_constraint_data
 
   !> Initialise a vector of n design variables, with a host array also for
   !! n = 0. vector_t leaves the host array of an empty vector unallocated,

@@ -64,6 +64,15 @@ submodule (mma) mma_device
 
 contains
 
+  !> Run one iteration of MMA on the device.
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The device pointer of the design variables, updated in place.
+  !! @param df0dx The device pointer of the sensitivities of the objective.
+  !! @param fval The device pointer of the constraint values. Required when
+  !! m > 0, not referenced when m = 0.
+  !! @param dfdx The device pointer of the constraint sensitivities.
+  !! Required when m > 0, not referenced when m = 0.
   module subroutine mma_update_device(this, iter, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Update the design variable x by solving the convex    !
@@ -81,7 +90,10 @@ contains
     if (.not. this%is_initialized) then
        call neko_error("The MMA object is not initialized.")
     end if
-    call this%check_constraint_data(present(fval), present(dfdx))
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     call profiler_start_region("MMA update")
 
@@ -113,12 +125,23 @@ contains
     this%is_updated = .true.
   end subroutine mma_update_device
 
+  !> Compute the KKT residual on the device.
+  !! @param this The MMA object.
+  !! @param x The device pointer of the design variables.
+  !! @param df0dx The device pointer of the sensitivities of the objective.
+  !! @param fval The device pointer of the constraint values. Required when
+  !! m > 0, not referenced when m = 0.
+  !! @param dfdx The device pointer of the constraint sensitivities.
+  !! Required when m > 0, not referenced when m = 0.
   module subroutine mma_KKT_device(this, x, df0dx, fval, dfdx)
     class(mma_t), intent(inout) :: this
     type(c_ptr), intent(in) :: x, df0dx
     type(c_ptr), intent(in), optional :: fval, dfdx
 
-    call this%check_constraint_data(present(fval), present(dfdx))
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     if (this%unconstrained_problem) then
        call mma_unconstrained_KKT_device(this, x, df0dx)
@@ -321,6 +344,14 @@ contains
   ! private internal subroutines
 
   !> generat a subproblem; convex approximation of the optimization problem
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The device pointer of the design variables.
+  !! @param df0dx The device pointer of the sensitivities of the objective.
+  !! @param fval The device pointer of the constraint values. Required when
+  !! m > 0, absent when m = 0.
+  !! @param dfdx The device pointer of the constraint sensitivities.
+  !! Required when m > 0, absent when m = 0.
   subroutine mma_gensub_device(this, iter, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Generate the approximation sub problem by computing   !

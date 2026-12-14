@@ -318,6 +318,28 @@ contains
 #endif
   end subroutine device_mma_gensub2
 
+  !> Compute the move limits alpha and beta and the coefficients p0j, q0j,
+  !! pij and qij of the subproblem of the pdip subsolver, as mma_gensub_cpu.
+  !! The objective and the constraints are regularised by
+  !! 1e-5/max(xmax - xmin, 1e-5).
+  !! @param x_d Current design.
+  !! @param df0dx_d Sensitivities of the objective.
+  !! @param dfdx_d Sensitivities of the constraints, m x n. May be
+  !! C_NULL_PTR when m = 0, as it is then not accessed.
+  !! @param low_d Lower asymptotes.
+  !! @param upp_d Upper asymptotes.
+  !! @param min_d Lower bounds of the design, with the move limit applied.
+  !! @param max_d Upper bounds of the design, with the move limit applied.
+  !! @param alpha_d Lower bounds of the subproblem (output).
+  !! @param beta_d Upper bounds of the subproblem (output).
+  !! @param p0j_d Coefficients p0j of the objective (output).
+  !! @param q0j_d Coefficients q0j of the objective (output).
+  !! @param pij_d Coefficients pij of the constraints, m x n (output). May
+  !! be C_NULL_PTR when m = 0, as it is then not accessed.
+  !! @param qij_d Coefficients qij of the constraints, m x n (output). May
+  !! be C_NULL_PTR when m = 0, as it is then not accessed.
+  !! @param n Number of local design variables.
+  !! @param m Number of constraints.
   subroutine device_mma_gensub3(x_d, df0dx_d, dfdx_d, low_d, upp_d, min_d, &
        max_d, alpha_d, beta_d, p0j_d, q0j_d, pij_d, qij_d, n, m)
     type(c_ptr) :: x_d, df0dx_d, dfdx_d, low_d, upp_d, min_d, max_d, &
@@ -341,7 +363,8 @@ contains
   !! Only the objective is regularised, by 0.5e-6/(upp - low).
   !! @param x_d Current design.
   !! @param df0dx_d Sensitivities of the objective.
-  !! @param dfdx_d Sensitivities of the constraints, m x n.
+  !! @param dfdx_d Sensitivities of the constraints, m x n. May be
+  !! C_NULL_PTR when m = 0, as it is then not accessed.
   !! @param low_d Lower asymptotes.
   !! @param upp_d Upper asymptotes.
   !! @param min_d Lower bounds of the design, with the move limit applied.
@@ -350,8 +373,10 @@ contains
   !! @param beta_d Upper bounds of the subproblem (output).
   !! @param p0j_d Coefficients p0j of the objective (output).
   !! @param q0j_d Coefficients q0j of the objective (output).
-  !! @param pij_d Coefficients pij of the constraints, m x n (output).
-  !! @param qij_d Coefficients qij of the constraints, m x n (output).
+  !! @param pij_d Coefficients pij of the constraints, m x n (output). May
+  !! be C_NULL_PTR when m = 0, as it is then not accessed.
+  !! @param qij_d Coefficients qij of the constraints, m x n (output). May
+  !! be C_NULL_PTR when m = 0, as it is then not accessed.
   !! @param n Number of local design variables.
   !! @param m Number of constraints.
   subroutine device_mma_gensub3_dip(x_d, df0dx_d, dfdx_d, low_d, upp_d, &

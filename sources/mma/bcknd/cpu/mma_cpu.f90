@@ -44,6 +44,15 @@ submodule (mma) mma_cpu
 
 contains
 
+  !> Run one iteration of MMA on the host.
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The design variables, updated in place.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values, of size m. Required when m > 0, not
+  !! referenced when m = 0.
+  !! @param dfdx The constraint sensitivities, m x n. Required when m > 0,
+  !! not referenced when m = 0.
   module subroutine mma_update_cpu(this, iter, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Update the design variable x by solving the convex    !
@@ -62,7 +71,10 @@ contains
     if (.not. this%is_initialized) then
        call neko_error("The MMA object is not initialized.")
     end if
-    call this%check_constraint_data(present(fval), present(dfdx))
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     call profiler_start_region("MMA update")
 
@@ -94,6 +106,13 @@ contains
   end subroutine mma_update_cpu
 
   !> Implementation of the KKT residual computation for the MMA algorithm.
+  !! @param this The MMA object.
+  !! @param x The design variables.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values, of size m. Required when m > 0, not
+  !! referenced when m = 0.
+  !! @param dfdx The constraint sensitivities, m x n. Required when m > 0,
+  !! not referenced when m = 0.
   module subroutine mma_KKT_cpu(this, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Compute the KKT condition right hand side for a given !
@@ -120,7 +139,10 @@ contains
     real(kind=rp), dimension(this%m), intent(in), optional :: fval
     real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
 
-    call this%check_constraint_data(present(fval), present(dfdx))
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     call profiler_start_region("MMA KKT computation")
 
@@ -351,6 +373,14 @@ contains
   ! private internal subroutines
 
   !> generat a subproblem; convex approximation of the optimization problem
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The design variables.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values. Required when m > 0, absent when
+  !! m = 0.
+  !! @param dfdx The constraint sensitivities. Required when m > 0, absent
+  !! when m = 0.
   subroutine mma_gensub_cpu(this, iter, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Generate the approximation sub problem by computing   !
