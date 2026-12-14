@@ -702,7 +702,6 @@ In this tutorial we we select the MMA algorithm by prescribing
     "max_iterations": 100,
     "tolerance": 1.0e-3,
     "mma": {
-        "m": 0,
         "xmin": 0.0,
         "xmax": 1.0
     }
@@ -712,7 +711,6 @@ In this tutorial we we select the MMA algorithm by prescribing
 The key parameters selected are
 - a maximum of 100 optimization iterations (`"max_iterations": 100`)
 - a convergence criterion of 1.0e-3 (`"tolerance": 1.0e-3`)
-- no constraints (`"m": 0`)
 - assert that \f$ \rho \in [0,1] \f$
 
 ```.json
@@ -720,8 +718,20 @@ The key parameters selected are
 "xmax": 1.0
 ```
 
+The number of constraints is not set here: MMA takes it from the
+`constraints` list, which is empty in this tutorial.
+
 ### The final case file
-The final case file should now read
+The case file of the example in `examples/passive_scalar` goes one step
+further than this tutorial. Besides the objective, it lists a `"volume"`
+constraint on the optimization domain, with `"limit": 0.05` and
+`"is_max": false`, so that MMA solves a problem with one constraint. Since
+the problem has a constraint, its `"mma"` block also sets `"scale": 1000.0`,
+the constraint scaling described in
+[Optimization Solver settings](@ref configuration-solver); without
+constraints that key is not read. Its tolerance, filter radius and RAMP
+amplitude also differ from the values above. The case file of the example
+reads
 \include{} "examples/passive_scalar/passive_scalar.case"
 
 ## Neko-top drivers {#mixer_driver}
