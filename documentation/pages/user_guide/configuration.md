@@ -128,9 +128,9 @@ penalty parameters of the constraints, and the schema rejects them when
 `optimization.constraints` is absent or empty.
 
 \note There is no `mma.m` key: the number of constraints follows from
-`optimization.constraints`. For an unconstrained problem MMA adds one dummy
-constraint of its own. A `"mma": {"m": 0}` entry, as found in older case files,
-is never read.
+`optimization.constraints`. A problem without constraints is solved with
+\f$ m = 0 \f$; MMA adds no constraint of its own. A `"mma": {"m": 0}` entry, as
+found in older case files, is never read.
 
 \note On a restart from a checkpoint the values of `a0`, `a`, `c`, `d`, `xmin`
 and `xmax` stored in the checkpoint silently replace those of the case file,
@@ -159,7 +159,8 @@ whereas a change to `max_iter`, `asyinit`, `asyincr`, `asydecr`, `epsimin`,
 
 #### Design bounds and MMA coefficients
 - `a0`, `a`, `c`, and `d` are coefficients in the standard MMA subproblem
-  formulation.
+  formulation. `a`, `c` and `d` belong to the constraints, and are not read
+  for a problem without constraints.
 - `xmin` and `xmax` set global lower/upper bounds for all design variables.
 - `move_limit` restricts each update to a local interval around the current
   iterate. The effective interval used by MMA is `max(xmin, x - move_limit)` to
@@ -169,7 +170,8 @@ whereas a change to `max_iter`, `asyinit`, `asyincr`, `asydecr`, `epsimin`,
 #### Scaling options
 - `scale` sets the constraint scaling magnitude.
 - `auto_scale` enables adaptive scaling from the current constraint value at
-  each iteration.
+  each iteration. It needs at least one constraint, and is an error at setup
+  for a problem without constraints.
 
 \note **`tolerance` is not mesh- or scale-invariant.** MMA's regularization
 terms, its interior-point barrier floor, and `epsimin` are absolute

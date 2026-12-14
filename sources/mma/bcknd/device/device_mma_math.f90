@@ -47,7 +47,8 @@ module device_mma_math
        mma_dipsolvesub1_cuda, mma_Ljjxinv_cuda, cuda_Hess, delta_1dbeam_cuda, &
        cuSOLVER_wrapper, cuSOLVER_wrapper_free, mma_prepare_hessian_cuda, &
        mma_prepare_aa_matrix_cuda, cuda_custom_solver, &
-       mma_update_hessian_z_cuda, mma_gensub3_dip_cuda, mma_dip_kkt_cuda
+       mma_update_hessian_z_cuda, mma_gensub3_dip_cuda, mma_dip_kkt_cuda, &
+       mma_unconstrained_kkt_cuda
   use hip_mma_math, only: hip_mma_max, hip_max2, hip_rex, hip_lcsc2, &
        hip_relambda, hip_sub2cons2, hip_maxval, hip_norm, hip_delx, &
        hip_add2inv2, hip_GG, hip_diagx, hip_bb, hip_updatebb, hip_AA, &
@@ -57,7 +58,8 @@ module device_mma_math
        mma_dipsolvesub1_hip, mma_Ljjxinv_hip, hip_Hess, delta_1dbeam_hip, &
        hip_custom_solver, mma_prepare_hessian_hip, &
        mma_prepare_aa_matrix_hip, hipSOLVER_wrapper, hipSOLVER_wrapper_free, &
-       mma_update_hessian_z_hip, mma_gensub3_dip_hip, mma_dip_kkt_hip
+       mma_update_hessian_z_hip, mma_gensub3_dip_hip, mma_dip_kkt_hip, &
+       mma_unconstrained_kkt_hip
 
   implicit none
   private
@@ -73,9 +75,29 @@ module device_mma_math
        device_mma_Ljjxinv, device_Hess, device_delta_1dbeam, &
        device_solve_linear_system, device_solve_linear_system_free, &
        device_prepare_hessian, device_prepare_aa_matrix, &
-       device_update_hessian_z, device_mma_gensub3_dip, device_mma_dip_kkt
+       device_update_hessian_z, device_mma_gensub3_dip, device_mma_dip_kkt, &
+       device_unconstrained_kkt
 
 contains
+  !> Compute the stationarity residual projected onto the box bounds on device
+  subroutine device_unconstrained_kkt(rex_d, x_d, xmin_d, xmax_d, df0dx_d, &
+       eps, n)
+    type(c_ptr), intent(in) :: rex_d, x_d, xmin_d, xmax_d, df0dx_d
+    real(c_rp), intent(in) :: eps
+    integer, value :: n
+#if HAVE_HIP
+    call mma_unconstrained_kkt_hip(rex_d, x_d, xmin_d, xmax_d, df0dx_d, eps, &
+         n)
+#elif HAVE_CUDA
+    call mma_unconstrained_kkt_cuda(rex_d, x_d, xmin_d, xmax_d, df0dx_d, eps, &
+         n)
+#elif HAVE_OPENCL
+    call neko_error('Unconstrained KKT not implemented for OpenCL')
+#else
+    call neko_error('No device backend configured for Unconstrained KKT')
+#endif
+  end subroutine device_unconstrained_kkt
+
   !> Update Hessian for dual solver with z-term contribution:
   !! Hess -= 10 * a * a^T
   subroutine device_update_hessian_z(Hess_d, a_d, m)
@@ -296,6 +318,28 @@ contains
 #endif
   end subroutine device_mma_gensub2
 
+  !> Compute the move limits alpha and beta and the coefficients p0j, q0j,
+  !! pij and qij of the subproblem of the pdip subsolver, as mma_gensub_cpu.
+  !! The objective and the constraints are regularised by
+  !! 1e-5/max(xmax - xmin, 1e-5).
+  !! @param x_d Current design.
+  !! @param df0dx_d Sensitivities of the objective.
+  !! @param dfdx_d Sensitivities of the constraints, m x n. May be
+  !! C_NULL_PTR when m = 0, as it is then not accessed.
+  !! @param low_d Lower asymptotes.
+  !! @param upp_d Upper asymptotes.
+  !! @param min_d Lower bounds of the design, with the move limit applied.
+  !! @param max_d Upper bounds of the design, with the move limit applied.
+  !! @param alpha_d Lower bounds of the subproblem (output).
+  !! @param beta_d Upper bounds of the subproblem (output).
+  !! @param p0j_d Coefficients p0j of the objective (output).
+  !! @param q0j_d Coefficients q0j of the objective (output).
+  !! @param pij_d Coefficients pij of the constraints, m x n (output). May
+  !! be C_NULL_PTR when m = 0, as it is then not accessed.
+  !! @param qij_d Coefficients qij of the constraints, m x n (output). May
+  !! be C_NULL_PTR when m = 0, as it is then not accessed.
+  !! @param n Number of local design variables.
+  !! @param m Number of constraints.
   subroutine device_mma_gensub3(x_d, df0dx_d, dfdx_d, low_d, upp_d, min_d, &
        max_d, alpha_d, beta_d, p0j_d, q0j_d, pij_d, qij_d, n, m)
     type(c_ptr) :: x_d, df0dx_d, dfdx_d, low_d, upp_d, min_d, max_d, &
@@ -319,7 +363,8 @@ contains
   !! Only the objective is regularised, by 0.5e-6/(upp - low).
   !! @param x_d Current design.
   !! @param df0dx_d Sensitivities of the objective.
-  !! @param dfdx_d Sensitivities of the constraints, m x n.
+  !! @param dfdx_d Sensitivities of the constraints, m x n. May be
+  !! C_NULL_PTR when m = 0, as it is then not accessed.
   !! @param low_d Lower asymptotes.
   !! @param upp_d Upper asymptotes.
   !! @param min_d Lower bounds of the design, with the move limit applied.
@@ -328,8 +373,10 @@ contains
   !! @param beta_d Upper bounds of the subproblem (output).
   !! @param p0j_d Coefficients p0j of the objective (output).
   !! @param q0j_d Coefficients q0j of the objective (output).
-  !! @param pij_d Coefficients pij of the constraints, m x n (output).
-  !! @param qij_d Coefficients qij of the constraints, m x n (output).
+  !! @param pij_d Coefficients pij of the constraints, m x n (output). May
+  !! be C_NULL_PTR when m = 0, as it is then not accessed.
+  !! @param qij_d Coefficients qij of the constraints, m x n (output). May
+  !! be C_NULL_PTR when m = 0, as it is then not accessed.
   !! @param n Number of local design variables.
   !! @param m Number of constraints.
   subroutine device_mma_gensub3_dip(x_d, df0dx_d, dfdx_d, low_d, upp_d, &

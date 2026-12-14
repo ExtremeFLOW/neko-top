@@ -44,6 +44,15 @@ submodule (mma) mma_cpu
 
 contains
 
+  !> Run one iteration of MMA on the host.
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The design variables, updated in place.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values, of size m. Required when m > 0, not
+  !! referenced when m = 0.
+  !! @param dfdx The constraint sensitivities, m x n. Required when m > 0,
+  !! not referenced when m = 0.
   module subroutine mma_update_cpu(this, iter, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Update the design variable x by solving the convex    !
@@ -56,23 +65,33 @@ contains
     integer, intent(in) :: iter
     real(kind=rp), dimension(this%n), intent(inout) :: x
     real(kind=rp), dimension(this%n), intent(in) :: df0dx
-    real(kind=rp), dimension(this%m), intent(in) :: fval
-    real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
+    real(kind=rp), dimension(this%m), intent(in), optional :: fval
+    real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
 
     if (.not. this%is_initialized) then
        call neko_error("The MMA object is not initialized.")
+    end if
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
     end if
 
     call profiler_start_region("MMA update")
 
     ! generate a convex approximation of the problem
     call profiler_start_region("MMA gensub")
-    call mma_gensub_cpu(this, iter, x, df0dx, fval, dfdx)
+    if (this%unconstrained_problem) then
+       call mma_gensub_cpu(this, iter, x, df0dx)
+    else
+       call mma_gensub_cpu(this, iter, x, df0dx, fval, dfdx)
+    end if
     call profiler_end_region("MMA gensub")
 
     !solve the approximation problem using interior point method
     call profiler_start_region("MMA subsolve")
-    if (this%subsolver .eq. "dip") then
+    if (this%unconstrained_problem) then
+       call mma_subsolve_unconstrained_cpu(this, x)
+    elseif (this%subsolver .eq. "dip") then
        call mma_subsolve_dip_cpu(this, x)
     else if (this%subsolver .eq. "pdip") then
        call mma_subsolve_pdip_cpu(this, x)
@@ -87,6 +106,13 @@ contains
   end subroutine mma_update_cpu
 
   !> Implementation of the KKT residual computation for the MMA algorithm.
+  !! @param this The MMA object.
+  !! @param x The design variables.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values, of size m. Required when m > 0, not
+  !! referenced when m = 0.
+  !! @param dfdx The constraint sensitivities, m x n. Required when m > 0,
+  !! not referenced when m = 0.
   module subroutine mma_KKT_cpu(this, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Compute the KKT condition right hand side for a given !
@@ -110,12 +136,19 @@ contains
     class(mma_t), intent(inout) :: this
     real(kind=rp), dimension(this%n), intent(in) :: x
     real(kind=rp), dimension(this%n), intent(in) :: df0dx
-    real(kind=rp), dimension(this%m), intent(in) :: fval
-    real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
+    real(kind=rp), dimension(this%m), intent(in), optional :: fval
+    real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
+
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     call profiler_start_region("MMA KKT computation")
 
-    if (this%subsolver .eq. "dip") then
+    if (this%unconstrained_problem) then
+       call mma_unconstrained_KKT_cpu(this, x, df0dx)
+    else if (this%subsolver .eq. "dip") then
        call mma_dip_KKT_cpu(this, x, df0dx, fval, dfdx)
     else if (this%subsolver .eq. "pdip") then
        call mma_pdip_KKT_cpu(this, x, df0dx, fval, dfdx)
@@ -125,6 +158,56 @@ contains
 
     call profiler_end_region("MMA KKT computation")
   end subroutine mma_KKT_cpu
+
+  !> Implementation of the KKT residual for unconstrained problems with box
+  !! bounds.
+  module subroutine mma_unconstrained_KKT_cpu(this, x, df0dx)
+    class(mma_t), intent(inout) :: this
+    real(kind=rp), dimension(this%n), intent(in) :: x
+    real(kind=rp), dimension(this%n), intent(in) :: df0dx
+
+    real(kind=rp) :: rex, residual_max, residual_sq_norm
+    integer :: j, ierr
+
+    residual_max = 0.0_rp
+    residual_sq_norm = 0.0_rp
+
+    ! Compute the stationarity residual projected onto the box bounds. A
+    ! residual is only zeroed by a comparison that holds, so a NaN
+    ! sensitivity is kept.
+    do j = 1, this%n
+       ! Strictly internal: standard unconstrained derivative must be zero
+       rex = df0dx(j)
+       if (x(j) - this%xmin%x(j) .le. NEKO_EPS) then
+          ! At lower bound: residual is non-zero only if gradient is negative
+          ! (trying to decrease x further)
+          if (rex .ge. 0.0_rp) rex = 0.0_rp
+       else if (this%xmax%x(j) - x(j) .le. NEKO_EPS) then
+          ! At upper bound: residual is non-zero only if gradient is positive
+          ! (trying to increase x further)
+          if (rex .le. 0.0_rp) rex = 0.0_rp
+       end if
+
+       residual_sq_norm = residual_sq_norm + rex**2
+       residual_max = max(abs(rex), residual_max)
+    end do
+
+    ! Calculate global metrics across elements/processors. A rank without
+    ! design variables takes part with zeros.
+    call MPI_Allreduce(MPI_IN_PLACE, residual_max, 1, &
+         mpi_real_precision, MPI_MAX, neko_comm, ierr)
+
+    call MPI_Allreduce(MPI_IN_PLACE, residual_sq_norm, 1, &
+         mpi_real_precision, mpi_sum, neko_comm, ierr)
+
+    this%residumax = residual_max
+    this%residunorm = sqrt(residual_sq_norm)
+
+    ! MAX and MPI_MAX can drop a NaN, which would then read as convergence.
+    ! The 2-norm keeps it on every rank, as it is reduced with MPI_SUM.
+    if (ieee_is_nan(this%residunorm)) this%residumax = this%residunorm
+
+  end subroutine mma_unconstrained_KKT_cpu
 
   !> Implementation of the KKT residual computation for primal-dual interior
   ! point method (pdip) subsolve of MMA algorithm.
@@ -290,19 +373,30 @@ contains
   ! private internal subroutines
 
   !> generat a subproblem; convex approximation of the optimization problem
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The design variables.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values. Required when m > 0, absent when
+  !! m = 0.
+  !! @param dfdx The constraint sensitivities. Required when m > 0, absent
+  !! when m = 0.
   subroutine mma_gensub_cpu(this, iter, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Generate the approximation sub problem by computing   !
     ! the lower and upper asymtotes and the other necessary !
     ! parameters (alpha, beta, p0j, q0j, pij, qij, ...).    !
+    ! The terms of the constraints (pij, qij, bi) are only  !
+    ! generated when there are constraints, from fval and   !
+    ! dfdx, which are absent otherwise.                     !
     ! ----------------------------------------------------- !
     class(mma_t), intent(inout) :: this
     real(kind=rp), dimension(this%n), intent(in) :: x
     real(kind=rp), dimension(this%n), intent(in) :: df0dx
-    real(kind=rp), dimension(this%m), intent(in) :: fval
-    real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
+    real(kind=rp), dimension(this%m), intent(in), optional :: fval
+    real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
     integer, intent(in) :: iter
-    integer :: i, j, ierr
+    integer :: j
     real(kind=rp), dimension(this%n) :: xmin_eff, xmax_eff
     real(kind=rp), dimension(this%n) :: x_diff
     real(kind=rp) :: asy_factor
@@ -369,11 +463,9 @@ contains
     end associate
 
     ! ------------------------------------------------------------------------ !
-    ! Calculate p0j, q0j, pij, qij
-    ! where j = 1,2,...,n and i = 1,2,...,m  (eq(2.3)-eq(2.5))
+    ! Calculate p0j, q0j  (eq(2.3)-eq(2.5))
 
     associate(p0j => this%p0j%x, q0j => this%q0j%x, &
-         pij => this%pij%x, qij => this%qij%x, &
          low => this%low%x, upp => this%upp%x)
 
       if (this%subsolver .eq. "dip") then
@@ -384,12 +476,6 @@ contains
               + 0.5_rp*1.0e-6_rp/(upp - low))
          q0j = (x - low)**2 * (max(-df0dx, 0.0_rp) + 0.001_rp*abs(df0dx) &
               + 0.5_rp*1.0e-6_rp/(upp - low))
-         do j = 1, this%n
-            do i = 1, this%m
-               pij(i, j) = (upp(j) - x(j))**2 * max(dfdx(i, j), 0.0_rp)
-               qij(i, j) = (x(j) - low(j))**2 * max(-dfdx(i, j), 0.0_rp)
-            end do
-         end do
       else
          ! Following mmasub by Svanberg: the objective and all constraints
          ! are regularised by 1e-5/max(x_diff, 1e-5).
@@ -404,7 +490,46 @@ contains
               + 1.001_rp * max(-df0dx, 0.0_rp) &
               + 0.00001_rp / max(x_diff, 0.00001_rp)&
               ) * (x - low)**2
+      end if
 
+    end associate
+
+    if (.not. this%unconstrained_problem) then
+       call mma_gensub_constraints_cpu(this, x, x_diff, fval, dfdx)
+    end if
+  end subroutine mma_gensub_cpu
+
+  !> Generate the terms of the constraints in the subproblem, pij, qij and
+  !! bi, after mma_gensub_cpu has set the asymptotes. Only for m > 0.
+  !! @param this The MMA object.
+  !! @param x The design variables.
+  !! @param x_diff The width of the move-limited bounds, at least 1e-5.
+  !! @param fval The constraint values.
+  !! @param dfdx The constraint sensitivities.
+  subroutine mma_gensub_constraints_cpu(this, x, x_diff, fval, dfdx)
+    class(mma_t), intent(inout) :: this
+    real(kind=rp), dimension(this%n), intent(in) :: x
+    real(kind=rp), dimension(this%n), intent(in) :: x_diff
+    real(kind=rp), dimension(this%m), intent(in) :: fval
+    real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
+    integer :: i, j, ierr
+
+    ! ------------------------------------------------------------------------ !
+    ! Calculate pij, qij
+    ! where j = 1,2,...,n and i = 1,2,...,m  (eq(2.3)-eq(2.5))
+
+    associate(pij => this%pij%x, qij => this%qij%x, &
+         low => this%low%x, upp => this%upp%x)
+
+      if (this%subsolver .eq. "dip") then
+         ! The constraints are not regularised, see mma_gensub_cpu
+         do j = 1, this%n
+            do i = 1, this%m
+               pij(i, j) = (upp(j) - x(j))**2 * max(dfdx(i, j), 0.0_rp)
+               qij(i, j) = (x(j) - low(j))**2 * max(-dfdx(i, j), 0.0_rp)
+            end do
+         end do
+      else
          do j = 1, this%n
             do i = 1, this%m
                pij(i, j) = ( &
@@ -445,7 +570,7 @@ contains
       bi = bi - fval
 
     end associate
-  end subroutine mma_gensub_cpu
+  end subroutine mma_gensub_constraints_cpu
 
   !> solve the subproblem defined by this%pij, this%qij, etc using primal-dual
   !! interior point method.
@@ -1233,5 +1358,28 @@ contains
     this%lambda%x = lambda
     this%mu%x = mu
   end subroutine mma_subsolve_dip_cpu
+
+  subroutine mma_subsolve_unconstrained_cpu(this, designx)
+    class(mma_t), intent(inout) :: this
+    real(kind=rp), dimension(this%n), intent(inout) :: designx
+    real(kind=rp), dimension(this%n) :: x
+
+    associate(p0j => this%p0j%x, q0j => this%q0j%x, &
+         low => this%low%x, upp => this%upp%x, &
+         alpha => this%alpha%x, beta => this%beta%x)
+
+      ! Closed-form primal solution for unconstrained MMA subproblem
+      x = (sqrt(p0j) * low + sqrt(q0j) * upp) / &
+           (sqrt(p0j) + sqrt(q0j))
+
+      x = merge(alpha, x, x .lt. alpha)
+      x = merge(beta, x, x .gt. beta)
+    end associate
+
+    ! Update history
+    this%xold2%x = this%xold1%x
+    this%xold1%x = designx
+    designx = x
+  end subroutine mma_subsolve_unconstrained_cpu
 
 end submodule mma_cpu
