@@ -70,10 +70,12 @@ history in `optimization_data.csv` and the design field of every iteration
 The notebook `borrvall_rugby_validation.ipynb` of this example reads the
 results and compares them with the paper and with the recorded results of the
 study. By default it reads them from
-`results/borrvall-petersson_validation/` of the Neko-TOP source tree, which
-it finds from its own location; set the environment variable
-`RUGBY_RESULTS_DIR` to read them from elsewhere, for instance the runs of an
-installed build described below. Cases that have not been run are skipped.
+`../../results/borrvall-petersson_validation/`, relative to the directory it
+is run from. Jupyter runs it from its own, so that is
+`results/borrvall-petersson_validation/` of the Neko-TOP source tree. Set
+the environment variable `RUGBY_RESULTS_DIR` to read them from elsewhere,
+for instance the runs of an installed build described below. Cases that
+have not been run are skipped.
 
 ## A project of its own, with an installed Neko-TOP
 
@@ -108,7 +110,8 @@ with the Fortran compiler Neko-TOP was built with:
 
 ```sh
 cmake -S examples/borrvall-petersson_validation -B validation-build \
-      -DCMAKE_PREFIX_PATH=$HOME/neko-top-install
+      -DCMAKE_PREFIX_PATH=$HOME/neko-top-install \
+      -DCMAKE_Fortran_COMPILER=<the Fortran compiler of Neko-TOP>
 cmake --build validation-build
 ```
 
@@ -140,9 +143,11 @@ the minimum volume constraint of the built-in `volume` type, without its
 `is_max` and `mapping` options. The cases use the built-in `volume`
 constraint; to use the user one, change the `type` of the constraint of a
 case from `volume` to `user_volume`, which does not read the `is_max: false`
-of the cases. The run then writes
-the same files, byte for byte, and the same values in `optimization_data.csv`,
-where the constraint is logged as `User volume` in place of
-`Volume constraint` and without the extra `Volume constraint.volume` column.
-The test `installed_example` checks this on a shortened `g0p8_N10`, with the
-example built against an installed Neko-TOP.
+of the cases. The test `installed_example` shows that the run with
+`user_volume` writes the same files, byte for byte, as the one with `volume`,
+and the same values in `optimization_data.csv`, where the constraint is
+logged as `User volume` in place of `Volume constraint` and without the extra
+`Volume constraint.volume` column. It does so on `g0p8_N10` shortened to two
+iterations, with the solves stopped at \f$t = 0.01\f$ and a volume limit of
+0.246, and with the example built against an installed Neko-TOP; the full
+cases have not been compared.
