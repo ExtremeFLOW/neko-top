@@ -64,6 +64,12 @@ ACCEPTED_BY_THE_CODE = [
       "optimization.solver.mma.auto_scale": False}),
     ("mma_auto_scale_with_constraints", S,
      {"optimization.solver.mma.auto_scale": True}),
+    # mma.f90 (mma_init_from_json): epsimin, max_iter and bisection, the
+    # parameters of the subsolvers, are read only with constraints too.
+    ("mma_subsolver_parameters_with_constraints", S,
+     {"optimization.solver.mma.epsimin": 1.0e-9,
+      "optimization.solver.mma.max_iter": 100,
+      "optimization.solver.mma.bisection": False}),
     ("mma_unconstrained_without_acd", S,
      {"optimization.constraints": DEL, "optimization.solver.mma.scale": DEL}),
     ("mma_empty_constraints_without_acd", S,
@@ -717,8 +723,33 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("mma_negative_scale_without_constraints", S,
      {"optimization.solver.mma.scale": -1.0,
       "optimization.constraints": []}, "optimization.solver.mma"),
+    # mma.f90 (mma_init_from_json): epsimin, max_iter and bisection, the
+    # parameters of the subsolvers, are read only when there are constraints
+    # (m > 0): without any the subproblem is solved in closed form. So they
+    # are rejected without any, whatever their value, bisection false
+    # included. The fixture's own scale is removed, so that each row is
+    # rejected for its one key.
+    ("mma_unconstrained_with_epsimin", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.epsimin": 1.0e-9}, "optimization.solver.mma"),
+    ("mma_unconstrained_with_max_iter", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.max_iter": 100}, "optimization.solver.mma"),
+    ("mma_unconstrained_with_bisection_false", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.bisection": False}, "optimization.solver.mma"),
+    ("mma_empty_constraints_with_epsimin", S,
+     {"optimization.constraints": [], "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.epsimin": 1.0e-9}, "optimization.solver.mma"),
+    ("mma_empty_constraints_with_max_iter", S,
+     {"optimization.constraints": [], "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.max_iter": 100}, "optimization.solver.mma"),
+    ("mma_empty_constraints_with_bisection_false", S,
+     {"optimization.constraints": [], "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.bisection": False}, "optimization.solver.mma"),
     # mma.f90 (mma_init): bisection needs exactly one constraint. Without
-    # constraints MMA runs with m = 0 and adds none of its own.
+    # constraints MMA runs with m = 0 and adds none of its own, and does not
+    # read bisection, so the rule above rejects it there.
     ("mma_bisection_with_two_constraints", S,
      {"optimization.solver.mma.bisection": True,
       "optimization.constraints[1]": {
@@ -728,11 +759,11 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("mma_bisection_without_constraints", S,
      {"optimization.solver.mma.bisection": True,
       "optimization.solver.mma.scale": DEL,
-      "optimization.constraints": DEL}, "$.optimization"),
+      "optimization.constraints": DEL}, "optimization.solver.mma"),
     ("mma_bisection_with_empty_constraints", S,
      {"optimization.solver.mma.bisection": True,
       "optimization.solver.mma.scale": DEL,
-      "optimization.constraints": []}, "constraints"),
+      "optimization.constraints": []}, "optimization.solver.mma"),
     ("mma_bisection_string", S,
      {"optimization.solver.mma.bisection": "yes"},
      "optimization.solver.mma"),

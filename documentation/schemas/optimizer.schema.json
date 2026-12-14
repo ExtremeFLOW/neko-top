@@ -142,12 +142,12 @@
           "type": "object",
           "properties": {
             "epsimin": {
-              "description": "Minimum subproblem tolerance; positive (mma.f90:550-552 aborts otherwise). Default 1.0e-9 * sqrt(m + n).",
+              "description": "Minimum subproblem tolerance; positive (mma.f90:550-552 aborts otherwise). Default 1.0e-9 * sqrt(m + n). Only with constraints: rejected without any (see the rule in `optimization`).",
               "$comment": "mma.f90:550-552 checks only > 0.",
               "$ref": "urn:neko:schema:common#/$defs/positiveNumberOrRef"
             },
             "max_iter": {
-              "description": "Subsolver iterations. Default 100.",
+              "description": "Subsolver iterations. Default 100. Only with constraints: rejected without any (see the rule in `optimization`).",
               "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
             },
             "asyinit": {
@@ -179,7 +179,7 @@
               ]
             },
             "bisection": {
-              "description": "Safeguard the dual Newton iteration of the `dip` subsolver by a bracket and bisection. Default false. Needs the subsolver `dip` and exactly one constraint (sources/mma/mma.f90, mma_init, aborts otherwise; see the rule in `optimization` for the constraint).",
+              "description": "Safeguard the dual Newton iteration of the `dip` subsolver by a bracket and bisection. Default false. Needs the subsolver `dip` and exactly one constraint (sources/mma/mma.f90, mma_init, aborts otherwise). Only with constraints: rejected without any, whatever its value (see the rules in `optimization`).",
               "type": "boolean"
             },
             "xmin": {
