@@ -737,7 +737,13 @@ The key parameters selected are
 ```
 
 The number of constraints is not set here: MMA takes it from the
-`constraints` list, which is empty in this tutorial.
+`constraints` list, which is empty in this tutorial. Without constraints MMA
+solves its subproblem in closed form and reads only `subsolver`, `asyinit`,
+`asyincr`, `asydecr`, `move_limit`, `xmin`, `xmax` and `backend`. The
+parameters that only apply with constraints, such as `max_iter`, `epsimin`,
+`scale`, `a0`, `a`, `c` and `d`, are listed in
+[Optimization Solver settings](@ref configuration-solver), and should not be
+set here.
 
 ### The final case file
 The case file of the example in `examples/passive_scalar` goes one step

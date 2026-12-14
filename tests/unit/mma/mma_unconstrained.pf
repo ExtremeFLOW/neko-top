@@ -11,6 +11,11 @@
 !! directions without an error, and an update and a KKT check that give the
 !! right numbers without any constraint data.
 !!
+!! The parameters of the subsolvers, max_iter, epsimin and bisection, are
+!! not read, checked or logged without constraints: values that are errors
+!! with a constraint are no error then, and the update is the one without
+!! them.
+!!
 !! The solve is a separable quadratic with box bounds, whose minimiser is
 !! known in closed form, solved with every design variable on one of the two
 !! ranks, on the other, and spread over both. The errors of missing data are
@@ -29,6 +34,7 @@ module mma_unconstrained
   use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
   use utils, only: throw_error, default_throw_error
   use json_module, only: json_file
+  use logger, only: neko_log
 
   implicit none
 
@@ -524,8 +530,121 @@ contains
 
   end subroutine auto_scale_without_constraints
 
+  !> The iteration limit, the smallest barrier parameter and the bisection
+  !! safeguard belong to the subsolvers of the constraints. With a
+  !! constraint they are read and checked, so that a negative epsimin and
+  !! the safeguard with the subsolver pdip are errors. Without constraints
+  !! they are not read, checked or logged, from the case file or from the
+  !! components, and the update is the one without them.
+  @test(npes=[2])
+  subroutine subsolver_parameters_without_constraints(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    character(len=*), parameter :: invalid = '{"mma": {"subsolver": ' // &
+         '"pdip", "epsimin": -1.0, "max_iter": 0, "bisection": true}}'
+    type(json_file) :: json
+    real(kind=rp) :: scale
+    logical :: auto_scale
+    real(kind=rp), allocatable :: x_set(:), xmin(:), xmax(:)
+    integer :: n, logged(3), logged_m0(3), logged_m1(3)
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    throw_error => count_error
+    allocate(x_set(n), xmin(n), xmax(n))
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+
+    ! The control: with a constraint, the values are read and are errors,
+    ! for epsimin and for the safeguard with pdip
+    n_errors = 0
+    call json%load_from_string(invalid)
+    call this%mma%init(this%x, n, 1, json, scale, auto_scale)
+    call json%destroy()
+    @assertEqual(2, n_errors, message = "errors, subsolver parameters, m = 1")
+
+    ! Without constraints they are not read
+    call count_parameter_lines(logged)
+    n_errors = 0
+    call json%load_from_string(invalid)
+    call this%mma%init(this%x, n, 0, json, scale, auto_scale)
+    call json%destroy()
+    @assertEqual(0, n_errors, message = "errors, from json, m = 0")
+    call count_parameter_lines(logged_m0)
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+    x_set = this%x%x
+
+    ! Nor are they from the components
+    call this%mma%init(this%x, n, 0, xmin = xmin, xmax = xmax, &
+         max_iter = 0, epsimin = -1.0_rp, bcknd = 'cpu', subsolver = 'pdip', &
+         bisection = .true.)
+    @assertEqual(0, n_errors, message = "errors, from components, m = 0")
+
+    ! The update without them
+    call json%load_from_string('{"mma": {"subsolver": "pdip"}}')
+    call this%mma%init(this%x, n, 0, json, scale, auto_scale)
+    call json%destroy()
+    @assertEqual(0, n_errors, message = "errors, without them, m = 0")
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+
+    ! The control of the log: with a constraint, they are logged
+    call json%load_from_string('{"mma": {"subsolver": "dip"}}')
+    call this%mma%init(this%x, n, 1, json, scale, auto_scale)
+    call json%destroy()
+    call count_parameter_lines(logged_m1)
+
+    ! Guard against a vacuous pass: the update moved the design
+    @assertTrue(maxval(x_set) .lt. x0 - 0.01_rp, message = "design moved")
+    @assertEqual(0.0_rp, maxval(abs(this%x%x - x_set)), &
+         message = "design, with vs without them, m = 0")
+    if (pe_rank .eq. 0) then
+       @assertTrue(all(logged .ge. 0), message = "log file not readable")
+       @assertEqual(logged, logged_m0, message = "logged, m = 0")
+       @assertEqual(logged_m0 + 1, logged_m1, message = "logged, m = 1")
+    end if
+    deallocate(x_set, xmin, xmax)
+
+  end subroutine subsolver_parameters_without_constraints
+
   ! ========================================================================== !
   ! Helpers
+
+  !> Count the lines of the log of the parameters max_iter, epsimin and the
+  !! bisection safeguard, on rank 0 only.
+  !! @param n_found The numbers of lines of the three, -1 on the other
+  !! ranks or if the log cannot be read.
+  subroutine count_parameter_lines(n_found)
+    integer, intent(out) :: n_found(3)
+    character(len=*), parameter :: markers(3) = &
+         [character(len=10) :: 'max_iter  ', 'epsimin   ', 'DIP bisect']
+    character(len=512) :: fname, line
+    integer :: unit, ios, length, k
+
+    n_found = -1
+    if (pe_rank .ne. 0) return
+    ! The parameter lines are buffered until a flush
+    call neko_log%flush()
+    call get_environment_variable('NEKO_LOG_FILE', fname, length)
+    if (length .le. 0) return
+
+    open(newunit = unit, file = trim(fname), status = 'old', &
+         action = 'read', iostat = ios)
+    if (ios .ne. 0) return
+
+    n_found = 0
+    do
+       read(unit, '(A)', iostat = ios) line
+       if (ios .ne. 0) exit
+       do k = 1, size(markers)
+          if (index(line, markers(k)) .gt. 0) n_found(k) = n_found(k) + 1
+       end do
+    end do
+    close(unit)
+
+  end subroutine count_parameter_lines
 
   !> Count an error instead of stopping on it.
   subroutine count_error(filename, line_number, message)

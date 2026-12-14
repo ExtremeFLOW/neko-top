@@ -76,7 +76,7 @@ module mma_optimizer
      !! When auto_scale is true, we use an adaptable scale for
      !! constraint_value%x and constraint_sensitivities%x
      !! in every iteration (variable scale factors).
-     !! Without constraints neither is read, and the scale is 1.
+     !! Without constraints neither is read, and neither is used or logged.
      real(kind=rp), private :: scale = 1.0_rp
      real(kind=rp), private :: scaling_factor = 1.0_rp
      logical, private :: auto_scale = .false.
@@ -188,12 +188,14 @@ contains
     this%scaling_factor = this%scale
     this%tolerance = tolerance
 
-    ! Initialize the logger
+    ! Initialize the logger. The scaling factor applies to the constraints,
+    ! so that it is only logged with constraints.
     if (this%enable_output) then
        extra_headers(1) = 'KKTmax'
        extra_headers(2) = 'KKTnorm2'
        extra_headers(3) = 'scaling factor'
-       call this%init_log(problem, extra_headers = extra_headers, &
+       call this%init_log(problem, &
+            extra_headers = extra_headers(1:n_log_extras(this)), &
             include_constraints = .not. this%unconstrained_problem, &
             filename = 'optimization_data.csv')
     end if
@@ -503,7 +505,7 @@ contains
     end if
     extras(3) = this%scaling_factor
 
-    call this%write_log(iter, problem, extras)
+    call this%write_log(iter, problem, extras(1:n_log_extras(this)))
 
     call profiler_end_region('Optimizer logging')
   end subroutine mma_optimizer_write
@@ -527,5 +529,22 @@ contains
 
     call this%mma%load_checkpoint(filename)
   end subroutine mma_optimizer_load_checkpoint_components
+
+  !> The number of values the MMA optimizer appends to a row of the log:
+  !! the two KKT residuals, and the scaling factor of the constraints when
+  !! there are any.
+  !! @param this The MMA optimizer object.
+  !! @return 3 with constraints, 2 without.
+  pure function n_log_extras(this) result(n)
+    class(mma_optimizer_t), intent(in) :: this
+    integer :: n
+
+    if (this%unconstrained_problem) then
+       n = 2
+    else
+       n = 3
+    end if
+
+  end function n_log_extras
 
 end module mma_optimizer

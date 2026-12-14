@@ -91,9 +91,12 @@ module mma
   !> MMA type
   type, public :: mma_t
      private
-     integer :: n, m, n_global, max_iter
-     real(kind=rp) :: asyinit, asyincr, asydecr, epsimin, &
-          residumax, residunorm
+     integer :: n, m, n_global
+     !> Iteration limit of the subsolvers, only set when m > 0
+     integer :: max_iter
+     real(kind=rp) :: asyinit, asyincr, asydecr, residumax, residunorm
+     !> Smallest barrier parameter of the subsolvers, only set when m > 0
+     real(kind=rp) :: epsimin
      !> Coefficient of z in the subproblem, only set when m > 0
      real(kind=rp) :: a0
      real(kind=rp) :: move_limit = 0.2_rp
@@ -107,7 +110,8 @@ module mma
      logical :: unconstrained_problem = .false.
      type(scratch_registry_t) :: scratch
      character(len=:), allocatable :: subsolver, bcknd
-     !> Bracket and bisection safeguard in the dip subsolver (m = 1)
+     !> Bracket and bisection safeguard in the dip subsolver (m = 1), only
+     !! set when m > 0
      logical :: bisection = .false.
 
      ! Internal dummy variables for MMA
@@ -117,6 +121,7 @@ module mma
      type(vector_t) :: bi
 
      !---nesessary for KKT check after updating df0dx, fval, dfdx --------
+     !> The variable z of the subproblem and its dual, only set when m > 0
      real(kind=rp) :: z, zeta
      ! Duals of the subproblem, only initialised when m > 0
      type(vector_t) :: y, lambda, s, mu
@@ -332,11 +337,6 @@ contains
 
     ! ------------------------------------------------------------------------ !
     ! Assign defaults if nothing is parsed
-    ! based on the Cpp Code by Niels
-    call json_get_or_lookup_or_default(json, 'mma.epsimin', epsimin, &
-         1.0e-9_rp * sqrt(real(m + n_global, rp)))
-    call json_get_or_lookup_or_default(json, 'mma.max_iter', max_iter, &
-         max_iter_default)
 
     ! Following parameters are set based on eq.3.8:--------
     call json_get_or_lookup_or_default(json, 'mma.asyinit', asyinit, &
@@ -348,8 +348,6 @@ contains
 
     call json_get_or_default(json, 'mma.backend', bcknd, bcknd_default)
     call json_get_or_default(json, 'mma.subsolver', subsolver, subsolver_default)
-    call json_get_or_default(json, 'mma.bisection', bisection, &
-         dip_bisection_default)
 
     call json_get_or_lookup_or_default(json, 'mma.xmin', xmin_const, &
          xmin_default)
@@ -363,14 +361,25 @@ contains
 
     ! ------------------------------------------------------------------------ !
     ! Initialize the MMA object with the parameters read from json. The
-    ! parameters of the constraints are only read when there are any: a0 is
-    ! the coefficient of z, which only exists with constraints, and the scale
-    ! and the automatic scale, which is taken from the value of the first
-    ! constraint, only apply to the constraints.
+    ! parameters that only apply with constraints are only read when there
+    ! are any: the iteration limit, the smallest barrier parameter and the
+    ! bisection safeguard of the subsolvers, which a problem without
+    ! constraints does not use; a0, the coefficient of z, which only exists
+    ! with constraints; and the scale and the automatic scale, which is taken
+    ! from the value of the first constraint, and only apply to the
+    ! constraints.
 
     scale = scale_default
     auto_scale = .false.
     if (m .gt. 0) then
+       ! Based on the Cpp Code by Niels
+       call json_get_or_lookup_or_default(json, 'mma.epsimin', epsimin, &
+            1.0e-9_rp * sqrt(real(m + n_global, rp)))
+       call json_get_or_lookup_or_default(json, 'mma.max_iter', max_iter, &
+            max_iter_default)
+       call json_get_or_default(json, 'mma.bisection', bisection, &
+            dip_bisection_default)
+
        call json_get_or_lookup_or_default(json, 'mma.scale', scale, &
             scale_default)
        call json_get_or_default(json, 'mma.auto_scale', auto_scale, &
@@ -393,11 +402,9 @@ contains
             max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
             move_limit, bisection)
     else
-       call this%init(x, n, m, xmin = xmin, xmax = xmax, &
-            max_iter = max_iter, epsimin = epsimin, asyinit = asyinit, &
+       call this%init(x, n, m, xmin = xmin, xmax = xmax, asyinit = asyinit, &
             asyincr = asyincr, asydecr = asydecr, bcknd = bcknd, &
-            subsolver = subsolver, move_limit = move_limit, &
-            bisection = bisection)
+            subsolver = subsolver, move_limit = move_limit)
     end if
 
   end subroutine mma_init_from_json
@@ -457,9 +464,11 @@ contains
   !! penalties on y. Required when m > 0, not referenced when m = 0.
   !! @param xmin Lower bounds of the design variables, of size n.
   !! @param xmax Upper bounds of the design variables, of size n.
-  !! @param max_iter Max iterations for the subproblem (default 100).
+  !! @param max_iter Max iterations for the subproblem (default 100). Not
+  !! referenced when m = 0, as the subproblem is then solved in closed form.
   !! @param epsimin Smallest barrier parameter of the subsolvers, must be
-  !! positive (default 1e-9 * sqrt(m + n_global)).
+  !! positive (default 1e-9 * sqrt(m + n_global)). Not referenced when
+  !! m = 0.
   !! @param asyinit Initial asymptote distance (default 0.2).
   !! @param asyincr Asymptote expansion (default 1.05).
   !! @param asydecr Asymptote contraction (default 0.65).
@@ -469,7 +478,8 @@ contains
   !! @param move_limit Move limit for updating the design variables
   !! (default 0.2).
   !! @param bisection Bracket and bisection safeguard in the dip
-  !! subsolver, for a single constraint only (default false).
+  !! subsolver, for a single constraint only (default false). Not
+  !! referenced when m = 0.
   subroutine mma_init_from_components(this, x, n, m, a0, a, c, d, xmin, xmax, &
        max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
        move_limit, bisection)
@@ -542,11 +552,10 @@ contains
     call mma_vector_init(this%p0j, n)
     call mma_vector_init(this%q0j, n)
 
-    this%z = 0.0_rp
-    this%zeta = 0.0_rp
-
     ! The parameters, the subproblem terms and the duals of the constraints
     if (.not. this%unconstrained_problem) then
+       this%z = 0.0_rp
+       this%zeta = 0.0_rp
        this%a0 = a0
        call this%a%init(m)
        call this%c%init(m)
@@ -594,12 +603,6 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Assign defaults if nothing is parsed
 
-    ! Based on the Cpp Code by Niels
-    if (.not. present(max_iter)) this%max_iter = max_iter_default
-    if (.not. present(epsimin)) then
-       this%epsimin = 1.0e-9_rp * sqrt(real(this%m + this%n_global, rp))
-    end if
-
     ! Following parameters are set based on eq.3.8
     if (.not. present(asyinit)) this%asyinit = asyinit_default
     if (.not. present(asyincr)) this%asyincr = asyincr_default
@@ -615,18 +618,14 @@ contains
 
     ! Set default subsolver
     if (.not. present(subsolver)) this%subsolver = subsolver_default
-    this%bisection = dip_bisection_default
 
     ! Assign values from inputs when present
-    if (present(max_iter)) this%max_iter = max_iter
-    if (present(epsimin)) this%epsimin = epsimin
     if (present(asyinit)) this%asyinit = asyinit
     if (present(asyincr)) this%asyincr = asyincr
     if (present(asydecr)) this%asydecr = asydecr
     if (present(move_limit)) this%move_limit = move_limit
     if (present(bcknd)) this%bcknd = bcknd
     if (present(subsolver)) this%subsolver = subsolver
-    if (present(bisection)) this%bisection = bisection
 
     ! The backend selects the implementation of the update and the KKT check
     if (this%bcknd .ne. "cpu" .and. this%bcknd .ne. "device") then
@@ -634,17 +633,30 @@ contains
             "', expected 'cpu' or 'device'.")
     end if
 
-    ! The subsolvers reduce epsilon towards epsimin by factors of 10
-    if (.not. (this%epsimin .gt. 0.0_rp)) then
-       call neko_error("MMA: epsimin must be positive.")
-    end if
+    ! The parameters of the subsolvers of the constraints, which a problem
+    ! without constraints does not use
+    if (.not. this%unconstrained_problem) then
+       ! Based on the Cpp Code by Niels
+       this%max_iter = max_iter_default
+       if (present(max_iter)) this%max_iter = max_iter
+       this%epsimin = 1.0e-9_rp * sqrt(real(this%m + this%n_global, rp))
+       if (present(epsimin)) this%epsimin = epsimin
+       this%bisection = dip_bisection_default
+       if (present(bisection)) this%bisection = bisection
 
-    ! The safeguard exists in the dip subsolver for a single constraint only
-    if (this%bisection .and. this%subsolver .ne. "dip") then
-       call neko_error("MMA: DIP bisection requires subsolver 'dip'.")
-    end if
-    if (this%bisection .and. this%m .ne. 1) then
-       call neko_error("MMA: DIP bisection requires a single constraint.")
+       ! The subsolvers reduce epsilon towards epsimin by factors of 10
+       if (.not. (this%epsimin .gt. 0.0_rp)) then
+          call neko_error("MMA: epsimin must be positive.")
+       end if
+
+       ! The safeguard exists in the dip subsolver for a single constraint
+       ! only
+       if (this%bisection .and. this%subsolver .ne. "dip") then
+          call neko_error("MMA: DIP bisection requires subsolver 'dip'.")
+       end if
+       if (this%bisection .and. this%m .ne. 1) then
+          call neko_error("MMA: DIP bisection requires a single constraint.")
+       end if
     end if
 
     call neko_log%section('MMA Parameters')
@@ -656,16 +668,18 @@ contains
     call neko_log%message(log_msg)
     write(log_msg, '(A10,1X,I0)') 'm         ', this%m
     call neko_log%message(log_msg)
-    write(log_msg, '(A10,1X,I0)') 'max_iter  ', this%max_iter
-    call neko_log%message(log_msg)
+    if (.not. this%unconstrained_problem) then
+       write(log_msg, '(A10,1X,I0)') 'max_iter  ', this%max_iter
+       call neko_log%message(log_msg)
 
-    if (trim(this%subsolver) == 'dip') then
-       write(log_msg, '(A10,1X,L1)') 'DIP bisect', this%bisection
+       if (trim(this%subsolver) == 'dip') then
+          write(log_msg, '(A10,1X,L1)') 'DIP bisect', this%bisection
+          call neko_log%message(log_msg)
+       end if
+
+       write(log_msg, '(A10,1X,E11.5)') 'epsimin   ', this%epsimin
        call neko_log%message(log_msg)
     end if
-
-    write(log_msg, '(A10,1X,E11.5)') 'epsimin   ', this%epsimin
-    call neko_log%message(log_msg)
 
     write(log_msg, '(A10,1X,E11.5)') 'asyinit   ', this%asyinit
     call neko_log%message(log_msg)
@@ -966,7 +980,9 @@ contains
     residunorm = this%residunorm
   end function mma_get_residunorm
 
-  !> Get the maximum number of iterations for the mma_subsolve inner loop
+  !> Get the maximum number of iterations for the mma_subsolve inner loop.
+  !! It is only set when m > 0, as the subproblem without constraints is
+  !! solved in closed form.
   pure function mma_get_max_iter(this) result(max_iter_value)
     class(mma_t), intent(in) :: this
     integer :: max_iter_value

@@ -160,10 +160,15 @@ contains
     call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, object%m, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    call h5acreate_f(grp_id, 'max_iter', H5T_NATIVE_INTEGER, filespace, &
-         attr_id, ierr, h5p_default_f, h5p_default_f)
-    call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, object%max_iter, ddim, ierr)
-    call h5aclose_f(attr_id, ierr)
+    ! The iteration limit and the smallest barrier parameter of the
+    ! subsolvers only exist with constraints
+    if (.not. object%unconstrained_problem) then
+       call h5acreate_f(grp_id, 'max_iter', H5T_NATIVE_INTEGER, filespace, &
+            attr_id, ierr, h5p_default_f, h5p_default_f)
+       call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, object%max_iter, ddim, &
+            ierr)
+       call h5aclose_f(attr_id, ierr)
+    end if
 
     call h5acreate_f(grp_id, 'format', H5T_NATIVE_INTEGER, filespace, &
          attr_id, ierr, h5p_default_f, h5p_default_f)
@@ -188,10 +193,12 @@ contains
     call h5awrite_f(attr_id, H5T_NEKO_REAL, object%asydecr, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    call h5acreate_f(grp_id, 'epsimin', H5T_NEKO_REAL, filespace, attr_id, &
-         ierr, h5p_default_f, h5p_default_f)
-    call h5awrite_f(attr_id, H5T_NEKO_REAL, object%epsimin, ddim, ierr)
-    call h5aclose_f(attr_id, ierr)
+    if (.not. object%unconstrained_problem) then
+       call h5acreate_f(grp_id, 'epsimin', H5T_NEKO_REAL, filespace, &
+            attr_id, ierr, h5p_default_f, h5p_default_f)
+       call h5awrite_f(attr_id, H5T_NEKO_REAL, object%epsimin, ddim, ierr)
+       call h5aclose_f(attr_id, ierr)
+    end if
 
     call h5acreate_f(grp_id, 'move_limit', H5T_NEKO_REAL, filespace, attr_id, &
          ierr, h5p_default_f, h5p_default_f)
@@ -341,6 +348,7 @@ contains
     integer :: n, n_global, m, max_iter, n_accum, n_array(pe_size)
     real(kind=rp) :: asyinit, asyincr, asydecr, epsimin, move_limit
     logical :: move_limit_exists, format_exists, dummy_constraint
+    logical :: subsolver_parameters
 
     character(len=*), parameter :: h5_group = '/MMA/checkpoint'
     character(len=12) :: bcknd, subsolver
@@ -400,9 +408,18 @@ contains
     call h5aread_f(attr_id, H5T_NATIVE_INTEGER, m, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    call h5aopen_f(grp_id, 'max_iter', attr_id, ierr)
-    call h5aread_f(attr_id, H5T_NATIVE_INTEGER, max_iter, ddim, ierr)
-    call h5aclose_f(attr_id, ierr)
+    ! The iteration limit and the smallest barrier parameter of the
+    ! subsolvers only exist with constraints. They are read and compared
+    ! when both the problem and the checkpoint have constraints, as every
+    ! checkpoint with constraints holds them. A problem without constraints
+    ! ignores them, also in the checkpoints of earlier versions that hold
+    ! them: those without constraints, and those with the dummy constraint.
+    subsolver_parameters = .not. object%unconstrained_problem .and. m .gt. 0
+    if (subsolver_parameters) then
+       call h5aopen_f(grp_id, 'max_iter', attr_id, ierr)
+       call h5aread_f(attr_id, H5T_NATIVE_INTEGER, max_iter, ddim, ierr)
+       call h5aclose_f(attr_id, ierr)
+    end if
 
     call h5aopen_f(grp_id, 'asyinit', attr_id, ierr)
     call h5aread_f(attr_id, H5T_NEKO_REAL, asyinit, ddim, ierr)
@@ -416,9 +433,11 @@ contains
     call h5aread_f(attr_id, H5T_NEKO_REAL, asydecr, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    call h5aopen_f(grp_id, 'epsimin', attr_id, ierr)
-    call h5aread_f(attr_id, H5T_NEKO_REAL, epsimin, ddim, ierr)
-    call h5aclose_f(attr_id, ierr)
+    if (subsolver_parameters) then
+       call h5aopen_f(grp_id, 'epsimin', attr_id, ierr)
+       call h5aread_f(attr_id, H5T_NEKO_REAL, epsimin, ddim, ierr)
+       call h5aclose_f(attr_id, ierr)
+    end if
 
     format_exists = .false.
     call h5aexists_f(grp_id, 'format', format_exists, ierr)
@@ -505,8 +524,10 @@ contains
     else if (m .ne. object%m) then
        call neko_error('mma: mismatch in m during HDF5 read')
     end if
-    if (max_iter .ne. object%max_iter) then
-       call neko_error('mma: mismatch in max_iter during HDF5 read')
+    if (subsolver_parameters) then
+       if (max_iter .ne. object%max_iter) then
+          call neko_error('mma: mismatch in max_iter during HDF5 read')
+       end if
     end if
     if (.not. abscmp(asyinit, object%asyinit)) then
        call neko_error('mma: mismatch in asyinit during HDF5 read')
@@ -517,11 +538,10 @@ contains
     if (.not. abscmp(asydecr, object%asydecr)) then
        call neko_error('mma: mismatch in asydecr during HDF5 read')
     end if
-    ! epsimin belongs to the subsolvers of the constraints, and its default
-    ! depends on m, so it is not compared for the dummy constraint
-    if (.not. dummy_constraint .and. &
-         .not. abscmp(epsimin, object%epsimin)) then
-       call neko_error('mma: mismatch in epsimin during HDF5 read')
+    if (subsolver_parameters) then
+       if (.not. abscmp(epsimin, object%epsimin)) then
+          call neko_error('mma: mismatch in epsimin during HDF5 read')
+       end if
     end if
     if (move_limit_exists) then
        if (.not. abscmp(move_limit, object%move_limit)) then

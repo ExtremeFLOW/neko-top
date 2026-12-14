@@ -129,6 +129,32 @@ if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
 endif()
 
 # ============================================================================ #
+# mma_optimizer_log: the log of the MMA optimizer has the column of the
+# scaling factor of the constraints only when there are any. A stub design
+# without objectives or constraints, so no mesh, case file or HDF5. A
+# directory of its own for the log file.
+
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/mma_optimizer_log)
+
+add_pfunit_ctest(mma_optimizer_log
+    TEST_SOURCES mma_optimizer_log.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/mma_optimizer_log
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+add_dependencies(Unit mma_optimizer_log)
+set_tests_properties(mma_optimizer_log PROPERTIES
+    LABELS "unit;optimizer"
+    ENVIRONMENT "NEKO_LOG_FILE=mma_optimizer_log.log"
+    TIMEOUT 120
+)
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(mma_optimizer_log PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+# ============================================================================ #
 # Everything below this point requires HDF5: the pre-existing MMA
 # save/restart test, and the steepest-descent delta/xold1/xold2 checkpoint
 # test. CI most likely builds without HDF5, so anything placed below this
