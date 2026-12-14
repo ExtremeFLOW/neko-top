@@ -291,17 +291,7 @@ The constraint can be used to enforce either a minimum or maximum volume, i.e.
 unfiltered material indicator function. With one, the constraint builds its own
 mapping cascade from that list and evaluates the volume on the mapped design.
 It cannot be attached to an intermediate stage of the design's own cascade.
-
-The volume constraint works with any design, built-in or
-[custom](@ref design_types-custom), that holds one value per node of the fluid
-mesh, ordered as the nodes of the fluid; the `brinkman` design is one. The
-size is checked when the constraint is set up, and a design of any other size
-stops the run with the error `Volume constraint needs a design with one value
-per node of the fluid mesh, but design "<name>" has <n> values for <m> nodes`,
-with the name of the design and the two sizes filled in. The
-case-file schema cannot see mesh sizes and does not check this. This holds
-once the generalisation of the volume constraint to any design is merged;
-until then the constraint stops the run on any design other than `brinkman`.
+The volume constraint only works with the `brinkman` design.
 
 The constraint can be selected by prescribing `"type": "volume"` 
 and has the following input parameters:
