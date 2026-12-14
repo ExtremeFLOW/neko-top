@@ -95,6 +95,9 @@
     "optimization": {
         "fd_test_tolerance": 1.0e-2,
         "fd_test_continuation_iteration": 2,
+        "fd_test_targets": [
+            { "kind": "objective" }
+        ],
         "design": {
             "type": "brinkman",
             "domain": {
@@ -138,6 +141,14 @@
                 "type": "brinkman_dissipation",
                 "weight": "objective_weights",
                 "weight_iterations": "weight_steps"
+            }
+        ],
+        "constraints": [
+            {
+                "type": "volume",
+                "mask_name": "optimization_domain",
+                "limit": 0.2,
+                "is_max": false
             }
         ]
     }

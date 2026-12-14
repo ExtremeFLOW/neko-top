@@ -250,7 +250,7 @@
           }
         },
         {
-          "$comment": "On branch mma/unconst, sources/mma/mma.f90, mma_init_from_json, reads `mma.a`, `mma.c` and `mma.d` only inside `if (m .gt. 0) then` (working tree :336-340), so with no constraint they are never read. A problem without constraints is a missing `constraints` key or an empty array; a non-array value is rejected elsewhere, and counts here as constrained.",
+          "$comment": "sources/mma/mma.f90, mma_init_from_json, reads `mma.a`, `mma.c` and `mma.d` only inside its `if (m .gt. 0) then` block, so with no constraint they are never read. A problem without constraints is a missing `constraints` key or an empty array; a non-array value is rejected elsewhere, and counts here as constrained.",
           "description": "With the MMA solver and no constraint, `solver.mma` must not set `a`, `c` or `d`: they are the penalty parameters of the constraints and are not read without any.",
           "if": {
             "required": [

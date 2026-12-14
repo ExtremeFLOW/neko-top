@@ -5,9 +5,12 @@
 !! the names of entries of `case.constants`: the Reynolds number and the
 !! velocity solver tolerance of the adjoint, the penalty of the RAMP mapping,
 !! the weights of the objective and their iterations, and the MMA constant
-!! `c`. The test runs the case through the initialisation of the
-!! sensitivity tests, and then a literal twin of it, in which each name is
-!! replaced by its value from the list below, and no constants are given.
+!! `c`, which MMA reads only because the case has a constraint; the volume
+!! constraint is there for that alone, and the finite-difference check of the
+!! case stays on the objective. The test runs the case through the
+!! initialisation of the sensitivity tests, and then a literal twin of it, in
+!! which each name is replaced by its value from the list below, and no
+!! constants are given.
 !!
 !!   1. The values read from the names must be those of the list: the
 !!      viscosity and the velocity solver tolerance of the adjoint, the
