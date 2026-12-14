@@ -36,7 +36,7 @@
 !! \f$V = \frac{1}{|\Omega_O|}\int_{\Omega_O} \tilde{\rho} d\Omega\f$
 !! for a design with a mass matrix, and
 !! \f$V = \frac{1}{N}\sum_{i=1}^N \rho_i\f$ for a design of \f$N\f$
-!! values without one, where every value weighs 1.
+!! values without one, where every value has weight 1.
 !! Either
 !! \f$V < V_\text{max} \f$
 !! \f$V > V_\text{min} \f$
@@ -155,6 +155,13 @@ contains
                design%get_name() // '" has none')
           return
        end if
+       if (design%size() .ne. this%c_Xh%dof%size()) then
+          call neko_error('Volume constraint "' // name // '": a mapping ' // &
+               'needs a design with one value per node of the fluid ' // &
+               'mesh, and design "' // design%get_name() // &
+               '" has a different number of values')
+          return
+       end if
        ! Initialize the mapper
        call this%mapping%init_base(this%c_Xh)
        call this%mapping%add(json, 'mapping')
@@ -167,9 +174,9 @@ contains
 
   !> The direct initializer from attributes.
   !! @details The values of a design with a mass matrix are weighted with it.
-  !! Without one every value weighs 1, and a mask is an error, since a mask
-  !! selects nodes of the fluid mesh, which needs a design with a mass
-  !! matrix.
+  !! Without one every value has weight 1. A mask selects nodes of the fluid
+  !! mesh, so it is an error unless the design has a mass matrix and one
+  !! value per node of the fluid mesh.
   !! @param this the constraint.
   !! @param design the design.
   !! @param simulation the simulation.
@@ -196,6 +203,14 @@ contains
        call neko_error('Volume constraint "' // name // '": a mask ' // &
             'needs a design with a mass matrix, and design "' // &
             design%get_name() // '" has none')
+       return
+    end if
+    if (len_trim(mask_name) .gt. 0 .and. &
+         design%size() .ne. simulation%neko_case%fluid%c_Xh%dof%size()) then
+       call neko_error('Volume constraint "' // name // '": a mask ' // &
+            'needs a design with one value per node of the fluid mesh, ' // &
+            'and design "' // design%get_name() // '" has a different ' // &
+            'number of values')
        return
     end if
 
@@ -233,7 +248,7 @@ contains
     else if (this%has_mass) then
        this%volume_domain = vector_glsum(this%mass, design%size())
     else
-       ! Every value weighs 1, on every rank
+       ! Every value has weight 1, on every rank
        this%volume_domain = real(design%size_global(), kind=rp)
     end if
 
@@ -247,9 +262,10 @@ contains
     ! The sensitivity is the gradient in the inner product weighted with the
     ! mass matrix of the design, so the weights drop out of it: the partial
     ! derivative of the value with respect to value i is the weight of i
-    ! times the sensitivity, and the optimizer applies the weights when it
-    ! projects the sensitivity. With unit weights the sensitivity is the
-    ! partial derivative itself.
+    ! times the sensitivity. The optimizers do not apply these weights:
+    ! `project_sensitivity` multiplies the sensitivity by the scalar `avg_B`,
+    ! and the optimizers call it only for a `brinkman_design_t`. With unit
+    ! weights the sensitivity is the partial derivative itself.
     call vector_cfill(this%sensitivity, -1.0_rp / this%volume_domain)
     if (this%is_max) then
        call vector_cmult(this%sensitivity, -1.0_rp)
@@ -336,7 +352,7 @@ contains
   !> Computes the volume of the design.
   !! @details The design values are mapped through the cascade, if any, and
   !! integrated with the mass matrix of the design over the mask, if any.
-  !! Without a mass matrix, every value weighs 1, and the volume is the sum
+  !! Without a mass matrix, every value has weight 1, and the volume is the sum
   !! of the values over all ranks.
   !! @param this the constraint.
   !! @param design the design.

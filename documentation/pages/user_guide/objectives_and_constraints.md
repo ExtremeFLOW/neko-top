@@ -269,16 +269,17 @@ The volume constraint works with any design, built-in or
 the `brinkman` design, which has the mass matrix of the fluid mesh, the
 integral above is the sum of the design values weighted with the mass matrix.
 A design without a mass matrix, which is the default for a custom design (see
-[declaring a mass matrix](@ref design_types-custom-mass)), weighs every value
-with 1: for a design of \f$N\f$ values over all ranks,
+[declaring a mass matrix](@ref design_types-custom-mass)), gives every value
+weight 1: for a design of \f$N\f$ values over all ranks,
 
 \f[
 \mathcal{C} = \frac{1}{N}\sum_{i=1}^{N} \rho_i.
 \f]
 
-A mask (`mask_name`) or a `mapping` needs a design with a mass matrix, since
-both act on the nodes of the fluid mesh; with a design without one, either
-stops with an error when the constraint is set up.
+A mask (`mask_name`) or a `mapping` needs a design with a mass matrix and one
+value per node of the fluid mesh, since both act on the nodes of the fluid
+mesh; with any other design, either stops with an error when the constraint is
+set up.
 
 \note Currently the volume constraint can only be applied to the unfiltered
 material indicator function, but in the future we aim to allow it to be prescribed

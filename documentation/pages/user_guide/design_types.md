@@ -184,8 +184,8 @@ end subroutine my_design_allocate
 ### Declaring a mass matrix {#design_types-custom-mass}
 
 By default a design has no mass matrix, and quantities summed over the design,
-such as the [volume constraint](@ref constraint_volume), weigh every design
-value with 1. A design whose values are the nodal values of a field on a mesh
+such as the [volume constraint](@ref constraint_volume), give every design
+value weight 1. A design whose values are the nodal values of a field on a mesh
 declares the lumped mass matrix of that mesh by overriding two procedures of
 `design_t`:
 
@@ -197,8 +197,9 @@ declares the lumped mass matrix of that mesh by overriding two procedures of
 
 The volume of a design with a mass matrix is then weighted with it. A mask or
 a mapping of the volume constraint acts on the nodes of the fluid mesh, so it
-needs a design with a mass matrix whose values are ordered as the nodes of the
-fluid. Of the built-in designs only `brinkman` has a mass matrix, the one of
+needs a design with a mass matrix and one value per node of the fluid mesh, in
+the order of the nodes; with any other design the constraint stops with an
+error when it is set up. Of the built-in designs only `brinkman` has a mass matrix, the one of
 the fluid mesh.
 
 ### Registering the type {#design_types-custom-register}

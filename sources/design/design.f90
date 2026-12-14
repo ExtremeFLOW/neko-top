@@ -450,7 +450,7 @@ contains
   !! integrals over the design, e.g. its volume, are mass-weighted sums. Such
   !! a design overrides this function, to return true, together with
   !! `get_mass_matrix`. By default a design has no mass matrix, and every
-  !! value of the design weighs 1.
+  !! value of the design has weight 1.
   !! @param this The design object.
   !! @return Whether the design has a mass matrix.
   function design_has_mass_matrix(this) result(has_mass)
