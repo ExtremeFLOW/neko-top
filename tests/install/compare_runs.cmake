@@ -6,8 +6,8 @@
 #   cmake -DRUN_USER=<dir> -DRUN_BUILTIN=<dir> -DITERATIONS=<n> \
 #         -P compare_runs.cmake
 #
-# Every field file and steady_state_data.csv of the run with the built-in
-# constraint must be identical, byte for byte, in the run with the user one.
+# Both runs must write the same field files, and every one of them and
+# steady_state_data.csv must be identical, byte for byte, in the two runs.
 # optimization_data.csv must log every iteration, with the columns of the
 # run with the built-in constraint but for those of the volume constraint,
 # logged as `User volume` in place of `Volume constraint` and without
@@ -21,10 +21,18 @@ endif()
 file(GLOB builtin_files RELATIVE ${run_builtin}
     ${run_builtin}/*.f[0-9][0-9][0-9][0-9][0-9]
     ${run_builtin}/steady_state_data.csv)
+file(GLOB user_files RELATIVE ${run_user}
+    ${run_user}/*.f[0-9][0-9][0-9][0-9][0-9]
+    ${run_user}/steady_state_data.csv)
 list(LENGTH builtin_files n_files)
 if (n_files EQUAL 0)
     message(FATAL_ERROR "FAIL: the run with the built-in constraint wrote "
         "no field files")
+endif()
+if (NOT user_files STREQUAL builtin_files)
+    message(FATAL_ERROR "FAIL: the run with user_volume wrote the files "
+        "${user_files}, the one with the built-in constraint "
+        "${builtin_files}")
 endif()
 foreach(file IN LISTS builtin_files)
     execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files

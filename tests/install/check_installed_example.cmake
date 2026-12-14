@@ -73,9 +73,16 @@ endfunction()
 # a run about five times cheaper. The volume limit is lowered from
 # (1 - 0.8) / 0.81 to 0.246, so that the design is still feasible after a
 # few iterations, as the optimiser requires at the end of a run; the
-# constraint stays close to active.
+# constraint stays close to active. That new limit is chosen for the
+# gamma = 0.8 cases, so the case must have their limit.
 function(read_case file iterations case_var)
     file(READ ${file} case_json)
+    string(JSON limit GET "${case_json}" optimization constraints 0 limit)
+    if (NOT limit STREQUAL "0.24691358024691357")
+        message(FATAL_ERROR "FAIL: ${file} has the volume limit ${limit}, "
+            "but the shortened copy of the test is set up for the "
+            "gamma = 0.8 cases, with 0.24691358024691357")
+    endif()
     string(JSON case_json SET "${case_json}"
         optimization solver max_iterations ${iterations})
     string(JSON case_json SET "${case_json}" case time end_time 0.01)
