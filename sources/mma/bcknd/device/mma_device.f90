@@ -158,16 +158,17 @@ contains
     class(mma_t), intent(inout) :: this
     type(c_ptr), intent(in) :: x, df0dx
 
-    type(vector_t), pointer :: rex
+    type(c_ptr) :: rex
     integer :: ind
     real(kind=rp) :: residual_max, residual_sq_norm
     integer :: ierr
 
-    ! Request temporary scratch space for rex on the device
+    ! Request temporary scratch space for rex on the device only
+    rex = C_NULL_PTR
     call this%scratch%request(rex, ind, this%n, .false.)
 
     ! Launch the custom element-wise KKT kernel via our abstraction layer
-    call device_unconstrained_kkt(rex%x_d, x, this%xmin%x_d, this%xmax%x_d, &
+    call device_unconstrained_kkt(rex, x, this%xmin%x_d, this%xmax%x_d, &
          df0dx, NEKO_EPS, this%n)
 
     ! device_maxval returns maxval(abs(rex)) and device_norm sum(rex**2). A
@@ -175,8 +176,8 @@ contains
     residual_max = 0.0_rp
     residual_sq_norm = 0.0_rp
     if (this%n .gt. 0) then
-       residual_max = device_maxval(rex%x_d, this%n)
-       residual_sq_norm = device_norm(rex%x_d, this%n)
+       residual_max = device_maxval(rex, this%n)
+       residual_sq_norm = device_norm(rex, this%n)
     end if
 
     ! Global MPI Reductions across nodes
@@ -195,6 +196,7 @@ contains
 
     ! Release scratch memory
     call this%scratch%relinquish(ind)
+    rex = C_NULL_PTR
   end subroutine mma_unconstrained_KKT_device
 
   !> Implementation of the KKT residual computation for dual interior
@@ -1324,24 +1326,27 @@ contains
   subroutine mma_subsolve_unconstrained_device(this, designx_d)
     class(mma_t), intent(inout) :: this
     type(c_ptr), intent(in) :: designx_d
-    type(vector_t), pointer :: x
+    type(c_ptr) :: x
     integer :: ind
 
+    ! Request temporary scratch space for x on the device only
+    x = C_NULL_PTR
     call this%scratch%request(x, ind, this%n, .false.)
+
+    ! Closed-form primal solution for unconstrained MMA subproblem
     associate(p0j => this%p0j, q0j => this%q0j, &
          low => this%low, upp => this%upp, &
          alpha => this%alpha, beta => this%beta)
-      call device_mma_dipsolvesub1(x%x_d, p0j%x_d, q0j%x_d, &
+      call device_mma_dipsolvesub1(x, p0j%x_d, q0j%x_d, &
            low%x_d, upp%x_d, alpha%x_d, beta%x_d, this%n)
-      ! Closed-form primal solution for unconstrained MMA subproblem
-
     end associate
 
     ! Save the new designx
     call device_copy(this%xold2%x_d, this%xold1%x_d, this%n)
     call device_copy(this%xold1%x_d, designx_d, this%n)
-    call device_copy(designx_d, x%x_d, this%n)
+    call device_copy(designx_d, x, this%n)
     call this%scratch%relinquish(ind)
+    x = C_NULL_PTR
   end subroutine mma_subsolve_unconstrained_device
 
 end submodule mma_device

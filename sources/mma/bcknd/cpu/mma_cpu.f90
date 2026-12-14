@@ -1362,7 +1362,12 @@ contains
   subroutine mma_subsolve_unconstrained_cpu(this, designx)
     class(mma_t), intent(inout) :: this
     real(kind=rp), dimension(this%n), intent(inout) :: designx
-    real(kind=rp), dimension(this%n) :: x
+    real(kind=rp), pointer :: x(:)
+    integer :: ind
+
+    ! Request temporary scratch space for x on the host only
+    nullify(x)
+    call this%scratch%request(x, ind, this%n, .false.)
 
     associate(p0j => this%p0j%x, q0j => this%q0j%x, &
          low => this%low%x, upp => this%upp%x, &
@@ -1380,6 +1385,9 @@ contains
     this%xold2%x = this%xold1%x
     this%xold1%x = designx
     designx = x
+
+    call this%scratch%relinquish(ind)
+    nullify(x)
   end subroutine mma_subsolve_unconstrained_cpu
 
 end submodule mma_cpu
