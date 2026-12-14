@@ -74,11 +74,9 @@ contains
           w%x(idx(1), idx(2), idx(3), idx(4)) = 0.0_rp
        end do
 
-       if (NEKO_BCKND_DEVICE .eq. 1) then
-          call device_memcpy(u%x, u%x_d, u%size(), HOST_TO_DEVICE, sync=.false.)
-          call device_memcpy(v%x, v%x_d, v%size(), HOST_TO_DEVICE, sync=.false.)
-          call device_memcpy(w%x, w%x_d, w%size(), HOST_TO_DEVICE, sync=.false.)
-       end if
+       call u%copy_from(HOST_TO_DEVICE, sync = .false.)
+       call v%copy_from(HOST_TO_DEVICE, sync = .false.)
+       call w%copy_from(HOST_TO_DEVICE, sync = .false.)
 
     else
        s => fields%get("s")
@@ -90,9 +88,7 @@ contains
           s%x(idx(1), idx(2), idx(3), idx(4)) = &
                L / (1.0_rp + exp(-k*(z - z_0)))
        end do
-       if (NEKO_BCKND_DEVICE .eq. 1) then
-          call device_memcpy(s%x, s%x_d, s%size(), HOST_TO_DEVICE, sync=.false.)
-       end if
+       call s%copy_from(HOST_TO_DEVICE, sync = .false.)
     end if
   end subroutine user_bc
 
@@ -108,9 +104,7 @@ contains
     s => fields%get("s")
     s%x = L / (1.0_rp + exp(-k*(s%dof%z%x - z_0)))
 
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(s%x, s%x_d, s%size(), HOST_TO_DEVICE, sync=.false.)
-    end if
+    call s%copy_from(HOST_TO_DEVICE, sync = .false.)
 
 
   end subroutine scalar_ic

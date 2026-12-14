@@ -160,8 +160,10 @@ module design
   !> Factory function for the design object.
   !! @details
   !! This function is used to create a new design object based on the provided
-  !! JSON file. The simulation object is also provided to allow for any
-  !! additional setup.
+  !! JSON file. The type is given by the entry's `type`, either built-in or
+  !! registered with `register_design`. The design is initialised with
+  !! `init_from_json_sim` when a simulation is given and with
+  !! `init_from_json` otherwise.
   !!
   !! @param object The design object.
   !! @param parameters The JSON file.
@@ -173,6 +175,44 @@ module design
        type(simulation_t), intent(inout), optional :: simulation
      end subroutine design_factory
   end interface design_factory
+
+  !> Allocator
+  !! Allocates a design of the type with the given name, looking first among
+  !! the built-in types and then among the registered ones.
+  !! @param object The design to be allocated.
+  !! @param type_name The name of the type to allocate.
+  interface design_allocator
+     module subroutine design_allocator(object, type_name)
+       class(design_t), allocatable, intent(inout) :: object
+       character(len=*), intent(in) :: type_name
+     end subroutine design_allocator
+  end interface design_allocator
+
+  ! ========================================================================== !
+  ! Machinery for injecting user-defined types
+
+  !> Interface for a design allocator.
+  !! Implemented in user code, it should allocate `object` to the custom
+  !! design type.
+  !! @param object The design to be allocated.
+  abstract interface
+     subroutine design_allocate(object)
+       import design_t
+       class(design_t), allocatable, intent(inout) :: object
+     end subroutine design_allocate
+  end interface
+
+  !> Register a custom design type.
+  !! Called in user code, before the design is created, to make a custom
+  !! design available to the case file under a type name.
+  !! @param type_name The name of the type, as given in the case file.
+  !! @param allocator The allocator for the custom type.
+  interface register_design
+     module subroutine register_design(type_name, allocator)
+       character(len=*), intent(in) :: type_name
+       procedure(design_allocate), pointer, intent(in) :: allocator
+     end subroutine register_design
+  end interface register_design
 
   ! ========================================================================== !
   ! Public interface for the deferred methods
@@ -236,6 +276,7 @@ module design
   end interface
 
   public :: design_t, design_factory
+  public :: design_allocator, register_design, design_allocate
 
 contains
 

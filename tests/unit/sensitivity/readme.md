@@ -236,7 +236,7 @@ The test is done through a few common files:
   count, Neko version, linear-solver tolerance, steady-state tolerance,
   polynomial order or perturbation sweep changes.
 - `CMakeLists.txt`: Defines the build process and, via the `test_list`
-  variable, registers one CTest per case file.
+  variable, registers one CTest per case file. Each runs on one rank.
 
 ## Configuring the check {#fd_sensitivity_test_configuring}
 

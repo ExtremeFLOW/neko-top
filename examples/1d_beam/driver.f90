@@ -7,35 +7,20 @@ program usrneko
   use utils, only: neko_error
   use json_utils_ext, only: json_read_file
 
-  use mpi_f08, only: MPI_Init, MPI_Wtime, MPI_COMM_WORLD, MPI_Barrier
-  use constraint, only: constraint_t
-  use objective, only: objective_t
+  use mpi_f08, only: MPI_Wtime, MPI_COMM_WORLD, MPI_Barrier
 
-
-  use example_problem_1d_beam, only: deflection_con, beamweight_obj, stress_con
+  use example_problem_1d_beam, only: example_problem_1d_beam_register_types
 
   use design_3dto1d , only: design_3dto1d_t
-  use neko, only: neko_init, neko_finalize, neko_solve
+  use neko, only: neko_init, neko_finalize
   use case, only: case_t
   use field, only: field_t
   use num_types, only: rp, dp
   use vector, only: vector_t
-  use matrix, only: matrix_t
 
   use comm, only: pe_rank, neko_comm
-  use device, only: device_memcpy
 
   implicit none
-
-  ! ========================================================================== !
-  ! Set up distributed stress constraints
-
-  ! number of elements with stress constraints
-  integer :: num_constraints = 10
-
-  ! number of beam sections to distribute the constraint
-  integer :: num_constraint_partitions = 10
-  ! ========================================================================== !
 
   ! JSON related arguments
   integer :: argc
@@ -54,21 +39,13 @@ program usrneko
 
   !> The problem type
   type(problem_t) :: prob
-  class(constraint_t), allocatable :: deflection
-  class(objective_t), allocatable :: beamweight
-  class(constraint_t), allocatable :: tmp_constraint
 
   !> The optimizer (in this case mma)
   class(optimizer_t), allocatable :: opt
 
-  integer :: nloc, i
+  integer :: nloc
   type(vector_t) :: initdesign
   real(kind=dp) :: t_start, t_end
-
-  !> Stress constraints
-  character(len=20) :: index_str
-  integer, allocatable :: stress_global_indices(:)
-  real(rp), allocatable :: stress_sigma_max(:)
 
   !> For getting objectives and constraints values though getters in problem_t
   type(vector_t) :: all_objectives, constraint_value
@@ -104,74 +81,20 @@ program usrneko
   ! -------------------------------------------------------------------------- !
   ! Construct the problem
 
+  ! Make the beam objective and constraints known to the factories, so that
+  ! the problem creates them from optimization.objectives and
+  ! optimization.constraints in the case file.
+  call example_problem_1d_beam_register_types()
+
   ! initialize the problem
   call prob%init(parameters, des)
 
-  allocate(beamweight_obj::beamweight)
-  allocate(deflection_con::deflection)
-
-  select type(beamweight)
-  type is (beamweight_obj)
-     call beamweight%beamweight_obj_init( 1.0_rp, des)
-  class default
-     call neko_error("beamweight is not beamweight_obj!")
-  end select
-
-  select type(deflection)
-  type is (deflection_con)
-     call deflection%deflection_con_init(des)
-  class default
-     call neko_error("deflection is not deflection_con!")
-  end select
-  call prob%add_constraint(deflection)
-
-  if (num_constraint_partitions .gt. num_constraints) then
-     num_constraint_partitions = num_constraints
-  end if
-  if (num_constraints .gt. 0) then
-     allocate(stress_global_indices(num_constraints))
-     allocate(stress_sigma_max(num_constraints))
-     ! Add constraints on global indices
-     call fill_constraint_indices(stress_global_indices, num_constraints, &
-          num_constraint_partitions, des%size_global())
-
-     stress_sigma_max = 250e6_rp ! Same max stress for all
-
-     ! Add each constraint to the problem
-     do i = 1, size(stress_global_indices)
-        allocate(stress_con::tmp_constraint)
-        write(index_str, '(I0)') i
-
-        select type(c => tmp_constraint)
-        type is (stress_con)
-           call c%init_stress_con("stress_con_" // trim(index_str), des, &
-                stress_global_indices(i), stress_sigma_max(i))
-        class default
-           call neko_error("tmp_constraint is not stress_con!")
-        end select
-
-        call prob%add_constraint(tmp_constraint)
-
-        if (allocated(tmp_constraint)) then
-           deallocate(tmp_constraint)
-        end if
-     end do
-  end if
-
-  ! Add objectives to the problem
-  call prob%add_objective(beamweight)
-
   call MPI_Barrier(neko_comm, ierr)
   ! -------------------------------------------------------------------------- !
-  ! Perform finite difference validation
-  ! update obj and cons and sensitivities for the init design
-  !   call deflection%update_value(des)
-  !   call beamweight%update_value(des)
-  !   call deflection%update_sensitivity(des)
-  !   call beamweight%update_sensitivity(des)
+  ! Perform finite difference validation of the tip deflection
   !   if (pe_rank == 0) then
   !      print *, "Performing finite difference validation..."
-  !   endif
+  !   end if
   !   call finite_difference_validation(des, 1, 1.0e-6_rp)
 
   call prob%update_objectives(des)
@@ -216,8 +139,6 @@ program usrneko
   call des%free()
 
   if (allocated(opt)) deallocate(opt)
-  if (allocated(beamweight)) deallocate(beamweight)
-  if (allocated(deflection)) deallocate(deflection)
   call all_objectives%free()
   call constraint_value%free()
   call initdesign%free()
@@ -269,7 +190,7 @@ subroutine finite_difference_validation(des, k_test, delta)
   call des%get_values(designvec)
   if (k_test >= 1 .and. k_test <= n) then
      designvec%x(k_test) = designvec%x(k_test) + delta
-  endif
+  end if
   call pert_design%update_design(designvec)
 
 
@@ -287,7 +208,7 @@ subroutine finite_difference_validation(des, k_test, delta)
      rel_error = error / abs(analytical_derivative)
   else
      rel_error = error
-  endif
+  end if
 
   ! Output results
   if (pe_rank == 0) then
@@ -303,64 +224,8 @@ subroutine finite_difference_validation(des, k_test, delta)
      print *, "Absolute error:           ", error
      print *, "Relative error:           ", rel_error
      print *, "=============================================="
-  endif
+  end if
 
   deallocate(sensitivities)
   call obj%free()
 end subroutine finite_difference_validation
-
-subroutine fill_constraint_indices(stress_global_indices, num_constraints, &
-     num_constraint_partitions, design_size)
-  implicit none
-
-  integer, intent(in) :: num_constraints, num_constraint_partitions, design_size
-  integer, intent(out) :: stress_global_indices(num_constraints)
-
-  integer :: base_size, remainder_size
-  integer :: constraints_per_partition, remainder_constraints
-  integer :: i, j, idx, partition_start, partition_end
-  integer :: partition_constraints, partition_size
-  integer :: cum_start
-
-  ! --- partitioning of constraints ---
-  constraints_per_partition = num_constraints / num_constraint_partitions
-  remainder_constraints = mod(num_constraints, num_constraint_partitions)
-
-  ! --- partitioning of design variables ---
-  base_size = design_size / num_constraint_partitions
-  remainder_size = mod(design_size, num_constraint_partitions)
-
-  idx = 1
-  cum_start = 1
-
-  do i = 1, num_constraint_partitions
-     ! how many constraints in this partition
-     if (i <= remainder_constraints) then
-        partition_constraints = constraints_per_partition + 1
-     else
-        partition_constraints = constraints_per_partition
-     endif
-
-     ! how many design variables in this partition
-     if (i <= remainder_size) then
-        partition_size = base_size + 1
-     else
-        partition_size = base_size
-     endif
-
-     partition_start = cum_start
-     partition_end = partition_start + partition_size - 1
-
-     ! pick consecutive indices in this partition
-     do j = 1, partition_constraints
-        if (idx > num_constraints) exit
-        stress_global_indices(idx) = min(partition_start + (j-1), partition_end)
-        idx = idx + 1
-     end do
-
-     cum_start = partition_end + 1
-  end do
-
-end subroutine fill_constraint_indices
-
-

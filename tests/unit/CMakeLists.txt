@@ -13,13 +13,16 @@
 # ".pf" file, which contains the test code and any necessary setup. The tests
 # are compiled and linked against the Neko-TOP library and the MPI library.
 #
-# New tests should be added to the `PFUNIT_TEST_SOURCES` list below. Each
-# test is then added to the CMake project using the `add_pfunit_ctest`
-# command, which creates a CTest target for the test. The tests are organized
-# into a "Tests/Unit" folder in the CMake project for better organization.
-# The tests in that list run with two ranks on CPU and one on a device. A test
-# whose point is the interaction between ranks is registered on its own below
-# instead, with two ranks on every backend.
+# A new test is registered in the CMakeLists.txt of the folder that holds its
+# ".pf" file, with the `add_pfunit_ctest` command, which creates a CTest target
+# for the test; copy a neighbouring registration there. A new folder also needs
+# an `add_subdirectory` line below. The tests are organized into a "Tests/Unit"
+# folder in the CMake project for better organization.
+#
+# The `PFUNIT_TEST_SOURCES` list below is a shared list whose tests run with
+# two ranks on CPU and one on a device. It is set empty here and no
+# CMakeLists.txt adds to it, so it registers no tests. The few tests registered
+# directly in this file follow it, each with its own rank count.
 #
 # In addition to the simple unit tests using PFUnit, this file also includes
 # the subdirectory for sensitivity tests and other more complex tests.
@@ -50,6 +53,7 @@ add_subdirectory(mapping)
 add_subdirectory(adjoint)
 add_subdirectory(fd_criterion)
 add_subdirectory(fd_directions)
+add_subdirectory(fd_argmax_probe)
 add_subdirectory(mma)
 add_subdirectory(constraints)
 add_subdirectory(design)
@@ -216,3 +220,29 @@ set_tests_properties(problem-sample_time PROPERTIES
     TIMEOUT 120
 )
 add_dependencies(Unit problem-sample_time)
+
+# problem-functional_registry: the registration of user-defined objectives
+# and constraints, and their creation by the factories. Nothing in it depends
+# on the number of ranks.
+add_pfunit_ctest(problem-functional_registry
+    TEST_SOURCES problem/functional_registry.pf
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(problem-functional_registry PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+set_target_properties(problem-functional_registry PROPERTIES
+    FOLDER "Tests/Unit"
+)
+set_tests_properties(problem-functional_registry PROPERTIES
+    LABELS "unit"
+    ENVIRONMENT
+    "NEKO_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/problem-functional_registry.log"
+    TIMEOUT 120
+)
+add_dependencies(Unit problem-functional_registry)

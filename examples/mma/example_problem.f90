@@ -33,8 +33,7 @@
 module example_problem_mma
   use num_types, only: rp
 
-  use objective, only: objective_t
-  use constraint, only: constraint_t
+  use objective, only: objective_t, objective_allocate, register_objective
 
   use design, only: design_t
   use json_module, only: json_file
@@ -48,6 +47,8 @@ module example_problem_mma
 
   implicit none
   private
+
+  public :: example_problem_mma_register_types
 
   type, public, extends(objective_t) :: mma_obj
 
@@ -70,6 +71,25 @@ module example_problem_mma
   end type mma_obj
 
 contains
+
+  ! ========================================================================== !
+  ! Registration of the objective with the objective factory
+
+  !> Register the objective, so that the case file can list it under
+  !! `optimization.objectives`. Call it before the problem is initialised.
+  subroutine example_problem_mma_register_types()
+    procedure(objective_allocate), pointer :: allocator
+
+    allocator => mma_obj_allocate
+    call register_objective("mma_obj", allocator)
+  end subroutine example_problem_mma_register_types
+
+  !> Allocate an objective as an `mma_obj`.
+  !! @param object The objective to allocate.
+  subroutine mma_obj_allocate(object)
+    class(objective_t), allocatable, intent(inout) :: object
+    allocate(mma_obj::object)
+  end subroutine mma_obj_allocate
 
   ! ========================================================================== !
   ! Methods for the Objective Function
