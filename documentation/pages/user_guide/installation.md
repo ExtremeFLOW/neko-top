@@ -33,6 +33,9 @@ Neko library and the Neko-TOP library. The system dependencies are:
 8. A BLAS/LAPACK library
 9. Autotools
 10. PKG-Config
+11. rsync (used by `run.sh`)
+12. Python 3 (used by the `prepare.sh` mesh scripts of some examples and
+    tests)
 
 ### External libraries {#installation-external}
 
@@ -100,6 +103,11 @@ configured. An already-configured Neko tree (an existing `$NEKO_DIR/Makefile`)
 is reused as-is with its existing flags; pass `--clean-neko` to reconfigure it
 with new ones. Note that `--clean-neko` also wipes Neko-TOP's own `build/`
 directory.
+
+By default every build step of `setup.sh` (Neko-TOP, Neko and any dependency
+it builds) runs with as many parallel jobs as the build tool chooses, which can
+exhaust the memory of a small machine. `-j N` (or `--jobs N`) limits each of
+them to `N` jobs, for example `./setup.sh -t -j 4`.
 
 These can be defined either on the command line by the user or in a
 `prepare.env` file which is loaded by the setup script if it exists in the root

@@ -100,7 +100,7 @@ function run {
         RECOVERABLE_LIST=(
             "Optimizer stopped due to runtime limit"
         )
-        for string in ${RECOVERABLE_LIST[@]}; do
+        for string in "${RECOVERABLE_LIST[@]}"; do
             grep -qm 1 "$string" error.log && RECOVERABLE=true
         done
 

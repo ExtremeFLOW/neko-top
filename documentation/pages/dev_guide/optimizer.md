@@ -142,6 +142,12 @@ pattern described below for a new optimizer's own kernels.
 
 ## Adding a new optimizer {#optimizer-adding}
 
+An optimizer kept in user code, outside `neko-top`, needs only the type of
+the first step below, in the user's own sources: it is registered at run time
+with `register_optimizer` instead of being added to the factory, see
+\ref configuration-solver-custom "Custom optimizers". The steps below add an
+optimizer to `neko-top` itself.
+
 1. Define a type `extends(optimizer_t)` in its own module under
    `sources/optimizer/`, implementing every deferred procedure above (see
    `steepest_descent_optimizer.f90` for a complete, currently-unconstrained
@@ -149,9 +155,9 @@ pattern described below for a new optimizer's own kernels.
 2. Register it in the factory submodule,
    `sources/optimizer/optimizer_factory.f90`: add its case-file type string
    to the `KNOWN_TYPES` array (used in the error message when `type` is
-   unrecognized) and add a matching `case` branch in `optimizer_factory` that
-   allocates the new type before the shared `call
-   object%init_from_json(...)`.
+   unrecognised) and add a matching `case` branch in `optimizer_allocator`
+   that allocates the new type. `optimizer_factory` then calls its
+   `init_from_json`.
 3. Add its sources to `sources/optimizer/CMakeLists.txt`. Any CUDA/HIP
    sources and their include directories go behind `if(DEVICE_TYPE STREQUAL
    "CUDA")` / `elseif(DEVICE_TYPE STREQUAL "HIP")` guards, as the steepest

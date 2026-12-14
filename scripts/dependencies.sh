@@ -64,7 +64,7 @@ function find_json_fortran() {
             -DUSE_GNU_INSTALL_CONVENTION=ON \
             -DSKIP_DOC_GEN=ON
 
-        cmake --build $JSON_FORTRAN_DIR/build --parallel
+        cmake --build $JSON_FORTRAN_DIR/build --parallel $BUILD_JOBS
         cmake --install $JSON_FORTRAN_DIR/build
         rm -fr $JSON_FORTRAN_DIR/build
     fi
@@ -265,7 +265,7 @@ function find_hdf5() {
             -DCMAKE_Fortran_COMPILER=$MPIFC -DHDF5_ENABLE_PARALLEL=ON \
             -DHDF5_BUILD_FORTRAN=ON -DHDF5_ENABLE_SZIP_SUPPORT:BOOL=OFF \
             -DHDF5_BUILD_TOOLS:BOOL=ON -DHDF5_BUILD_HL_LIB=OFF
-        cmake --build $HDF5_ROOT/build/ --config Release --parallel
+        cmake --build $HDF5_ROOT/build/ --config Release --parallel $BUILD_JOBS
         cmake --install $HDF5_ROOT/build/ --config Release
         rm -fr $HDF5_ROOT/build
     fi
@@ -321,12 +321,12 @@ function find_parmetis() {
         # Compile the bundled metis library
         cd metis
         make config prefix=${PARMETIS_DIR}
-        make -j && make install
+        make -j $BUILD_JOBS && make install
         cd ../
 
         # Compile parmetis
         make config prefix=${PARMETIS_DIR}
-        make -j && make install
+        make -j $BUILD_JOBS && make install
         cd ../
         rm -rf parmetis-4.0.3 parmetis-4.0.3.tar.gz
         CMAKE_GENERATOR=$CMAKE_GENERATOR_OLD
@@ -436,7 +436,7 @@ function find_neko() {
             fi
         elif [ "$DEVICE_TYPE" != "CPU" ]; then
             printf "Device type not recognized: $DEVICE_TYPE\n"
-            printf "\tValid options are: CUDA, HIP or NONE\n"
+            printf "\tValid options are: CPU, CUDA or HIP\n"
             printf "\tPlease submit an issue if you would like to see"
             printf " additional options.\n"
             exit 1
@@ -479,8 +479,8 @@ function find_neko() {
             echo "Building and installing Neko, see logs for output"
             rm -f build.log check.log install.log
             [ "$NEKO_CLEAN" == true ] && make clean >> build.log
-            make -j >> build.log
-            [ "$NEKO_TEST" == true ] && make check -j >> check.log
+            make -j $BUILD_JOBS >> build.log
+            [ "$NEKO_TEST" == true ] && make check -j $BUILD_JOBS >> check.log
             make install >> install.log
         fi
 
