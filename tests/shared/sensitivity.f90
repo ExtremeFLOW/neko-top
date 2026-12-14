@@ -862,36 +862,6 @@ contains
 
   end subroutine fd_lowercase
 
-  !> Copy a vector's device buffer back to the host, if there is one.
-  !!
-  !! Every reduction and loop in this module works on the host array, so a
-  !! device build has to synchronise first.
-  !!
-  !! @param vec The vector to synchronise.
-  subroutine fd_sync_to_host(vec)
-    type(vector_t), intent(inout) :: vec
-
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(vec%x, vec%x_d, vec%size(), DEVICE_TO_HOST, .true.)
-    end if
-
-  end subroutine fd_sync_to_host
-
-  !> Copy a vector's host values to its device buffer, if there is one.
-  !!
-  !! Gather-scatter works on the device buffer in a device build, so values
-  !! set on the host have to be pushed there first.
-  !!
-  !! @param vec The vector to synchronise.
-  subroutine fd_sync_to_device(vec)
-    type(vector_t), intent(inout) :: vec
-
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(vec%x, vec%x_d, vec%size(), HOST_TO_DEVICE, .true.)
-    end if
-
-  end subroutine fd_sync_to_device
-
   !> Count the blank-separated tokens in a string.
   !! @param string The string to inspect.
   !! @return The number of tokens found.
@@ -1210,7 +1180,7 @@ contains
     if (present(name_suffix)) suffix = name_suffix
 
     n = des%size()
-    call fd_sync_to_host(target_sensitivities)
+    call target_sensitivities%copy_from(DEVICE_TO_HOST, sync = .true.)
     call fd_require_sensitivity(target_sensitivities)
     eps_sens = fd_sensitivity_scale(target_sensitivities, n)
 
@@ -1227,9 +1197,9 @@ contains
     ! entry -- it is what `maxloc` returns on a zero-size local design, and
     ! `direction(0)` is a write past the start of the array.
     if (i .gt. 0) direction%x(i) = 1.0_rp
-    call fd_sync_to_device(direction)
+    call direction%copy_from(HOST_TO_DEVICE, sync = .true.)
     call gs_h%op(direction%x, n, GS_OP_ADD)
-    call fd_sync_to_host(direction)
+    call direction%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     ! The target is the derivative summed over every copy of the dof, which is
     ! what moving all the copies together responds to -- see `fd_project`.
@@ -1330,7 +1300,7 @@ contains
        call neko_error('compute_sensitivity_directional: the sensitivity ' // &
             'vector is shorter than the design')
     end if
-    call fd_sync_to_host(target_sensitivities)
+    call target_sensitivities%copy_from(DEVICE_TO_HOST, sync = .true.)
     eps_sens = fd_sensitivity_scale(target_sensitivities, n)
 
     ! `vector_t`s, not plain arrays: in a device build the gather-scatter
@@ -1347,9 +1317,9 @@ contains
     do j = 1, n
        direction%x(j) = target_sensitivities%x(j)
     end do
-    call fd_sync_to_device(direction)
+    call direction%copy_from(HOST_TO_DEVICE, sync = .true.)
     call gs_h%op(direction%x, n, GS_OP_ADD)
-    call fd_sync_to_host(direction)
+    call direction%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     ! Number of copies of each dof, built the way Neko builds multiplicity, so
     ! that the norm below counts each design variable exactly once instead of
@@ -1357,9 +1327,9 @@ contains
     do j = 1, n
        copies%x(j) = 1.0_rp
     end do
-    call fd_sync_to_device(copies)
+    call copies%copy_from(HOST_TO_DEVICE, sync = .true.)
     call gs_h%op(copies%x, n, GS_OP_ADD)
-    call fd_sync_to_host(copies)
+    call copies%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     work_arr(1) = 0.0_rp
     do j = 1, n
