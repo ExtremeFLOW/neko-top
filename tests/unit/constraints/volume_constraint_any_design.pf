@@ -27,6 +27,8 @@
 !   5. A mapping with a design without a mass matrix is one error through
 !      the constraint factory, the only way to give a mapping, and so are a
 !      mask and a mapping together.
+!      In tests 4 and 5 the design has one value per fluid node, so that only
+!      the missing mass matrix makes the configuration wrong.
 !   6. A mask or a mapping with a design that has a mass matrix but not one
 !      value per fluid node is one error, from components and through the
 !      constraint factory, and so are a mask and a mapping together.
@@ -468,7 +470,8 @@ contains
 
     n_errors = 0
     throw_error => count_error
-    call make_test_design(des, sim, .false.)
+    call make_test_design(des, sim, .false., &
+         sim%neko_case%fluid%c_Xh%dof%size())
     @assertEqual(0, uniform(n_errors), "errors creating the design")
 
     call con%init_from_components(des, sim, "volume", &
@@ -513,7 +516,8 @@ contains
 
     n_errors = 0
     throw_error => count_error
-    call make_test_design(des, sim, .false.)
+    call make_test_design(des, sim, .false., &
+         sim%neko_case%fluid%c_Xh%dof%size())
     @assertEqual(0, uniform(n_errors), "errors creating the design")
 
     call constraint_parameters%initialize()
