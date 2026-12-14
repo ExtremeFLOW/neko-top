@@ -1,50 +1,54 @@
 # Check that an installed Neko-TOP can be used from a project of its own, and
-# that the installed_rugby_ball example reproduces the rugby_ball example.
+# that the user_volume constraint of examples/borrvall-petersson_validation,
+# injected by that project, reproduces the built-in volume constraint.
 #
-#   cmake -DBUILD_DIR=<dir> -DSOURCE_DIR=<dir> -DEXAMPLE_DIR=<dir> \
-#         -DWORK_DIR=<dir> -DREFERENCE_EXE=<file> -DNEKO_PREFIX=<dir> \
+#   cmake -DBUILD_DIR=<dir> -DEXAMPLE_DIR=<dir> -DCASE=<name> \
+#         -DWORK_DIR=<dir> -DIN_TREE_EXE=<file> -DNEKO_PREFIX=<dir> \
 #         -DGENERATOR=<generator> -DFORTRAN_COMPILER=<compiler> \
 #         -DMPIEXEC=<launcher> -DNUMPROC_FLAG=<flag> [-DPREFLAGS=<flags>] \
 #         -DRANKS=<n> -DITERATIONS=<n> -P check_installed_example.cmake
 #
 # BUILD_DIR         The build directory of Neko-TOP, which is installed.
-# SOURCE_DIR        The source directory of Neko-TOP.
-# EXAMPLE_DIR       The source directory of the installed example.
+# EXAMPLE_DIR       The source directory of the example.
+# CASE              The case of the example to run, without `.case`.
 # WORK_DIR          The directory holding the install prefix, the build of
 #                   the example and the runs, all recreated on every run.
-# REFERENCE_EXE     The executable of examples/rugby_ball, built in-tree
-#                   with the tests.
+# IN_TREE_EXE       The executable of the example built in-tree, with the
+#                   tests.
 # NEKO_PREFIX       The Neko install, whose genmeshbox makes the mesh.
-# ITERATIONS        The number of optimisation iterations of both runs.
+# ITERATIONS        The number of optimisation iterations of the runs.
 #
 # The steps:
-# 1. The case files of the two examples must be equal but for their
-#    constraints, and their prepare.sh scripts identical.
+# 1. Two copies of the case are made, shortened alike (see read_case). The
+#    case must have one constraint, of the built-in type `volume`; the
+#    second copy has the type `user_volume` in its place and must not
+#    differ from the first in anything else.
 # 2. Neko-TOP is installed, and the example configured against it with
 #    PKG_CONFIG_PATH unset and only the install prefix in
 #    CMAKE_PREFIX_PATH, so that the package configuration must find Neko and
 #    JSON-Fortran, and built.
-# 3. Both examples run on the mesh of prepare.sh, the example with its
-#    user_volume constraint, the reference with the built-in volume one.
-# 4. The output of the two runs must be identical, see compare_runs.cmake.
+# 3. Three runs on the mesh of prepare.sh: the installed build with each
+#    copy, and the in-tree build with the first.
+# 4. The run with user_volume must reproduce the one with volume, see
+#    compare_runs.cmake, and the in-tree run must write the same files as
+#    the installed one, byte for byte.
 
-foreach(var BUILD_DIR SOURCE_DIR EXAMPLE_DIR WORK_DIR REFERENCE_EXE
-        NEKO_PREFIX GENERATOR FORTRAN_COMPILER MPIEXEC
-        NUMPROC_FLAG RANKS ITERATIONS)
+foreach(var BUILD_DIR EXAMPLE_DIR CASE WORK_DIR IN_TREE_EXE NEKO_PREFIX
+        GENERATOR FORTRAN_COMPILER MPIEXEC NUMPROC_FLAG RANKS ITERATIONS)
     if (NOT DEFINED ${var})
         message(FATAL_ERROR "${var} is not set")
     endif()
 endforeach()
 
-set(reference_dir ${SOURCE_DIR}/examples/rugby_ball)
 set(prefix ${WORK_DIR}/prefix)
 set(example_build ${WORK_DIR}/build)
-set(run_example ${WORK_DIR}/run_example)
-set(run_reference ${WORK_DIR}/run_reference)
+set(run_builtin ${WORK_DIR}/run_builtin)
+set(run_user ${WORK_DIR}/run_user)
+set(run_in_tree ${WORK_DIR}/run_in_tree)
 
-file(REMOVE_RECURSE ${prefix} ${example_build} ${run_example}
-    ${run_reference})
-file(MAKE_DIRECTORY ${run_example} ${run_reference})
+file(REMOVE_RECURSE ${prefix} ${example_build} ${run_builtin} ${run_user}
+    ${run_in_tree})
+file(MAKE_DIRECTORY ${run_builtin} ${run_user} ${run_in_tree})
 
 # Run a step in `dir`, and stop with its output if it fails.
 function(run_step name dir)
@@ -64,33 +68,45 @@ function(run_step name dir)
     endif()
 endfunction()
 
-# Read a case file, with the given number of iterations.
+# Read a case file, shortened to the given number of iterations. The
+# forward and adjoint solves stop at t = 0.01 rather than 0.105, which makes
+# a run about five times cheaper. The volume limit is lowered from
+# (1 - 0.8) / 0.81 to 0.246, so that the design is still feasible after a
+# few iterations, as the optimiser requires at the end of a run; the
+# constraint stays close to active.
 function(read_case file iterations case_var)
     file(READ ${file} case_json)
     string(JSON case_json SET "${case_json}"
         optimization solver max_iterations ${iterations})
+    string(JSON case_json SET "${case_json}" case time end_time 0.01)
+    string(JSON case_json SET "${case_json}"
+        optimization constraints 0 limit 0.246)
     set(${case_var} "${case_json}" PARENT_SCOPE)
 endfunction()
 
 # ............................................................................ #
-# 1. The examples agree
+# 1. The two copies of the case
 
-read_case(${EXAMPLE_DIR}/rugby_ball.case ${ITERATIONS} example_case)
-read_case(${reference_dir}/rugby_ball.case ${ITERATIONS} reference_case)
-string(JSON example_rest REMOVE "${example_case}" optimization constraints)
-string(JSON reference_rest REMOVE "${reference_case}"
-    optimization constraints)
-string(JSON equal EQUAL "${example_rest}" "${reference_rest}")
-if (NOT equal)
-    message(FATAL_ERROR "FAIL: the case files of ${EXAMPLE_DIR} and "
-        "${reference_dir} differ in more than their constraints")
+read_case(${EXAMPLE_DIR}/${CASE}.case ${ITERATIONS} builtin_case)
+string(JSON n_constraints LENGTH "${builtin_case}" optimization constraints)
+string(JSON builtin_type GET "${builtin_case}"
+    optimization constraints 0 type)
+if (NOT n_constraints EQUAL 1 OR NOT builtin_type STREQUAL "volume")
+    message(FATAL_ERROR "FAIL: ${CASE}.case must have one constraint, of "
+        "type volume")
 endif()
-execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files
-    ${EXAMPLE_DIR}/prepare.sh ${reference_dir}/prepare.sh
-    RESULT_VARIABLE differ)
-if (differ)
-    message(FATAL_ERROR "FAIL: the prepare.sh of ${EXAMPLE_DIR} and "
-        "${reference_dir} differ")
+string(JSON user_case SET "${builtin_case}"
+    optimization constraints 0 type "\"user_volume\"")
+
+string(JSON user_type GET "${user_case}" optimization constraints 0 type)
+string(JSON builtin_rest REMOVE "${builtin_case}"
+    optimization constraints 0 type)
+string(JSON user_rest REMOVE "${user_case}" optimization constraints 0 type)
+string(JSON equal EQUAL "${builtin_rest}" "${user_rest}")
+if (NOT user_type STREQUAL "user_volume" OR NOT equal)
+    message(FATAL_ERROR "FAIL: the copy of ${CASE}.case with the "
+        "user_volume constraint differs from the case in more than the "
+        "type of that constraint")
 endif()
 
 # ............................................................................ #
@@ -107,29 +123,64 @@ run_step(configure ${WORK_DIR}
 
 run_step(build ${WORK_DIR} ${CMAKE_COMMAND} --build ${example_build})
 
-if (NOT EXISTS ${REFERENCE_EXE})
-    message(FATAL_ERROR "FAIL: ${REFERENCE_EXE} does not exist, build the "
+if (NOT EXISTS ${IN_TREE_EXE})
+    message(FATAL_ERROR "FAIL: ${IN_TREE_EXE} does not exist, build the "
         "tests first")
 endif()
 
 # ............................................................................ #
-# 3. Run both
+# 3. Run
 
-foreach(run example reference)
-    file(WRITE ${run_${run}}/rugby_ball.case "${${run}_case}")
+foreach(run builtin user in_tree)
+    if (run STREQUAL "user")
+        file(WRITE ${run_${run}}/${CASE}.case "${user_case}")
+    else()
+        file(WRITE ${run_${run}}/${CASE}.case "${builtin_case}")
+    endif()
     run_step(prepare_${run} ${run_${run}}
         ${CMAKE_COMMAND} -E env NEKO_DIR=${NEKO_PREFIX}
         bash ${EXAMPLE_DIR}/prepare.sh)
 endforeach()
 
-run_step(run_example ${run_example}
+run_step(run_builtin ${run_builtin}
     ${MPIEXEC} ${PREFLAGS} ${NUMPROC_FLAG} ${RANKS}
-    ${example_build}/neko rugby_ball.case)
-run_step(run_reference ${run_reference}
+    ${example_build}/neko ${CASE}.case)
+run_step(run_user ${run_user}
     ${MPIEXEC} ${PREFLAGS} ${NUMPROC_FLAG} ${RANKS}
-    ${REFERENCE_EXE} rugby_ball.case)
+    ${example_build}/neko ${CASE}.case)
+run_step(run_in_tree ${run_in_tree}
+    ${MPIEXEC} ${PREFLAGS} ${NUMPROC_FLAG} ${RANKS}
+    ${IN_TREE_EXE} ${CASE}.case)
 
 # ............................................................................ #
 # 4. Compare
 
+# The in-tree build against the installed one
+file(GLOB in_tree_files RELATIVE ${run_in_tree}
+    ${run_in_tree}/*.f[0-9][0-9][0-9][0-9][0-9]
+    ${run_in_tree}/*.csv)
+file(GLOB installed_files RELATIVE ${run_builtin}
+    ${run_builtin}/*.f[0-9][0-9][0-9][0-9][0-9]
+    ${run_builtin}/*.csv)
+list(LENGTH in_tree_files n_in_tree)
+if (n_in_tree EQUAL 0)
+    message(FATAL_ERROR "FAIL: the in-tree run wrote no files")
+endif()
+if (NOT in_tree_files STREQUAL installed_files)
+    message(FATAL_ERROR "FAIL: the in-tree build wrote the files "
+        "${in_tree_files}, the installed build ${installed_files}")
+endif()
+foreach(file IN LISTS in_tree_files)
+    execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files
+        ${run_in_tree}/${file} ${run_builtin}/${file}
+        RESULT_VARIABLE differ)
+    if (differ)
+        message(FATAL_ERROR "FAIL: ${file} of the in-tree build differs "
+            "from that of the installed build")
+    endif()
+endforeach()
+message(STATUS "PASS: ${n_in_tree} files of the in-tree and the installed "
+    "build identical")
+
+# The user constraint against the built-in one
 include(${CMAKE_CURRENT_LIST_DIR}/compare_runs.cmake)

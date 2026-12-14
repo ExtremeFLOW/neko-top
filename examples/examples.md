@@ -2,7 +2,6 @@
 
 1. \subpage easy-E
 2. \subpage rugby-ball
-   - \subpage installed-rugby-ball
 3. \subpage brinkman-parameters
 4. \subpage passive-scalar
 5. \subpage beam

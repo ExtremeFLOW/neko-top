@@ -5,8 +5,8 @@ A case that needs code of its own, such as a custom objective or
 constraint, does not have to live in the Neko-TOP source tree. Neko-TOP can be
 installed, and a CMake project of the user's own then finds it with
 `find_package`, like any other library. The
-[rugby ball with an installed Neko-TOP](@ref installed-rugby-ball) is a
-complete example.
+[Borrvall-Petersson validation](@ref borrvall-petersson-validation) example
+is such a project, with a constraint of its own.
 
 ## Installing Neko-TOP {#external_project-install}
 

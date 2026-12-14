@@ -1,9 +1,10 @@
-!> The user module of the rugby ball example, built against an installed
-!! Neko-TOP with the `topopt-user` driver.
+!> The user module of the Borrvall-Petersson validation example, built
+!! against an installed Neko-TOP with the `topopt-user` driver.
 !!
 !! It defines a volume constraint of its own, `user_volume_t`, and
-!! `user_setup` registers it under the type name `user_volume`, so that the
-!! case file can use it in place of the built-in `volume` constraint.
+!! `user_setup` registers it under the type name `user_volume`, so that a
+!! case file can use it in place of the built-in `volume` constraint. The
+!! cases of the example use the built-in one.
 module user
   use user_intf, only: user_t
   use num_types, only: rp
