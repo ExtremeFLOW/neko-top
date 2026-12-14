@@ -265,11 +265,20 @@ The constraint can be used to enforce either a minimum or maximum volume, i.e.
 \f$ \mathcal{C} > \mathcal{C}_\text{min} \f$ or \f$ \mathcal{C} < \mathcal{C}_\text{max} \f$.
 
 The volume constraint works with any design, built-in or
-[custom](@ref design_types-custom), that holds one value per node of the fluid
-mesh, ordered as the nodes of the fluid, since these values are weighted with
-the mass matrix, masked by the point zone and mapped as a field. The
-`brinkman` design is such a design. A design of any other size stops with an
-error when the constraint is set up.
+[custom](@ref design_types-custom). For a design with a mass matrix, such as
+the `brinkman` design, which has the mass matrix of the fluid mesh, the
+integral above is the sum of the design values weighted with the mass matrix.
+A design without a mass matrix, which is the default for a custom design (see
+[declaring a mass matrix](@ref design_types-custom-mass)), weighs every value
+with 1: for a design of \f$N\f$ values over all ranks,
+
+\f[
+\mathcal{C} = \frac{1}{N}\sum_{i=1}^{N} \rho_i.
+\f]
+
+A mask (`mask_name`) or a `mapping` needs a design with a mass matrix, since
+both act on the nodes of the fluid mesh; with a design without one, either
+stops with an error when the constraint is set up.
 
 \note Currently the volume constraint can only be applied to the unfiltered
 material indicator function, but in the future we aim to allow it to be prescribed

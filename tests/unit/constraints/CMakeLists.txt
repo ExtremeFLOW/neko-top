@@ -4,9 +4,11 @@
 # PDE_filter mapping must drop that mapping when it is freed or re-initialised
 # from components, and then match a constraint that never had one.
 #
-# volume_constraint_any_design: a volume constraint must accept any design
-# with one value per node of the fluid mesh, not only a Brinkman design, and
-# reject a design of any other size. It reuses the case file and mesh of
+# volume_constraint_any_design: a volume constraint must accept any design,
+# not only a Brinkman design: weighted with the mass matrix of a design that
+# has one, and with unit weights for a design of any size that has none, for
+# which a mask or a mapping is an error. Its tests run on two ranks, so the
+# sums over the design must be global. It reuses the case file and mesh of
 # volume_constraint_free in a run directory of its own.
 
 set(CMAKE_FOLDER "Tests/Unit/Constraints")
@@ -111,7 +113,7 @@ add_pfunit_ctest(volume_constraint_any_design
     TEST_SOURCES volume_constraint_any_design.pf
     WORKING_DIRECTORY ${VOLUME_DESIGN_DIR}
     LINK_LIBRARIES Neko-TOP::neko-top
-    MAX_PES 1
+    MAX_PES 2
 )
 
 add_dependencies(volume_constraint_any_design

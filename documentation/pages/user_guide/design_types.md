@@ -171,10 +171,6 @@ error. The constructor reads its parameters from `parameters`, which holds the
 `optimization.design` entry alone, and calls `init_base` with the name of the
 design and its number of design variables on this rank.
 
-A design with one value per node of the fluid mesh on each rank, ordered as
-the nodes of the fluid, can be constrained with the
-[volume constraint](@ref constraint_volume).
-
 Alongside the type, write an allocator, a subroutine with the interface
 `design_allocate` that allocates its argument to the custom type:
 
@@ -184,6 +180,26 @@ subroutine my_design_allocate(object)
   allocate(my_design_t::object)
 end subroutine my_design_allocate
 ```
+
+### Declaring a mass matrix {#design_types-custom-mass}
+
+By default a design has no mass matrix, and quantities summed over the design,
+such as the [volume constraint](@ref constraint_volume), weigh every design
+value with 1. A design whose values are the nodal values of a field on a mesh
+declares the lumped mass matrix of that mesh by overriding two procedures of
+`design_t`:
+
+- `has_mass_matrix(this)`, a logical function, to return `.true.`;
+- `get_mass_matrix(this, mass)`, to fill the `vector_t` `mass`, of the size
+  of the design, with one weight per design value on this rank, in the order
+  of the values. Like `get_values`, it writes the device copy of `mass` on a
+  device backend, and the host copy otherwise.
+
+The volume of a design with a mass matrix is then weighted with it. A mask or
+a mapping of the volume constraint acts on the nodes of the fluid mesh, so it
+needs a design with a mass matrix whose values are ordered as the nodes of the
+fluid. Of the built-in designs only `brinkman` has a mass matrix, the one of
+the fluid mesh.
 
 ### Registering the type {#design_types-custom-register}
 

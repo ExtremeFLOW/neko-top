@@ -1,22 +1,28 @@
-! Verification that `volume_constraint_t` works with any design that holds
-! one value per node of the fluid mesh, and rejects any other.
+! Verification that `volume_constraint_t` works with any design: weighted
+! with the mass matrix of a design that has one, and with unit weights for a
+! design that has none.
 !
-! A test-local design, registered with `register_design`, stores one value
-! per fluid node and is not a `brinkman_design_t`. Four tests:
-!   1. With rho = x^2 on the unit box, the value is limit - 1/3 and the
-!      sensitivity is -1/|Omega| at every node, both as a minimum and as a
-!      maximum constraint. The built-in `simplefield_design_t` gives the same.
-!   2. With a mask, the value is the mass-weighted mean of rho over the
-!      nodes of the point zone, and the change of the value under a
-!      perturbation of the design equals the mass-weighted product of the
-!      sensitivity and the perturbation, since the constraint is linear in
-!      the design.
-!   3. Given the values of a Brinkman design, the constraint of the case file
-!      (mask and PDE_filter mapping) has the same value and sensitivity as
-!      for the Brinkman design itself.
-!   4. A design with a value more than the fluid mesh has nodes is an error,
-!      both from components and through the constraint factory with the
-!      mapping of the case file.
+! A test-local design, registered with `register_design`, either has a given
+! number of values per rank and no mass matrix, or one value per fluid node
+! and the mass matrix of the fluid mesh. It is not a `brinkman_design_t`.
+! Every test runs on two ranks, so the sums over the design must be global.
+! Five tests:
+!   1. Without a mass matrix, 7 values per rank, unrelated to the fluid mesh,
+!      give the volume as the mean of the values over both ranks, and the
+!      sensitivity -1/N, with N = 14 values in total, as a minimum and as a
+!      maximum constraint.
+!   2. Without a mass matrix, the sensitivity equals a finite difference of
+!      the value for every value of the design, on both ranks.
+!   3. With the mass matrix of the fluid mesh, the test design and a Brinkman
+!      design holding the same values give the same value and sensitivity,
+!      both from components, with and without a mask, and with the mask and
+!      the PDE_filter mapping of the case file. The value matches the
+!      mass-weighted mean, and a finite difference of the value equals the
+!      mass times the sensitivity.
+!   4. A mask with a design without a mass matrix is one error, both from
+!      components and through the constraint factory.
+!   5. A mapping with a design without a mass matrix is one error through
+!      the constraint factory, the only way to give a mapping.
 module volume_constraint_any_design
   use mpi
   use pfunit
@@ -27,7 +33,6 @@ module volume_constraint_any_design
   use design, only: design_t, design_factory, design_allocate, &
        register_design
   use brinkman_design, only: brinkman_design_t
-  use simplefield_design, only: simplefield_design_t
   use volume_constraint, only: volume_constraint_t
   use constraint, only: constraint_t, constraint_factory
   use point_zone, only: point_zone_t
@@ -35,9 +40,10 @@ module volume_constraint_any_design
   use neko, only: neko_init
   use neko_top, only: neko_top_register_types
   use vector, only: vector_t
-  use field, only: field_t
   use coefs, only: coef_t
   use num_types, only: rp
+  use math, only: glsum
+  use comm, only: pe_rank
   use registry, only: neko_registry
   use scratch_registry, only: neko_scratch_registry
   use device, only: DEVICE_TO_HOST, HOST_TO_DEVICE
@@ -47,8 +53,14 @@ module volume_constraint_any_design
   !> Case file with the simulation, the design and the constraint.
   character(len=*), parameter :: case_file = "volume_constraint_free.case"
 
-  !> The type name the nodal test design is registered under.
-  character(len=*), parameter :: DESIGN_NAME = "nodal_test_design"
+  !> The type name the test design is registered under.
+  character(len=*), parameter :: DESIGN_NAME = "volume_test_design"
+
+  !> The number of values per rank of the design without a mass matrix.
+  integer, parameter :: n_local = 7
+
+  !> The number of ranks every test runs on.
+  integer, parameter :: n_ranks = 2
 
   !> The volume limit used by the tests built from components.
   real(kind=rp), parameter :: limit = 0.2_rp
@@ -56,9 +68,15 @@ module volume_constraint_any_design
   !> The volume of the mesh, the box [0,1] x [0,1] x [0,0.125].
   real(kind=rp), parameter :: box_volume = 0.125_rp
 
-  !> All quantities are exact up to round-off: GLL quadrature of order 5
-  !! integrates x^2 exactly on the box.
+  !> The constraint is linear in the design, so all quantities, finite
+  !! differences included, are exact up to round-off.
   real(kind=rp), parameter :: tol = 1.0e-12_rp
+
+  !> The step of the finite differences.
+  real(kind=rp), parameter :: h = 1.0e-3_rp
+
+  !> The tolerance of a finite difference, round-off of the value over h.
+  real(kind=rp), parameter :: fd_tol = 1.0e-10_rp
 
   @TestCase
   type, extends(MPITestCase) :: test_volume_any_design
@@ -67,19 +85,23 @@ module volume_constraint_any_design
      procedure :: tearDown
   end type test_volume_any_design
 
-  !> A design with one value per fluid node, plus `extra` values.
-  !! It is not a Brinkman design and maps nothing.
-  type, extends(design_t) :: nodal_design_t
+  !> A design that is not a Brinkman design and maps nothing. With `mass`
+  !! it has one value per fluid node and the mass matrix of the fluid mesh,
+  !! otherwise `size` values on each rank and no mass matrix.
+  type, extends(design_t) :: test_design_t
      type(vector_t) :: values
+     type(coef_t), pointer :: coef => null()
    contains
-     procedure, pass(this) :: init_from_json_sim => nodal_design_init
-     procedure, pass(this) :: free => nodal_design_free
-     procedure, pass(this) :: get_values => nodal_design_get_values
-     procedure, pass(this) :: update_design => nodal_design_update_design
-     procedure, pass(this) :: map_forward => nodal_design_map_forward
-     procedure, pass(this) :: map_backward => nodal_design_map_backward
-     procedure, pass(this) :: write => nodal_design_write
-  end type nodal_design_t
+     procedure, pass(this) :: init_from_json_sim => test_design_init
+     procedure, pass(this) :: free => test_design_free
+     procedure, pass(this) :: get_values => test_design_get_values
+     procedure, pass(this) :: update_design => test_design_update_design
+     procedure, pass(this) :: map_forward => test_design_map_forward
+     procedure, pass(this) :: map_backward => test_design_map_backward
+     procedure, pass(this) :: write => test_design_write
+     procedure, pass(this) :: has_mass_matrix => test_design_has_mass_matrix
+     procedure, pass(this) :: get_mass_matrix => test_design_get_mass_matrix
+  end type test_design_t
 
   logical :: initialized_lock = .false.
 
@@ -88,8 +110,8 @@ module volume_constraint_any_design
 
 contains
 
-  !> Initialise Neko and register the Neko-TOP types and the nodal test
-  !! design, once per test run, and empty the registries before every test.
+  !> Initialise Neko and register the Neko-TOP types and the test design,
+  !! once per test run, and empty the registries before every test.
   !! @param this The test case.
   subroutine setUp(this)
     class(test_volume_any_design), intent(inout) :: this
@@ -101,7 +123,7 @@ contains
        call neko_init()
        call neko_top_register_types()
 
-       allocator => nodal_design_allocate
+       allocator => test_design_allocate
        call register_design(DESIGN_NAME, allocator)
     end if
 
@@ -126,81 +148,65 @@ contains
   ! ========================================================================== !
   ! Test entry points.
 
-  !> Value and sensitivity for rho = x^2 without a mask or a mapping.
+  !> Without a mass matrix, the value is the limit minus the mean of the
+  !! values over all ranks, and the sensitivity is -1/N.
   !! @param this The test case.
-  @test(npes=[1])
-  subroutine analytic_value_and_sensitivity(this)
+  @test(npes=[2])
+  subroutine no_mass_value_and_sensitivity(this)
     class(test_volume_any_design), intent(inout) :: this
     type(json_file) :: parameters
     type(simulation_t), target :: sim
     class(design_t), allocatable :: des
-    type(simplefield_design_t) :: field_des
-    type(field_t) :: rho
-    type(vector_t) :: x, y, z
     type(volume_constraint_t) :: con
     type(vector_t) :: s
-    type(coef_t), pointer :: coef
-    logical :: is_nodal
-    integer :: n
+    real(kind=rp) :: mean, log_values(2)
+    real(kind=rp), parameter :: n_global = real(n_ranks * n_local, kind=rp)
+    integer :: i
 
     parameters = json_read_file(case_file)
     call sim%init(parameters)
-    coef => sim%neko_case%fluid%c_Xh
-    n = coef%dof%size()
 
     n_errors = 0
     throw_error => count_error
-    call make_nodal_design(des, sim, 0)
+    call make_test_design(des, sim, .false.)
+    @assertEqual(0, n_errors, "errors creating the design")
+    @assertEqual(n_local, des%size(), "local design size")
+    @assertEqual(n_ranks * n_local, des%size_global(), "global design size")
+    @assertFalse(des%has_mass_matrix(), "design has a mass matrix")
 
-    is_nodal = .false.
+    ! Values 1/20, ..., 14/20 over the two ranks: the global mean is 3/8,
+    ! while the mean on either rank alone is 1/5 or 11/20.
     select type (des)
-    type is (nodal_design_t)
-       is_nodal = .true.
-       call set_x_squared(des%values, coef)
+    type is (test_design_t)
+       des%values%x = [(real(i + n_local * pe_rank, kind=rp) / 20.0_rp, &
+            i = 1, n_local)]
+       call des%values%copy_from(HOST_TO_DEVICE, sync = .true.)
     end select
-    @assertTrue(is_nodal, "factory did not give the test design")
+    mean = 0.375_rp
 
     ! Minimum volume: V > limit, value = limit - V.
     call con%init_from_components(des, sim, "volume", "", .false., limit)
-    @assertEqual(0, n_errors, "nodal design rejected")
-    @assertEqual(limit - 1.0_rp / 3.0_rp, con%get_value(), tol, "min value")
+    @assertEqual(0, n_errors, "design without a mass matrix rejected")
+    @assertEqual(limit - mean, con%get_value(), tol, "min value")
+    call con%get_log_values(log_values)
+    @assertEqual(mean, log_values(2), tol, "min volume ratio")
     call con%update_sensitivity(des)
     call get_host_sensitivity(con, s)
-    @assertEqual(-1.0_rp / box_volume, minval(s%x), tol, "min sensitivity")
-    @assertEqual(-1.0_rp / box_volume, maxval(s%x), tol, "min sensitivity")
+    @assertEqual(n_local, s%size(), "sensitivity size")
+    @assertEqual(-1.0_rp / n_global, minval(s%x), tol, "min sensitivity")
+    @assertEqual(-1.0_rp / n_global, maxval(s%x), tol, "min sensitivity")
 
     ! Maximum volume: V < limit, value = V - limit.
     call con%init_from_components(des, sim, "volume", "", .true., limit)
-    @assertEqual(0, n_errors, "nodal design rejected")
-    @assertEqual(1.0_rp / 3.0_rp - limit, con%get_value(), tol, "max value")
+    @assertEqual(0, n_errors, "design without a mass matrix rejected")
+    @assertEqual(mean - limit, con%get_value(), tol, "max value")
+    call con%get_log_values(log_values)
+    @assertEqual(mean, log_values(2), tol, "max volume ratio")
     call con%update_sensitivity(des)
     call get_host_sensitivity(con, s)
-    @assertEqual(1.0_rp / box_volume, minval(s%x), tol, "max sensitivity")
-    @assertEqual(1.0_rp / box_volume, maxval(s%x), tol, "max sensitivity")
+    @assertEqual(1.0_rp / n_global, minval(s%x), tol, "max sensitivity")
+    @assertEqual(1.0_rp / n_global, maxval(s%x), tol, "max sensitivity")
 
-    ! The built-in simplefield design, given the same field, agrees.
-    call rho%init(coef%dof, "rho")
-    call x%init(n)
-    call y%init(n)
-    call z%init(n)
-    ! Take the host copy, which set_x_squared wrote.
-    select type (des)
-    type is (nodal_design_t)
-       rho%x = reshape(des%values%x, shape(rho%x))
-    end select
-    call rho%copy_from(HOST_TO_DEVICE, sync = .true.)
-    call field_des%init(n, x, y, z, rho)
-    call con%init_from_components(field_des, sim, "volume", "", .false., &
-         limit)
-    @assertEqual(0, n_errors, "simplefield design rejected")
-    @assertEqual(limit - 1.0_rp / 3.0_rp, con%get_value(), tol, &
-         "simplefield value")
-
-    call field_des%free()
-    call rho%free()
-    call x%free()
-    call y%free()
-    call z%free()
     call s%free()
     call con%free()
     call des%free()
@@ -208,100 +214,91 @@ contains
     call free_simulation(sim)
     call parameters%destroy()
 
-  end subroutine analytic_value_and_sensitivity
+  end subroutine no_mass_value_and_sensitivity
 
-  !> With a mask, the value is the mass-weighted mean of the design over
-  !! the point zone, and the change of the value equals the mass-weighted
-  !! product of the sensitivity and the change of the design.
+  !> Without a mass matrix, the sensitivity equals a finite difference of
+  !! the value, for every value of the design on both ranks.
   !! @param this The test case.
-  @test(npes=[1])
-  subroutine masked_sensitivity_matches_value(this)
+  @test(npes=[2])
+  subroutine no_mass_sensitivity_matches_finite_difference(this)
     class(test_volume_any_design), intent(inout) :: this
     type(json_file) :: parameters
     type(simulation_t), target :: sim
     class(design_t), allocatable :: des
     type(volume_constraint_t) :: con
-    type(vector_t) :: s, delta
-    type(coef_t), pointer :: coef
-    class(point_zone_t), pointer :: zone
-    real(kind=rp), allocatable :: b(:), indicator(:), rho(:)
-    real(kind=rp) :: value_0, predicted, expected
-    integer :: n
+    type(vector_t) :: s
+    real(kind=rp) :: value_0, fd
+    integer :: i, g, k
+    logical :: is_max
 
     parameters = json_read_file(case_file)
     call sim%init(parameters)
-    coef => sim%neko_case%fluid%c_Xh
-    n = coef%dof%size()
 
     n_errors = 0
     throw_error => count_error
-    call make_nodal_design(des, sim, 0)
-
-    call delta%init(n)
-    delta%x = reshape(coef%dof%y%x, [n])
-
-    ! The indicator of the point zone, from its node indices.
-    zone => neko_point_zone_registry%get_point_zone("optimization_domain")
-    allocate(indicator(n))
-    indicator = 0.0_rp
-    indicator(zone%mask%get()) = 1.0_rp
-    b = reshape(coef%B, [n])
-    rho = reshape(coef%dof%x%x, [n])**2
-    expected = limit - sum(b * indicator * rho) / sum(b * indicator)
+    call make_test_design(des, sim, .false.)
 
     select type (des)
-    type is (nodal_design_t)
-       call set_x_squared(des%values, coef)
-       call con%init_from_components(des, sim, "volume", &
-            "optimization_domain", .false., limit)
-       @assertEqual(0, n_errors, "nodal design rejected")
-       call con%update_sensitivity(des)
-       call get_host_sensitivity(con, s)
-       value_0 = con%get_value()
-
-       des%values%x = des%values%x + delta%x
+    type is (test_design_t)
+       des%values%x = [(0.5_rp + 0.4_rp * sin(real(i + 3 * pe_rank, &
+            kind=rp)), i = 1, n_local)]
        call des%values%copy_from(HOST_TO_DEVICE, sync = .true.)
-       call con%update_value(des)
+
+       do k = 0, 1
+          is_max = k .eq. 1
+          call con%init_from_components(des, sim, "volume", "", is_max, &
+               limit)
+          @assertEqual(0, n_errors, "design without a mass matrix rejected")
+          call con%update_sensitivity(des)
+          call get_host_sensitivity(con, s)
+          value_0 = con%get_value()
+
+          ! Perturb one value at a time, on the rank that owns it.
+          do g = 1, n_ranks * n_local
+             i = g - n_local * pe_rank
+             call perturb(des%values, i, h)
+             call con%update_value(des)
+             fd = (con%get_value() - value_0) / h
+             call perturb(des%values, i, -h)
+             if (i .ge. 1 .and. i .le. n_local) then
+                @assertEqual(s%x(i), fd, fd_tol, "sensitivity is not the FD")
+             end if
+          end do
+       end do
+
+       ! The finite difference must not be inert.
+       @assertTrue(abs(fd) > 1.0e-2_rp, "finite difference is inert")
     end select
 
-    ! The zone must be a proper part of the mesh, or the mask is inert.
-    @assertGreaterThan(sum(indicator), 0.0_rp, "point zone is empty")
-    @assertLessThan(sum(indicator), real(n, kind=rp), "point zone is all")
-    @assertEqual(expected, value_0, tol, "masked value")
-
-    predicted = sum(b * s%x * delta%x)
-    @assertTrue(abs(predicted) > 1.0e-2_rp, "perturbation is inert")
-    @assertEqual(predicted, con%get_value() - value_0, tol, &
-         "sensitivity does not match the value")
-
-    ! The mask must matter, or the test could not tell it is applied.
-    @assertEqual(0.0_rp, minval(abs(s%x)), tol, "mask is inert")
-
     call s%free()
-    call delta%free()
     call con%free()
     call des%free()
     deallocate(des)
     call free_simulation(sim)
     call parameters%destroy()
 
-  end subroutine masked_sensitivity_matches_value
+  end subroutine no_mass_sensitivity_matches_finite_difference
 
-  !> With the mask and the PDE_filter mapping of the case file, a nodal
-  !! design holding the values of a Brinkman design gives the same value and
-  !! sensitivity as the Brinkman design.
+  !> With the mass matrix of the fluid mesh, the test design and a Brinkman
+  !! design holding the same values agree, with the mass-weighted mean as
+  !! the value, without and with a mask, and with the mask and the mapping
+  !! of the case file.
   !! @param this The test case.
-  @test(npes=[1])
-  subroutine matches_brinkman_design(this)
+  @test(npes=[2])
+  subroutine mass_design_matches_brinkman(this)
     class(test_volume_any_design), intent(inout) :: this
     type(json_file) :: parameters, design_parameters, constraint_parameters
     type(simulation_t), target :: sim
     type(brinkman_design_t) :: brinkman
     class(design_t), allocatable :: des
-    type(volume_constraint_t) :: con_b, con_n
-    type(vector_t) :: s_b, s_n
-    real(kind=rp) :: scale
+    type(volume_constraint_t) :: con_b, con_t
+    type(vector_t) :: s_b, s_t
+    type(coef_t), pointer :: coef
+    class(point_zone_t), pointer :: zone
+    real(kind=rp), allocatable :: b(:), indicator(:), rho(:)
+    real(kind=rp) :: scale, expected, value_0, fd
     logical, allocatable :: inside(:)
+    integer :: n, i, j
 
     parameters = json_read_file(case_file)
     call json_get(parameters, 'optimization.design', design_parameters)
@@ -309,38 +306,107 @@ contains
          constraint_parameters)
     call sim%init(parameters)
     call brinkman%init(design_parameters, sim)
+    coef => sim%neko_case%fluid%c_Xh
+    n = coef%dof%size()
 
     n_errors = 0
     throw_error => count_error
-    call make_nodal_design(des, sim, 0)
+    call make_test_design(des, sim, .true.)
+    @assertTrue(des%has_mass_matrix(), "design has no mass matrix")
+    @assertTrue(brinkman%has_mass_matrix(), "Brinkman has no mass matrix")
     select type (des)
-    type is (nodal_design_t)
+    type is (test_design_t)
        call brinkman%get_values(des%values)
+       call des%values%copy_from(DEVICE_TO_HOST, sync = .true.)
+       rho = des%values%x
     end select
 
+    b = reshape(coef%B, [n])
+    zone => neko_point_zone_registry%get_point_zone("optimization_domain")
+    allocate(indicator(n))
+    indicator = 0.0_rp
+    indicator(zone%mask%get()) = 1.0_rp
+
+    ! The initial design must vary, or the mass weights could not matter.
+    @assertGreaterThan(glsum(rho, n), 0.0_rp, "design is empty")
+    @assertLessThan(glsum(rho, n), real(des%size_global(), kind=rp), &
+         "design is full")
+
+    ! Without a mask or a mapping: the mass-weighted mean, and -1/|Omega|.
+    expected = limit - glsum(b * rho, n) / glsum(b, n)
+    call con_b%init_from_components(brinkman, sim, "volume", "", .false., &
+         limit)
+    call con_t%init_from_components(des, sim, "volume", "", .false., limit)
+    @assertEqual(0, n_errors, "design with a mass matrix rejected")
+    @assertEqual(expected, con_b%get_value(), tol, "Brinkman value")
+    @assertEqual(expected, con_t%get_value(), tol, "value")
+    call con_t%update_sensitivity(des)
+    call get_host_sensitivity(con_t, s_t)
+    @assertEqual(-1.0_rp / box_volume, minval(s_t%x), tol, "sensitivity")
+    @assertEqual(-1.0_rp / box_volume, maxval(s_t%x), tol, "sensitivity")
+
+    ! The sensitivity is the gradient weighted with the mass matrix: a
+    ! finite difference of the value is the mass times the sensitivity.
+    select type (des)
+    type is (test_design_t)
+       value_0 = con_t%get_value()
+       do j = 1, 3
+          i = 1 + (j - 1) * (n - 1) / 2
+          if (pe_rank .ne. 0) i = 0
+          call perturb(des%values, i, h)
+          call con_t%update_value(des)
+          fd = (con_t%get_value() - value_0) / h
+          call perturb(des%values, i, -h)
+          if (pe_rank .eq. 0) then
+             @assertEqual(b(i) * s_t%x(i), fd, fd_tol, &
+                  "mass times sensitivity is not the FD")
+          end if
+       end do
+    end select
+
+    ! With a mask: the mass-weighted mean over the point zone.
+    expected = limit - glsum(b * indicator * rho, n) / glsum(b * indicator, n)
+    call con_b%init_from_components(brinkman, sim, "volume", &
+         "optimization_domain", .false., limit)
+    call con_t%init_from_components(des, sim, "volume", &
+         "optimization_domain", .false., limit)
+    @assertEqual(0, n_errors, &
+         "design with a mass matrix and a mask rejected")
+    @assertEqual(expected, con_b%get_value(), tol, "masked Brinkman value")
+    @assertEqual(expected, con_t%get_value(), tol, "masked value")
+    call con_b%update_sensitivity(brinkman)
+    call get_host_sensitivity(con_b, s_b)
+    call con_t%update_sensitivity(des)
+    call get_host_sensitivity(con_t, s_t)
+    @assertEqual(0.0_rp, maxval(abs(s_t%x - s_b%x)), tol, &
+         "masked sensitivity differs")
+
+    ! With the mask and the PDE_filter mapping of the case file.
     call con_b%init(constraint_parameters, brinkman, sim)
     call con_b%update_sensitivity(brinkman)
     call get_host_sensitivity(con_b, s_b)
-
-    call con_n%init(constraint_parameters, des, sim)
-    @assertEqual(0, n_errors, "nodal design rejected")
-    call con_n%update_sensitivity(des)
-    call get_host_sensitivity(con_n, s_n)
+    call con_t%init(constraint_parameters, des, sim)
+    @assertEqual(0, n_errors, &
+         "design with a mass matrix and a mapping rejected")
+    call con_t%update_sensitivity(des)
+    call get_host_sensitivity(con_t, s_t)
 
     ! The filter must make the sensitivity vary inside the mask, where it
-    ! would be constant without one, or the mapping is inert.
+    ! would be constant without one, or the mapping is inert, and the mask
+    ! must zero it outside.
     scale = maxval(abs(s_b%x))
     inside = s_b%x .ne. 0.0_rp
     @assertGreaterThan(maxval(s_b%x, mask = inside) - &
          minval(s_b%x, mask = inside), 1.0e-2_rp * scale, "filter is inert")
-    @assertEqual(con_b%get_value(), con_n%get_value(), tol, "value differs")
-    @assertEqual(0.0_rp, maxval(abs(s_n%x - s_b%x)) / scale, tol, &
+    @assertEqual(0.0_rp, minval(abs(s_b%x)), tol, "mask is inert")
+    @assertEqual(con_b%get_value(), con_t%get_value(), tol, "value differs")
+    @assertEqual(0.0_rp, maxval(abs(s_t%x - s_b%x)) / scale, tol, &
          "sensitivity differs")
 
     call s_b%free()
-    call s_n%free()
+    call s_t%free()
     call con_b%free()
-    call con_n%free()
+    call con_t%free()
     call des%free()
     deallocate(des)
     call brinkman%free()
@@ -349,38 +415,39 @@ contains
     call design_parameters%destroy()
     call constraint_parameters%destroy()
 
-  end subroutine matches_brinkman_design
+  end subroutine mass_design_matches_brinkman
 
-  !> A design whose size differs from the number of fluid nodes is an error,
-  !! raised once from components and once through the factory, where the
-  !! mapping of the case file must not be set up after the error.
+  !> A mask with a design without a mass matrix is one error, from
+  !! components and through the factory.
   !! @param this The test case.
-  @test(npes=[1])
-  subroutine non_nodal_design_is_error(this)
+  @test(npes=[2])
+  subroutine no_mass_mask_is_error(this)
     class(test_volume_any_design), intent(inout) :: this
-    type(json_file) :: parameters
+    type(json_file) :: parameters, constraint_parameters
     type(simulation_t), target :: sim
     class(design_t), allocatable :: des
     type(volume_constraint_t) :: con
     class(constraint_t), allocatable :: con_f
-    type(json_file) :: constraint_parameters
 
     parameters = json_read_file(case_file)
-    call json_extract_item(parameters, 'optimization.constraints', 1, &
-         constraint_parameters)
     call sim%init(parameters)
 
     n_errors = 0
     throw_error => count_error
-    call make_nodal_design(des, sim, 1)
+    call make_test_design(des, sim, .false.)
     @assertEqual(0, n_errors, "errors creating the design")
 
-    call con%init_from_components(des, sim, "volume", "", .false., limit)
-    @assertEqual(1, n_errors, "non-nodal design accepted")
+    call con%init_from_components(des, sim, "volume", &
+         "optimization_domain", .false., limit)
+    @assertEqual(1, n_errors, "mask accepted without a mass matrix")
 
     n_errors = 0
+    call constraint_parameters%initialize()
+    call constraint_parameters%load_from_string('{"type": "volume", ' // &
+         '"mask_name": "optimization_domain", "limit": 0.2}')
     call constraint_factory(con_f, constraint_parameters, des, sim)
-    @assertEqual(1, n_errors, "non-nodal design accepted by the factory")
+    @assertEqual(1, n_errors, &
+         "mask accepted without a mass matrix by the factory")
 
     throw_error => default_throw_error
     if (allocated(con_f)) then
@@ -394,42 +461,88 @@ contains
     call parameters%destroy()
     call constraint_parameters%destroy()
 
-  end subroutine non_nodal_design_is_error
+  end subroutine no_mass_mask_is_error
+
+  !> A mapping with a design without a mass matrix is one error through the
+  !! factory. A mapping can only be given through JSON.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine no_mass_mapping_is_error(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters, constraint_parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    class(constraint_t), allocatable :: con_f
+
+    parameters = json_read_file(case_file)
+    call sim%init(parameters)
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .false.)
+    @assertEqual(0, n_errors, "errors creating the design")
+
+    call constraint_parameters%initialize()
+    call constraint_parameters%load_from_string('{"type": "volume", ' // &
+         '"limit": 0.2, "mapping": [{"type": "PDE_filter", "r": 0.2, ' // &
+         '"tol": 1.0e-10}]}')
+    call constraint_factory(con_f, constraint_parameters, des, sim)
+    @assertEqual(1, n_errors, &
+         "mapping accepted without a mass matrix by the factory")
+
+    throw_error => default_throw_error
+    if (allocated(con_f)) then
+       call con_f%free()
+       deallocate(con_f)
+    end if
+    call des%free()
+    deallocate(des)
+    call free_simulation(sim)
+    call parameters%destroy()
+    call constraint_parameters%destroy()
+
+  end subroutine no_mass_mapping_is_error
 
   ! ========================================================================== !
   ! Helpers
 
-  !> Create the nodal test design through the factory.
+  !> Create the test design through the factory.
   !! @param des The design to create.
   !! @param sim The simulation.
-  !! @param extra The number of values beyond one per fluid node.
-  subroutine make_nodal_design(des, sim, extra)
+  !! @param mass Whether the design has the mass matrix of the fluid mesh.
+  subroutine make_test_design(des, sim, mass)
     class(design_t), allocatable, intent(inout) :: des
     type(simulation_t), intent(inout) :: sim
-    integer, intent(in) :: extra
+    logical, intent(in) :: mass
     type(json_file) :: json
-    character(len=64) :: str
+    character(len=96) :: str
 
-    write(str, '(A,I0,A)') '{"type": "' // DESIGN_NAME // '", "extra": ', &
-         extra, '}'
+    if (mass) then
+       str = '{"type": "' // DESIGN_NAME // '", "mass": true}'
+    else
+       write(str, '(A,I0,A)') '{"type": "' // DESIGN_NAME // '", "size": ', &
+            n_local, '}'
+    end if
     call json%initialize()
     call json%load_from_string(trim(str))
     call design_factory(des, json, sim)
     call json%destroy()
-  end subroutine make_nodal_design
+  end subroutine make_test_design
 
-  !> Set a design-sized vector to x^2 at every fluid node.
-  !! @param values The vector to set.
-  !! @param coef The SEM coefficients of the fluid.
-  subroutine set_x_squared(values, coef)
+  !> Add `delta` to value `i` of a vector, if `i` is a local index.
+  !! @param values The vector.
+  !! @param i The local index, or any other to change nothing.
+  !! @param delta The change.
+  subroutine perturb(values, i, delta)
     type(vector_t), intent(inout) :: values
-    type(coef_t), intent(in) :: coef
-    integer :: n
+    integer, intent(in) :: i
+    real(kind=rp), intent(in) :: delta
 
-    n = coef%dof%size()
-    values%x = reshape(coef%dof%x%x, [n])**2
+    if (i .ge. 1 .and. i .le. values%size()) then
+       values%x(i) = values%x(i) + delta
+    end if
     call values%copy_from(HOST_TO_DEVICE, sync = .true.)
-  end subroutine set_x_squared
+  end subroutine perturb
 
   !> Copy the sensitivity of a constraint into a host-side vector.
   !! @param constraint The constraint to read.
@@ -467,82 +580,111 @@ contains
     n_errors = n_errors + 1
   end subroutine count_error
 
-  !> Allocate a design as a `nodal_design_t`.
+  !> Allocate a design as a `test_design_t`.
   !! @param object The design to allocate.
-  subroutine nodal_design_allocate(object)
+  subroutine test_design_allocate(object)
     class(design_t), allocatable, intent(inout) :: object
-    allocate(nodal_design_t::object)
-  end subroutine nodal_design_allocate
+    allocate(test_design_t::object)
+  end subroutine test_design_allocate
 
   ! ========================================================================== !
-  ! The nodal test design
+  ! The test design
 
-  !> Initialise the design with one value per fluid node, plus `extra`.
+  !> Initialise the design: with `mass`, one value per fluid node and the
+  !! mass matrix of the fluid mesh, otherwise `size` values on this rank.
   !! @param this The design.
   !! @param parameters The JSON entry of the design.
   !! @param simulation The simulation.
-  subroutine nodal_design_init(this, parameters, simulation)
-    class(nodal_design_t), intent(inout) :: this
+  subroutine test_design_init(this, parameters, simulation)
+    class(test_design_t), intent(inout) :: this
     type(json_file), intent(inout) :: parameters
     type(simulation_t), intent(inout) :: simulation
-    integer :: n, extra
+    integer :: n
+    logical :: mass
 
     call this%free()
-    call json_get_or_default(parameters, "extra", extra, 0)
-    n = simulation%neko_case%fluid%c_Xh%dof%size() + extra
-    call this%init_base("nodal test design", n)
+    call json_get_or_default(parameters, "mass", mass, .false.)
+    if (mass) then
+       this%coef => simulation%fluid%c_Xh
+       n = this%coef%dof%size()
+    else
+       call json_get(parameters, "size", n)
+    end if
+    call this%init_base("volume test design", n)
     call this%values%init(n)
-  end subroutine nodal_design_init
+  end subroutine test_design_init
 
   !> Free the design.
   !! @param this The design.
-  subroutine nodal_design_free(this)
-    class(nodal_design_t), intent(inout) :: this
+  subroutine test_design_free(this)
+    class(test_design_t), intent(inout) :: this
 
     call this%values%free()
+    nullify(this%coef)
     call this%free_base()
-  end subroutine nodal_design_free
+  end subroutine test_design_free
 
   !> Copy the design values.
   !! @param this The design.
   !! @param values The vector to fill.
-  subroutine nodal_design_get_values(this, values)
-    class(nodal_design_t), intent(in) :: this
+  subroutine test_design_get_values(this, values)
+    class(test_design_t), intent(in) :: this
     type(vector_t), intent(inout) :: values
 
     values = this%values
-  end subroutine nodal_design_get_values
+  end subroutine test_design_get_values
 
   !> Set the design values.
   !! @param this The design.
   !! @param values The new values.
-  subroutine nodal_design_update_design(this, values)
-    class(nodal_design_t), intent(inout) :: this
+  subroutine test_design_update_design(this, values)
+    class(test_design_t), intent(inout) :: this
     type(vector_t), intent(inout) :: values
 
     this%values = values
-  end subroutine nodal_design_update_design
+  end subroutine test_design_update_design
 
   !> Map nothing forward.
   !! @param this The design.
-  subroutine nodal_design_map_forward(this)
-    class(nodal_design_t), intent(inout) :: this
-  end subroutine nodal_design_map_forward
+  subroutine test_design_map_forward(this)
+    class(test_design_t), intent(inout) :: this
+  end subroutine test_design_map_forward
 
   !> Map nothing backward.
   !! @param this The design.
   !! @param sensitivity The sensitivity, unused.
-  subroutine nodal_design_map_backward(this, sensitivity)
-    class(nodal_design_t), intent(inout) :: this
+  subroutine test_design_map_backward(this, sensitivity)
+    class(test_design_t), intent(inout) :: this
     type(vector_t), intent(in) :: sensitivity
-  end subroutine nodal_design_map_backward
+  end subroutine test_design_map_backward
 
   !> Write nothing.
   !! @param this The design.
   !! @param idx The output index, unused.
-  subroutine nodal_design_write(this, idx)
-    class(nodal_design_t), intent(inout) :: this
+  subroutine test_design_write(this, idx)
+    class(test_design_t), intent(inout) :: this
     integer, intent(in) :: idx
-  end subroutine nodal_design_write
+  end subroutine test_design_write
+
+  !> Whether the design has the mass matrix of the fluid mesh.
+  !! @param this The design.
+  !! @return Whether it has a mass matrix.
+  function test_design_has_mass_matrix(this) result(has_mass)
+    class(test_design_t), intent(in) :: this
+    logical :: has_mass
+
+    has_mass = associated(this%coef)
+  end function test_design_has_mass_matrix
+
+  !> Copy the mass matrix of the fluid mesh.
+  !! @param this The design.
+  !! @param mass The vector to fill.
+  subroutine test_design_get_mass_matrix(this, mass)
+    class(test_design_t), intent(in) :: this
+    type(vector_t), intent(inout) :: mass
+
+    mass%x = reshape(this%coef%B, [this%size()])
+    call mass%copy_from(HOST_TO_DEVICE, sync = .true.)
+  end subroutine test_design_get_mass_matrix
 
 end module volume_constraint_any_design
