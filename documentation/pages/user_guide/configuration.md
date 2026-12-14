@@ -398,6 +398,15 @@ checkpoint exists and the user has not specified a checkpoint file to restart
 from, the optimization will automatically restart from the runtime-based
 checkpoint.
 
+Earlier versions gave an MMA problem without constraints one dummy
+constraint, so that their checkpoints of such a problem hold one constraint.
+Such a checkpoint is accepted by a problem without constraints, with a
+warning in the log, and only the state of the design variables is taken from
+it. The file cannot tell the dummy constraint from a real one, so the same
+happens when a constraint has been removed from the case file since the
+checkpoint was written. Any other difference in the number of constraints is
+an error.
+
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the
 problem is re-evaluated at the restored design — so the first post-restart

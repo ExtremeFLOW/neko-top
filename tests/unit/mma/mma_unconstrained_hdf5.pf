@@ -13,6 +13,13 @@
 !! no tolerance applies to a replay. It runs with the design variables
 !! spread over both ranks and with all of them on one, which leaves the
 !! other rank empty.
+!!
+!! Earlier versions gave a problem without constraints one dummy
+!! constraint, with value -1 and sensitivity 0, so that their checkpoints of
+!! such a problem hold m = 1. Such a checkpoint must load into an object
+!! without constraints, which takes the state of the design variables from
+!! it and continues as the object with the dummy constraint would. Any other
+!! mismatch in m must remain an error.
 module mma_unconstrained_hdf5
   use mpi
   use pfunit
@@ -23,8 +30,9 @@ module mma_unconstrained_hdf5
   use comm, only: NEKO_COMM, pe_rank, MPI_REAL_PRECISION
   use mma, only: mma_t
   use vector, only: vector_t
+  use matrix, only: matrix_t
   use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
-  use utils, only: neko_error
+  use utils, only: neko_error, throw_error, default_throw_error
   use hdf5_session, only: hdf5_session_init, hdf5_session_finalize
 
   implicit none
@@ -32,7 +40,8 @@ module mma_unconstrained_hdf5
   @TestCase
   type, extends(MPITestCase) :: test_mma_unconstrained_hdf5_case
      type(mma_t) :: saved, loaded
-     type(vector_t) :: x, x_other, df0dx
+     type(vector_t) :: x, x_other, df0dx, fval
+     type(matrix_t) :: dfdx
      logical :: built = .false.
    contains
      procedure :: setUp
@@ -49,6 +58,14 @@ module mma_unconstrained_hdf5
   !> The datasets of the constraint parameters, that must not exist.
   character(len=2), parameter :: constraint_names(4) = &
        ['a0', 'a ', 'c ', 'd ']
+  !> Tolerance of the design of an object without constraints against that
+  !! of the same object with the dummy constraint. The dual subsolver ends
+  !! with a multiplier of zero for it, and leaves the design within its
+  !! smallest barrier parameter, epsimin = 1e-9 * sqrt(1 + n_global) =
+  !! 2.6e-9, of the design without it.
+  real(kind=rp), parameter :: tol_dummy = 1.0e-8_rp
+  !> Number of errors raised since the last reset.
+  integer :: n_errors = 0
 
 contains
 
@@ -66,12 +83,17 @@ contains
   subroutine tearDown(this)
     class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
 
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
+
     if (.not. this%built) return
     call this%saved%free()
     call this%loaded%free()
     call this%x%free()
     call this%x_other%free()
     call this%df0dx%free()
+    call this%fval%free()
+    call this%dfdx%free()
     this%built = .false.
 
   end subroutine tearDown
@@ -118,6 +140,69 @@ contains
          'mma_unconstrained_spread_device')
 
   end subroutine round_trip_spread_device
+
+  ! ========================================================================== !
+  ! Checkpoints with the dummy constraint of earlier versions
+
+  @test(npes=[2])
+  subroutine load_dummy_constraint(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    call check_dummy_constraint(this, 'cpu', 'mma_unconstrained_dummy_cpu')
+
+  end subroutine load_dummy_constraint
+
+  @test(npes=[2])
+  subroutine load_dummy_constraint_device(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    if (NEKO_BCKND_DEVICE .eq. 0) return
+    call check_dummy_constraint(this, 'device', &
+         'mma_unconstrained_dummy_device')
+
+  end subroutine load_dummy_constraint_device
+
+  !> Every other mismatch in m is one error, and a matching m none. A
+  !! mismatch in epsimin is still one error with constraints, as only that of
+  !! the dummy constraint is not compared. The objects other than the dummy
+  !! constraint get the same epsimin, whose default depends on m.
+  @test(npes=[2])
+  subroutine other_m_mismatch(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+    integer :: n, offset
+
+    n = n_global / 2
+    offset = pe_rank * n
+    call this%x%init(n)
+    call this%x_other%init(n)
+    call this%df0dx%init(n)
+    this%built = .true.
+
+    ! m = 2 into m = 0
+    call init_mma_m(this%saved, this%x, n, offset, 2, 'cpu', 1.0e-9_rp)
+    call save_fresh(this%saved, 'mma_unconstrained_m2.h5')
+    call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m2.h5')
+    @assertEqual(1, n_errors, message = "errors, m = 2 into m = 0")
+
+    ! m = 1 into m = 2
+    call init_mma_m(this%saved, this%x, n, offset, 1, 'cpu', 1.0e-9_rp)
+    call save_fresh(this%saved, 'mma_unconstrained_m1.h5')
+    call init_mma_m(this%loaded, this%x_other, n, offset, 2, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(1, n_errors, message = "errors, m = 1 into m = 2")
+
+    ! m = 1 into m = 1, the control
+    call init_mma_m(this%loaded, this%x_other, n, offset, 1, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(0, n_errors, message = "errors, m = 1 into m = 1")
+
+    ! m = 1 into m = 1, with another epsimin
+    call init_mma_m(this%loaded, this%x_other, n, offset, 1, 'cpu', 2.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(1, n_errors, message = "errors, epsimin, m = 1 into m = 1")
+
+  end subroutine other_m_mismatch
 
   ! ========================================================================== !
   ! Helpers
@@ -380,5 +465,199 @@ contains
     call h5fclose_f(file_id, ierr)
 
   end function count_datasets
+
+  !> Save the checkpoint of an object with the dummy constraint of earlier
+  !! versions after two updates, load it into an object without constraints
+  !! initialised with other values, and save that object again. The loaded
+  !! object must hold the state of the design variables of the first one,
+  !! and no constraint data, and its next update must give the design of the
+  !! object with the dummy constraint.
+  !! @param this The test case, owning the objects.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  !! @param prefix The prefix of the two checkpoint files.
+  subroutine check_dummy_constraint(this, bcknd, prefix)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+    character(len=*), intent(in) :: bcknd, prefix
+    real(kind=rp), dimension(n_global) :: x_updated
+    real(kind=rp), dimension(n_global) :: x_dummy_next, x_loaded_next
+    real(kind=rp), dimension(n_global, size(dist_names)) :: first, second
+    real(kind=rp) :: checks(5)
+    integer :: n, offset, k, iter, ierr
+
+    n = n_global / 2
+    offset = pe_rank * n
+    call this%x%init(n)
+    call this%x_other%init(n)
+    call this%df0dx%init(n)
+    call this%fval%init(1)
+    call this%dfdx%init(1, n)
+    this%built = .true.
+
+    ! As an earlier version ran a problem without constraints: one
+    ! constraint, its a, c and d, and the default epsimin, which depends on m
+    call init_mma_m(this%saved, this%x, n, offset, 1, bcknd)
+    do iter = 1, 2
+       call evaluate(this%x, offset, this%df0dx)
+       call set_dummy(this)
+       call this%saved%update(iter, this%x, this%df0dx, this%fval, this%dfdx)
+       if (iter .eq. 1) call gather(this%x, offset, x_updated)
+    end do
+    call save_fresh(this%saved, prefix // '_m1.h5')
+
+    ! Into an object without constraints and with the default epsimin
+    call init_mma(this%loaded, this%x_other, n, offset, 0.05_rp, -0.5_rp, &
+         2.0_rp, bcknd)
+    call count_load_errors(this%loaded, prefix // '_m1.h5')
+    @assertEqual(0, n_errors, message = "errors, dummy constraint load")
+    call save_fresh(this%loaded, prefix // '_m0.h5')
+
+    ! The next update of both, from the same design and sensitivities
+    call evaluate(this%x, offset, this%df0dx)
+    this%x_other = this%x
+    call set_dummy(this)
+    call this%saved%update(3, this%x, this%df0dx, this%fval, this%dfdx)
+    call this%loaded%update(3, this%x_other, this%df0dx)
+    call gather(this%x, offset, x_dummy_next)
+    call gather(this%x_other, offset, x_loaded_next)
+
+    ! Rank 0 reads both files whole and shares the outcome of the checks
+    checks = 0.0_rp
+    if (pe_rank .eq. 0) then
+       call hdf5_session_init()
+       do k = 1, size(dist_names)
+          call read_dataset(prefix // '_m1.h5', trim(dist_names(k)), &
+               first(:, k))
+          call read_dataset(prefix // '_m0.h5', trim(dist_names(k)), &
+               second(:, k))
+       end do
+
+       ! The loaded object saved the state it loaded
+       checks(1) = maxval(abs(second - first))
+
+       ! The first file is that of a constraint, the second has none
+       checks(2) = real(read_m(prefix // '_m1.h5'), kind=rp)
+       checks(3) = real(count_datasets(prefix // '_m1.h5', &
+            constraint_names), kind=rp)
+       checks(4) = real(read_m(prefix // '_m0.h5'), kind=rp)
+       checks(5) = real(count_datasets(prefix // '_m0.h5', &
+            constraint_names), kind=rp)
+       call hdf5_session_finalize()
+    end if
+    call MPI_Bcast(checks, 5, MPI_REAL_PRECISION%mpi_val, 0, &
+         NEKO_COMM%mpi_val, ierr)
+
+    @assertEqual(0.0_rp, checks(1), message = "loaded file vs m = 1 file")
+    @assertEqual(1.0_rp, checks(2), message = "m in the m = 1 file")
+    @assertEqual(4.0_rp, checks(3), message = "a0, a, c, d in the m = 1 file")
+    @assertEqual(0.0_rp, checks(4), message = "m in the loaded file")
+    @assertEqual(0.0_rp, checks(5), message = "a0, a, c, d in the loaded file")
+
+    ! Guard against a vacuous pass: the update moved the design on
+    @assertTrue(maxval(abs(x_dummy_next - x_updated)) .gt. 1.0e-3_rp, &
+         message = "third update moved the design")
+    @assertEqual(0.0_rp, maxval(abs(x_loaded_next - x_dummy_next)), &
+         tol_dummy, message = "update after the load vs dummy constraint")
+
+  end subroutine check_dummy_constraint
+
+  !> Set the dummy constraint of earlier versions: value -1, sensitivity 0.
+  !! @param this The test case, owning the constraint data.
+  subroutine set_dummy(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    this%fval%x = -1.0_rp
+    if (this%dfdx%size() .gt. 0) this%dfdx%x = 0.0_rp
+    call this%fval%copy_from(HOST_TO_DEVICE, sync = .false.)
+    call this%dfdx%copy_from(HOST_TO_DEVICE, sync = .true.)
+
+  end subroutine set_dummy
+
+  !> Set the design to \f$ x_j = 0.25 + 0.1 j \f$, over the global indices
+  !! j, and initialise an MMA object with m constraints, a = 0, c = 1000 and
+  !! d = 1, and the box [0, 1].
+  !! @param obj The MMA object.
+  !! @param x The design.
+  !! @param n The number of design variables on this rank.
+  !! @param offset The global index of the first local design variable,
+  !! from 0.
+  !! @param m The number of constraints.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  !! @param epsimin The smallest barrier parameter, the default if absent.
+  subroutine init_mma_m(obj, x, n, offset, m, bcknd, epsimin)
+    type(mma_t), intent(inout) :: obj
+    type(vector_t), intent(inout) :: x
+    integer, intent(in) :: n, offset, m
+    character(len=*), intent(in) :: bcknd
+    real(kind=rp), intent(in), optional :: epsimin
+    real(kind=rp), dimension(n) :: xmin, xmax
+    real(kind=rp), dimension(m) :: a, c, d
+    integer :: j
+
+    do j = 1, n
+       x%x(j) = 0.25_rp + 0.1_rp * real(offset + j, kind=rp)
+    end do
+    call x%copy_from(HOST_TO_DEVICE, sync = .true.)
+
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+    a = 0.0_rp
+    c = 1000.0_rp
+    d = 1.0_rp
+
+    if (m .gt. 0) then
+       call obj%init_from_components(x, n, m, 1.0_rp, a, c, d, xmin, xmax, &
+            bcknd = bcknd, subsolver = 'dip', epsimin = epsimin)
+    else
+       call obj%init_from_components(x, n, m, xmin = xmin, xmax = xmax, &
+            bcknd = bcknd, subsolver = 'dip', epsimin = epsimin)
+    end if
+
+  end subroutine init_mma_m
+
+  !> Load a checkpoint and count the errors that it raises, which return.
+  !! @param obj The MMA object.
+  !! @param fname The checkpoint file.
+  subroutine count_load_errors(obj, fname)
+    type(mma_t), intent(inout) :: obj
+    character(len=*), intent(in) :: fname
+
+    n_errors = 0
+    throw_error => count_error
+    call obj%load_checkpoint(fname)
+    throw_error => default_throw_error
+
+  end subroutine count_load_errors
+
+  !> Count an error instead of stopping on it.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+
+  end subroutine count_error
+
+  !> Read the number of constraints of an MMA checkpoint on this rank only.
+  !! @param fname The checkpoint file.
+  !! @return The attribute m.
+  function read_m(fname) result(m)
+    character(len=*), intent(in) :: fname
+    integer :: m
+    integer(hid_t) :: file_id, grp_id, attr_id
+    integer(hsize_t) :: dims(1)
+    integer :: ierr
+
+    m = -1
+    dims(1) = 1
+    call h5fopen_f(fname, H5F_ACC_RDONLY_F, file_id, ierr)
+    call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+    call h5aopen_f(grp_id, 'm', attr_id, ierr)
+    call h5aread_f(attr_id, H5T_NATIVE_INTEGER, m, dims, ierr)
+    call h5aclose_f(attr_id, ierr)
+    call h5gclose_f(grp_id, ierr)
+    call h5fclose_f(file_id, ierr)
+
+  end function read_m
 
 end module mma_unconstrained_hdf5

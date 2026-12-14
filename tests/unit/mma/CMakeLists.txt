@@ -211,7 +211,10 @@ endif()
 # mma_unconstrained_hdf5: an HDF5 checkpoint of an MMA without constraints
 # must round-trip, hold no datasets of a0, a, c and d, and resume to the same
 # design bit for bit, with the design variables spread over both ranks and
-# on either one. It needs HDF5 and two ranks on every backend, as above.
+# on either one. A checkpoint with the one dummy constraint that earlier
+# versions gave a problem without constraints must load into one without,
+# and continue as with the dummy constraint; any other mismatch in m must
+# remain an error. It needs HDF5 and two ranks on every backend, as above.
 if (HAVE_HDF5)
     add_pfunit_ctest(mma_unconstrained_hdf5
         TEST_SOURCES mma_unconstrained_hdf5.pf
