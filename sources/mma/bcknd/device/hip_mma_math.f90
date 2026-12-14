@@ -1,6 +1,6 @@
 !> @file hip_mma_math.f90
 !! @copyright
-!! Copyright (c) 2025, The Neko-TOP Authors
+!! Copyright (c) 2025-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -41,7 +41,7 @@ module hip_mma_math
 
   interface
      subroutine mma_unconstrained_kkt_hip(rex, x, xmin, xmax, df0dx, eps, n) &
-          bind(c, name="mma_unconstrained_kkt_hip")
+          bind(c, name = "mma_unconstrained_kkt_hip")
        import c_rp, c_ptr, c_int
        type(c_ptr), value :: rex, x, xmin, xmax, df0dx
        real(c_rp) :: eps
@@ -63,6 +63,10 @@ module hip_mma_math
        integer(c_int), value :: n
        integer(c_int) :: info
      end subroutine hipSOLVER_wrapper
+
+     subroutine hipSOLVER_wrapper_free() &
+          bind(c, name = 'hipSOLVER_wrapper_free')
+     end subroutine hipSOLVER_wrapper_free
 
      subroutine hip_custom_solver(A_d, b_d, n, info) &
           bind(c, name = 'hip_custom_solver')
@@ -95,7 +99,8 @@ module hip_mma_math
        integer(c_int) :: offset, n
      end subroutine delta_1dbeam_hip
 
-     subroutine hip_Hess(Hess_d, hijx_d, Ljjxinv_d, n, m) bind(c, name = 'hip_Hess')
+     subroutine hip_Hess(Hess_d, hijx_d, Ljjxinv_d, n, m) &
+          bind(c, name = 'hip_Hess')
        import c_int, c_ptr
        type(c_ptr), value :: Hess_d, hijx_d, Ljjxinv_d
        integer(c_int) :: n, m
@@ -147,6 +152,16 @@ module hip_mma_math
             alpha_d, beta_d, p0j_d, q0j_d, pij_d, qij_d
        integer(c_int) :: n, m
      end subroutine mma_gensub3_hip
+
+     !> Binding of mma_gensub3_dip_hip, see device_mma_gensub3_dip.
+     subroutine mma_gensub3_dip_hip(x_d, df0dx_d, dfdx_d, low_d, upp_d, &
+          min_d, max_d, alpha_d, beta_d, p0j_d, q0j_d, pij_d, qij_d, n, m) &
+          bind(c, name = 'mma_gensub3_dip_hip')
+       import c_int, c_ptr
+       type(c_ptr), value :: x_d, df0dx_d, dfdx_d, low_d, upp_d, min_d, max_d, &
+            alpha_d, beta_d, p0j_d, q0j_d, pij_d, qij_d
+       integer(c_int) :: n, m
+     end subroutine mma_gensub3_dip_hip
 
      subroutine mma_gensub4_hip(x_d, low_d, upp_d, pij_d, qij_d, n, m, bi_d) &
           bind(c, name = 'mma_gensub4_hip')
@@ -283,6 +298,15 @@ module hip_mma_math
        type(c_ptr), value :: rex_d, df0dx_d, dfdx_d, xsi_d, eta_d, lambda_d
        integer(c_int) :: n, m
      end subroutine hip_kkt_rex
+
+     !> Binding of mma_dip_kkt_hip, see device_mma_dip_kkt.
+     subroutine mma_dip_kkt_hip(res_d, x_d, df0dx_d, dfdx_d, xmin_d, xmax_d, &
+          lambda_d, n, m) bind(c, name = 'mma_dip_kkt_hip')
+       import c_int, c_ptr
+       type(c_ptr), value :: res_d, x_d, df0dx_d, dfdx_d, xmin_d, xmax_d, &
+            lambda_d
+       integer(c_int) :: n, m
+     end subroutine mma_dip_kkt_hip
 
 
      subroutine hip_maxcons(a_d, b, c, d_d, n) bind(c, name = 'hip_maxcons')
