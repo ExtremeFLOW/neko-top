@@ -16,10 +16,11 @@
 !!
 !! Earlier versions gave a problem without constraints one dummy
 !! constraint, with value -1 and sensitivity 0, so that their checkpoints of
-!! such a problem hold m = 1. Such a checkpoint must load into an object
-!! without constraints, which takes the state of the design variables from
-!! it and continues as the object with the dummy constraint would. Any other
-!! mismatch in m must remain an error.
+!! such a problem hold m = 1, and no format attribute. Such a checkpoint
+!! must load into an object without constraints, which takes the state of
+!! the design variables from it and continues as the object with the dummy
+!! constraint would. A checkpoint with the format attribute and m = 1, and
+!! any other mismatch in m, must remain an error.
 module mma_unconstrained_hdf5
   use mpi
   use pfunit
@@ -162,7 +163,9 @@ contains
 
   end subroutine load_dummy_constraint_device
 
-  !> Every other mismatch in m is one error, and a matching m none. A
+  !> Every other mismatch in m is one error, and a matching m none: that of
+  !! a checkpoint with m = 1 written by this version, with its format
+  !! attribute, and that of an earlier version with m = 2. A
   !! mismatch in epsimin is still one error with constraints, as only that of
   !! the dummy constraint is not compared. The objects other than the dummy
   !! constraint get the same epsimin, whose default depends on m.
@@ -185,12 +188,27 @@ contains
     call count_load_errors(this%loaded, 'mma_unconstrained_m2.h5')
     @assertEqual(1, n_errors, message = "errors, m = 2 into m = 0")
 
+    ! m = 2 of an earlier version into m = 0
+    call make_legacy('mma_unconstrained_m2.h5')
+    @assertEqual(0, has_format('mma_unconstrained_m2.h5'), &
+         message = "format attribute removed, m = 2")
+    call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m2.h5')
+    @assertEqual(1, n_errors, message = "errors, earlier m = 2 into m = 0")
+
     ! m = 1 into m = 2
     call init_mma_m(this%saved, this%x, n, offset, 1, 'cpu', 1.0e-9_rp)
     call save_fresh(this%saved, 'mma_unconstrained_m1.h5')
     call init_mma_m(this%loaded, this%x_other, n, offset, 2, 'cpu', 1.0e-9_rp)
     call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
     @assertEqual(1, n_errors, message = "errors, m = 1 into m = 2")
+
+    ! m = 1 of this version into m = 0
+    @assertEqual(1, has_format('mma_unconstrained_m1.h5'), &
+         message = "format attribute, m = 1")
+    call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(1, n_errors, message = "errors, m = 1 into m = 0")
 
     ! m = 1 into m = 1, the control
     call init_mma_m(this%loaded, this%x_other, n, offset, 1, 'cpu', 1.0e-9_rp)
@@ -481,7 +499,7 @@ contains
     real(kind=rp), dimension(n_global) :: x_updated
     real(kind=rp), dimension(n_global) :: x_dummy_next, x_loaded_next
     real(kind=rp), dimension(n_global, size(dist_names)) :: first, second
-    real(kind=rp) :: checks(5)
+    real(kind=rp) :: checks(7)
     integer :: n, offset, k, iter, ierr
 
     n = n_global / 2
@@ -503,6 +521,8 @@ contains
        if (iter .eq. 1) call gather(this%x, offset, x_updated)
     end do
     call save_fresh(this%saved, prefix // '_m1.h5')
+    ! Earlier versions wrote no format attribute
+    call make_legacy(prefix // '_m1.h5')
 
     ! Into an object without constraints and with the default epsimin
     call init_mma(this%loaded, this%x_other, n, offset, 0.05_rp, -0.5_rp, &
@@ -541,9 +561,11 @@ contains
        checks(4) = real(read_m(prefix // '_m0.h5'), kind=rp)
        checks(5) = real(count_datasets(prefix // '_m0.h5', &
             constraint_names), kind=rp)
+       checks(6) = real(has_format(prefix // '_m1.h5'), kind=rp)
+       checks(7) = real(has_format(prefix // '_m0.h5'), kind=rp)
        call hdf5_session_finalize()
     end if
-    call MPI_Bcast(checks, 5, MPI_REAL_PRECISION%mpi_val, 0, &
+    call MPI_Bcast(checks, 7, MPI_REAL_PRECISION%mpi_val, 0, &
          NEKO_COMM%mpi_val, ierr)
 
     @assertEqual(0.0_rp, checks(1), message = "loaded file vs m = 1 file")
@@ -551,6 +573,8 @@ contains
     @assertEqual(4.0_rp, checks(3), message = "a0, a, c, d in the m = 1 file")
     @assertEqual(0.0_rp, checks(4), message = "m in the loaded file")
     @assertEqual(0.0_rp, checks(5), message = "a0, a, c, d in the loaded file")
+    @assertEqual(0.0_rp, checks(6), message = "format in the m = 1 file")
+    @assertEqual(1.0_rp, checks(7), message = "format in the loaded file")
 
     ! Guard against a vacuous pass: the update moved the design on
     @assertTrue(maxval(abs(x_dummy_next - x_updated)) .gt. 1.0e-3_rp, &
@@ -659,5 +683,49 @@ contains
     call h5fclose_f(file_id, ierr)
 
   end function read_m
+
+  !> Remove the format attribute from an MMA checkpoint, as earlier versions
+  !! did not write it. Rank 0 edits the file, the other ranks wait.
+  !! @param fname The checkpoint file.
+  subroutine make_legacy(fname)
+    character(len=*), intent(in) :: fname
+    integer(hid_t) :: file_id, grp_id
+    integer :: ierr
+
+    if (pe_rank .eq. 0) then
+       call hdf5_session_init()
+       call h5fopen_f(fname, H5F_ACC_RDWR_F, file_id, ierr)
+       call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+       call h5adelete_f(grp_id, 'format', ierr)
+       call h5gclose_f(grp_id, ierr)
+       call h5fclose_f(file_id, ierr)
+       call hdf5_session_finalize()
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+
+  end subroutine make_legacy
+
+  !> Whether an MMA checkpoint has the format attribute, read on this rank
+  !! only, in an HDF5 session of its own.
+  !! @param fname The checkpoint file.
+  !! @return 1 if the attribute exists, 0 otherwise.
+  function has_format(fname) result(found)
+    character(len=*), intent(in) :: fname
+    integer :: found
+    integer(hid_t) :: file_id, grp_id
+    logical :: exists
+    integer :: ierr
+
+    exists = .false.
+    call hdf5_session_init()
+    call h5fopen_f(fname, H5F_ACC_RDONLY_F, file_id, ierr)
+    call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+    call h5aexists_f(grp_id, 'format', exists, ierr)
+    call h5gclose_f(grp_id, ierr)
+    call h5fclose_f(file_id, ierr)
+    call hdf5_session_finalize()
+    found = merge(1, 0, exists)
+
+  end function has_format
 
 end module mma_unconstrained_hdf5

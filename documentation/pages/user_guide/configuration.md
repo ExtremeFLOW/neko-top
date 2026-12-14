@@ -454,12 +454,13 @@ crash or a runtime stop carry on.
 
 Earlier versions gave an MMA problem without constraints one dummy
 constraint, so that their checkpoints of such a problem hold one constraint.
-Such a checkpoint is accepted by a problem without constraints, with a
-warning in the log, and only the state of the design variables is taken from
-it. The file cannot tell the dummy constraint from a real one, so the same
-happens when a constraint has been removed from the case file since the
-checkpoint was written. Any other difference in the number of constraints is
-an error.
+A checkpoint written by an earlier version with one constraint is accepted
+by a problem without constraints, with a warning in the log, and only the
+state of the design variables is taken from it. Such a file cannot tell the
+dummy constraint from a real one: if it came from a problem with a real
+constraint, that constraint is dropped. Checkpoints written by the current
+version carry a format marker, and for them, as for any other difference in
+the number of constraints, a mismatch is an error.
 
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the

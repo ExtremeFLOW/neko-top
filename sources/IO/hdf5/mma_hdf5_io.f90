@@ -46,6 +46,11 @@ submodule (mma) mma_hdf5_io
   use hdf5_session, only: hdf5_session_init, hdf5_session_finalize
   implicit none
 
+  !> Format of the MMA checkpoint, written as the attribute `format`.
+  !! Checkpoints of earlier versions have no such attribute; they may hold
+  !! the dummy constraint of a problem without constraints.
+  integer, parameter :: MMA_CHECKPOINT_FORMAT = 2
+
 contains
 
   !> Write the MMA object to an HDF5 file (parallel-aware).
@@ -158,6 +163,12 @@ contains
     call h5acreate_f(grp_id, 'max_iter', H5T_NATIVE_INTEGER, filespace, &
          attr_id, ierr, h5p_default_f, h5p_default_f)
     call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, object%max_iter, ddim, ierr)
+    call h5aclose_f(attr_id, ierr)
+
+    call h5acreate_f(grp_id, 'format', H5T_NATIVE_INTEGER, filespace, &
+         attr_id, ierr, h5p_default_f, h5p_default_f)
+    call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, MMA_CHECKPOINT_FORMAT, ddim, &
+         ierr)
     call h5aclose_f(attr_id, ierr)
 
     ! Real-valued attributes
@@ -329,7 +340,7 @@ contains
     integer :: ierr, info, mpi_comm, mismatch
     integer :: n, n_global, m, max_iter, n_accum, n_array(pe_size)
     real(kind=rp) :: asyinit, asyincr, asydecr, epsimin, move_limit
-    logical :: move_limit_exists, dummy_constraint
+    logical :: move_limit_exists, format_exists, dummy_constraint
 
     character(len=*), parameter :: h5_group = '/MMA/checkpoint'
     character(len=12) :: bcknd, subsolver
@@ -409,6 +420,9 @@ contains
     call h5aread_f(attr_id, H5T_NEKO_REAL, epsimin, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
+    format_exists = .false.
+    call h5aexists_f(grp_id, 'format', format_exists, ierr)
+
     move_limit_exists = .false.
     call h5aexists_f(grp_id, 'move_limit', move_limit_exists, ierr)
     if (move_limit_exists) then
@@ -471,18 +485,23 @@ contains
 
     ! Earlier versions gave a problem without constraints one dummy
     ! constraint, with value -1, sensitivity 0 and no log column, so that
-    ! their checkpoints of such a problem hold m = 1. The file holds nothing
-    ! of the constraint but a, c and d, which come from the case file, so
-    ! that it cannot be told from a genuine constraint. A checkpoint with one
-    ! constraint is therefore taken into a problem without any, with a
-    ! warning, and only the state of the design variables is read from it.
-    ! Any other mismatch in m is an error.
-    dummy_constraint = object%unconstrained_problem .and. m .eq. 1
+    ! their checkpoints of such a problem hold m = 1. Those checkpoints have
+    ! no format attribute, and hold nothing of the constraint but a, c and d,
+    ! which come from the case file, so that the dummy constraint cannot be
+    ! told from a genuine one. A checkpoint without a format attribute and
+    ! with one constraint is therefore taken into a problem without any,
+    ! with a warning, and only the state of the design variables is read
+    ! from it. Any other mismatch in m is an error.
+    dummy_constraint = object%unconstrained_problem .and. m .eq. 1 .and. &
+         .not. format_exists
     if (dummy_constraint) then
        call neko_log%warning('mma: the checkpoint "' // trim(filename) // &
-            '" has one constraint, but the problem has none. It is taken ' // &
-            'to be the dummy constraint of a problem without constraints ' // &
-            'from an earlier version, and its constraint data is ignored.')
+            '" is from an earlier version and has one constraint, but ' // &
+            'the problem has none. It is taken to hold the dummy ' // &
+            'constraint those versions gave a problem without ' // &
+            'constraints, and only the state of the design variables is ' // &
+            'read. If it came from a problem with a real constraint, that ' // &
+            'constraint is now dropped.')
     else if (m .ne. object%m) then
        call neko_error('mma: mismatch in m during HDF5 read')
     end if

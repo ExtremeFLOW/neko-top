@@ -592,7 +592,7 @@ contains
   !  Volume constraint: init
   !=========================================================================!
   !> Constructor from the JSON entry of the case file. The entry gives the
-  !! `limit`, and optionally the `name`, `is_max` and a `constraint_mapping`.
+  !! `limit`, and optionally the `name`, `is_max` and a `mapping`.
   !! @param this The constraint.
   !! @param json The JSON entry of the constraint.
   !! @param design The design, which must be a
@@ -625,6 +625,8 @@ contains
   !!   - name  : constraint name (for logs)
   !!   - is_max: .false. => V > limit; .true. => V < limit
   !!   - limit : target volume fraction
+  !!   - parameters: the JSON entry of the constraint, which may give a
+  !!     `mapping`
   subroutine thermal_volume_constraint_init(this, design, coef, name, &
        is_max, limit, parameters)
     class(thermal_volume_constraint_t), intent(inout) :: this
@@ -656,8 +658,8 @@ contains
     this%has_mapping = .false.
     call this%constraint_mapping%init_base(coef)
     if (present(parameters)) then
-       if ('constraint_mapping' .in. parameters) then
-          call this%constraint_mapping%add(parameters, 'constraint_mapping')
+       if ('mapping' .in. parameters) then
+          call this%constraint_mapping%add(parameters, 'mapping')
           this%has_mapping = .true.
        end if
     end if
@@ -701,6 +703,11 @@ contains
 
   subroutine thermal_volume_constraint_free(this)
     class(thermal_volume_constraint_t), intent(inout) :: this
+
+    call this%constraint_mapping%free()
+    this%has_mapping = .false.
+    nullify(this%coef)
+
     call this%free_base()
   end subroutine thermal_volume_constraint_free
 
