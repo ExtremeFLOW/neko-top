@@ -718,7 +718,6 @@ In this tutorial we we select the MMA algorithm by prescribing
     "max_iterations": 100,
     "tolerance": 1.0e-3,
     "mma": {
-        "scale": 1000.0,
         "xmin": 0.0,
         "xmax": 1.0
     }
@@ -728,19 +727,15 @@ In this tutorial we we select the MMA algorithm by prescribing
 The key parameters selected are
 - a maximum of 100 optimization iterations (`"max_iterations": 100`)
 - a convergence criterion of 1.0e-3 (`"tolerance": 1.0e-3`)
-- a scaling factor of 1000 (`"scale": 1000.0`). It scales the constraint
-  values and their sensitivities only, not the objective function
-- no constraints: the `constraints` list is empty, and no `mma` key is needed
-  for it (there is no `mma.m` key)
+- no constraints: the `constraints` list is empty, so no `mma` key of the
+  constraints is given (`a0`, `a`, `c`, `d`, `scale` and `auto_scale` are
+  not read without constraints, and there is no `mma.m` key)
 - assert that \f$ \rho \in [0,1] \f$
 
 ```.json
 "xmin": 0.0,
 "xmax": 1.0
 ```
-
-Scaling factors can be adjusted to influence convergence rates of the optimization
-problem.
 
 ### The final case file
 The final case file should now read

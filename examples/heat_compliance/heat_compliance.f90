@@ -34,7 +34,8 @@ module heat_compliance
   use num_types, only: rp, sp, dp
   use objective, only: objective_t
   use design, only: design_t
-  use constraint, only: constraint_t
+  use constraint, only: constraint_t, constraint_allocate, &
+       register_constraint
   use vector, only: vector_t
   use vector_math, only: vector_rone, vector_cmult, vector_copy
   use field, only: field_t
@@ -76,6 +77,8 @@ module heat_compliance
   use comm, only: pe_rank, NEKO_COMM, pe_size, MPI_REAL_PRECISION
   implicit none
   private
+
+  public :: heat_compliance_register_types
 
   type, public, extends(objective_t) :: heat_compliance_t
      ! temperature
@@ -139,6 +142,9 @@ module heat_compliance
      type(mapping_handler_t) :: constraint_mapping
      logical :: has_mapping
    contains
+     !> Constructor from the JSON entry of the case file
+     procedure, public, pass(this) :: init_json => &
+          thermal_volume_constraint_init_json
      procedure, public, pass(this) :: init_from_components => &
           thermal_volume_constraint_init
      procedure, public, pass(this) :: free => thermal_volume_constraint_free
@@ -151,6 +157,24 @@ module heat_compliance
   end type thermal_volume_constraint_t
 
 contains
+
+  !> Register the volume constraint, so that the case file can list it under
+  !! `optimization.constraints` with the type `thermal_volume`. Call it before
+  !! the problem is initialised.
+  subroutine heat_compliance_register_types()
+    procedure(constraint_allocate), pointer :: volume
+
+    volume => thermal_volume_constraint_allocate
+    call register_constraint("thermal_volume", volume)
+  end subroutine heat_compliance_register_types
+
+  !> Allocate a constraint as a `thermal_volume_constraint_t`.
+  !! @param object The constraint to allocate.
+  subroutine thermal_volume_constraint_allocate(object)
+    class(constraint_t), allocatable, intent(inout) :: object
+    allocate(thermal_volume_constraint_t::object)
+  end subroutine thermal_volume_constraint_allocate
+
   !=========================================================================!
   !  Objective init
   !=========================================================================!
@@ -567,6 +591,34 @@ contains
   !=========================================================================!
   !  Volume constraint: init
   !=========================================================================!
+  !> Constructor from the JSON entry of the case file. The entry gives the
+  !! `limit`, and optionally the `name`, `is_max` and a `constraint_mapping`.
+  !! @param this The constraint.
+  !! @param json The JSON entry of the constraint.
+  !! @param design The design, which must be a
+  !! `thermal_conductivity_design_t`.
+  subroutine thermal_volume_constraint_init_json(this, json, design)
+    class(thermal_volume_constraint_t), intent(inout) :: this
+    type(json_file), intent(inout) :: json
+    class(design_t), intent(in) :: design
+    character(len=:), allocatable :: name
+    logical :: is_max
+    real(kind=rp) :: limit
+
+    call json_get_or_default(json, "name", name, "Volume constraint")
+    call json_get_or_default(json, "is_max", is_max, .false.)
+    call json_get(json, "limit", limit)
+
+    select type (design)
+    type is (thermal_conductivity_design_t)
+       call this%init_from_components(design, design%coef, name, is_max, &
+            limit, json)
+    class default
+       call neko_error("thermal_volume_constraint: the design must be a " // &
+            "thermal_conductivity_design_t")
+    end select
+  end subroutine thermal_volume_constraint_init_json
+
   !> Direct initializer:
   !!   - design: must be thermal_conductivity_design_t
   !!   - coef  : same coef used by the objective

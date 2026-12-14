@@ -185,7 +185,6 @@
             "max_iterations": 100,
             "tolerance": 1.0e-3,
             "mma": {
-                "scale": 1000.0,
                 "xmin": 0.0,
                 "xmax": 1.0
             }

@@ -227,17 +227,17 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Global arrays datasets
 
-    ddim(1) = 1
-    call h5screate_f(H5S_SCALAR_F, filespace, ierr)
-
-    call h5dcreate_f(grp_id, 'a0', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
-    call h5sclose_f(filespace, ierr)
-
-    ! The next batch are vectors of size m, which only exist when there are
-    ! constraints
+    ! The penalty parameters, a0 and the vectors of size m, only exist when
+    ! there are constraints
     if (.not. object%unconstrained_problem) then
+       ddim(1) = 1
+       call h5screate_f(H5S_SCALAR_F, filespace, ierr)
+
+       call h5dcreate_f(grp_id, 'a0', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
+       call h5sclose_f(filespace, ierr)
+
        ddim(1) = object%m
        drank = 1
 
@@ -329,7 +329,7 @@ contains
     integer :: ierr, info, mpi_comm, mismatch
     integer :: n, n_global, m, max_iter, n_accum, n_array(pe_size)
     real(kind=rp) :: asyinit, asyincr, asydecr, epsimin, move_limit
-    logical :: move_limit_exists
+    logical :: move_limit_exists, dummy_constraint
 
     character(len=*), parameter :: h5_group = '/MMA/checkpoint'
     character(len=12) :: bcknd, subsolver
@@ -468,7 +468,22 @@ contains
     if (mismatch .ne. 0) then
        call neko_error('mma: mismatch in n during HDF5 read')
     end if
-    if (m .ne. object%m) then
+
+    ! Earlier versions gave a problem without constraints one dummy
+    ! constraint, with value -1, sensitivity 0 and no log column, so that
+    ! their checkpoints of such a problem hold m = 1. The file holds nothing
+    ! of the constraint but a, c and d, which come from the case file, so
+    ! that it cannot be told from a genuine constraint. A checkpoint with one
+    ! constraint is therefore taken into a problem without any, with a
+    ! warning, and only the state of the design variables is read from it.
+    ! Any other mismatch in m is an error.
+    dummy_constraint = object%unconstrained_problem .and. m .eq. 1
+    if (dummy_constraint) then
+       call neko_log%warning('mma: the checkpoint "' // trim(filename) // &
+            '" has one constraint, but the problem has none. It is taken ' // &
+            'to be the dummy constraint of a problem without constraints ' // &
+            'from an earlier version, and its constraint data is ignored.')
+    else if (m .ne. object%m) then
        call neko_error('mma: mismatch in m during HDF5 read')
     end if
     if (max_iter .ne. object%max_iter) then
@@ -483,7 +498,10 @@ contains
     if (.not. abscmp(asydecr, object%asydecr)) then
        call neko_error('mma: mismatch in asydecr during HDF5 read')
     end if
-    if (.not. abscmp(epsimin, object%epsimin)) then
+    ! epsimin belongs to the subsolvers of the constraints, and its default
+    ! depends on m, so it is not compared for the dummy constraint
+    if (.not. dummy_constraint .and. &
+         .not. abscmp(epsimin, object%epsimin)) then
        call neko_error('mma: mismatch in epsimin during HDF5 read')
     end if
     if (move_limit_exists) then
@@ -501,15 +519,15 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Global arrays datasets
 
-    ! Read penalty parameters
-    ddim(1) = 1
-    call h5dopen_f(grp_id, 'a0', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
-
-    ! The penalty parameters of the constraints only exist when there are
-    ! constraints; m matches the object, checked above
+    ! The penalty parameters only exist when there are constraints; m
+    ! matches the object, checked above. Those of a dummy constraint are not
+    ! read, as the problem has no constraints.
     if (.not. object%unconstrained_problem) then
+       ddim(1) = 1
+       call h5dopen_f(grp_id, 'a0', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
+
        ddim(1) = m
        call h5dopen_f(grp_id, 'a', dset_id, ierr)
        call h5dread_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)

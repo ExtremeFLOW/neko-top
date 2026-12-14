@@ -159,8 +159,9 @@ whereas a change to `max_iter`, `asyinit`, `asyincr`, `asydecr`, `epsimin`,
 
 #### Design bounds and MMA coefficients
 - `a0`, `a`, `c`, and `d` are coefficients in the standard MMA subproblem
-  formulation. `a`, `c` and `d` belong to the constraints, and are not read
-  for a problem without constraints.
+  formulation. They belong to the constraints, `a0` as the coefficient of
+  the artificial variable \f$z\f$ that only exists with constraints, and
+  are not read for a problem without constraints.
 - `xmin` and `xmax` set global lower/upper bounds for all design variables.
 - `move_limit` restricts each update to a local interval around the current
   iterate. The effective interval used by MMA is `max(xmin, x - move_limit)` to
@@ -168,10 +169,12 @@ whereas a change to `max_iter`, `asyinit`, `asyincr`, `asydecr`, `epsimin`,
   used.
 
 #### Scaling options
-- `scale` sets the constraint scaling magnitude.
+- `scale` sets the constraint scaling magnitude. It is not read for a
+  problem without constraints, whose `scaling factor` column in
+  `optimization_data.csv` is then 1.
 - `auto_scale` enables adaptive scaling from the current constraint value at
-  each iteration. It needs at least one constraint, and is an error at setup
-  for a problem without constraints.
+  each iteration. It is taken from the first constraint, and is not used for
+  a problem without constraints.
 
 \note **`tolerance` is not mesh- or scale-invariant.** MMA's regularization
 terms, its interior-point barrier floor, and `epsimin` are absolute
@@ -445,6 +448,15 @@ from `max_iterations`, among those named after `checkpoint.path`,
 `checkpoint.base` and `checkpoint.format`. The optimization then restarts
 automatically from the file found, which lets a job that is requeued after a
 crash or a runtime stop carry on.
+
+Earlier versions gave an MMA problem without constraints one dummy
+constraint, so that their checkpoints of such a problem hold one constraint.
+Such a checkpoint is accepted by a problem without constraints, with a
+warning in the log, and only the state of the design variables is taken from
+it. The file cannot tell the dummy constraint from a real one, so the same
+happens when a constraint has been removed from the case file since the
+checkpoint was written. Any other difference in the number of constraints is
+an error.
 
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the
