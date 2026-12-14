@@ -113,7 +113,8 @@ MMA reads from `optimization.solver` itself.
 
 #### Design bounds and MMA coefficients
 - `a0`, `a`, `c`, and `d` are coefficients in the standard MMA subproblem
-  formulation.
+  formulation. `a`, `c` and `d` belong to the constraints, and are not read
+  for a problem without constraints.
 - `xmin` and `xmax` set global lower/upper bounds for all design variables.
 - `move_limit` restricts each update to a local interval around the current
   iterate. The effective interval used by MMA is `max(xmin, x - move_limit)` to
@@ -123,7 +124,8 @@ MMA reads from `optimization.solver` itself.
 #### Scaling options
 - `scale` sets the constraint scaling magnitude.
 - `auto_scale` enables adaptive scaling from the current constraint value at
-  each iteration.
+  each iteration. It needs at least one constraint, and is an error at setup
+  for a problem without constraints.
 
 \note **`tolerance` is not mesh- or scale-invariant.** MMA's regularization
 terms, its interior-point barrier floor, and `epsimin` are absolute

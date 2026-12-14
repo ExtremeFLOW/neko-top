@@ -235,26 +235,29 @@ contains
     call h5dclose_f(dset_id, ierr)
     call h5sclose_f(filespace, ierr)
 
-    ! The next batch are vectors of size m
-    ddim(1) = object%m
-    drank = 1
+    ! The next batch are vectors of size m, which only exist when there are
+    ! constraints
+    if (.not. object%unconstrained_problem) then
+       ddim(1) = object%m
+       drank = 1
 
-    call h5screate_simple_f(drank, ddim, filespace, ierr)
+       call h5screate_simple_f(drank, ddim, filespace, ierr)
 
-    call h5dcreate_f(grp_id, 'a', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dcreate_f(grp_id, 'a', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    call h5dcreate_f(grp_id, 'c', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%c%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dcreate_f(grp_id, 'c', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%c%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    call h5dcreate_f(grp_id, 'd', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%d%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dcreate_f(grp_id, 'd', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%d%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    ! Close the filespace and group
-    call h5sclose_f(filespace, ierr)
+       ! Close the filespace
+       call h5sclose_f(filespace, ierr)
+    end if
 
     ! ------------------------------------------------------------------------ !
     ! Write per-rank datasets
@@ -504,18 +507,22 @@ contains
     call h5dread_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
     call h5dclose_f(dset_id, ierr)
 
-    ddim(1) = m
-    call h5dopen_f(grp_id, 'a', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+    ! The penalty parameters of the constraints only exist when there are
+    ! constraints; m matches the object, checked above
+    if (.not. object%unconstrained_problem) then
+       ddim(1) = m
+       call h5dopen_f(grp_id, 'a', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    call h5dopen_f(grp_id, 'c', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%c%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dopen_f(grp_id, 'c', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%c%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    call h5dopen_f(grp_id, 'd', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%d%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dopen_f(grp_id, 'd', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%d%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
+    end if
 
     ! ------------------------------------------------------------------------ !
     ! Read per-rank datasets

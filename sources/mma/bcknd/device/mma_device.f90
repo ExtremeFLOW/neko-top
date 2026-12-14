@@ -58,6 +58,7 @@ submodule (mma) mma_device
   use logger, only: LOG_SIZE
   use math, only: NEKO_EPS
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+  use, intrinsic :: iso_c_binding, only: C_NULL_PTR
 
   implicit none
 
@@ -74,17 +75,23 @@ contains
     class(mma_t), intent(inout) :: this
     integer, intent(in) :: iter
     type(c_ptr), intent(inout) :: x
-    type(c_ptr), intent(in) :: df0dx, fval, dfdx
+    type(c_ptr), intent(in) :: df0dx
+    type(c_ptr), intent(in), optional :: fval, dfdx
 
     if (.not. this%is_initialized) then
        call neko_error("The MMA object is not initialized.")
     end if
+    call this%check_constraint_data(present(fval), present(dfdx))
 
     call profiler_start_region("MMA update")
 
     call profiler_start_region("MMA gensub")
     ! generate a convex approximation of the problem
-    call mma_gensub_device(this, iter, x, df0dx, fval, dfdx)
+    if (this%unconstrained_problem) then
+       call mma_gensub_device(this, iter, x, df0dx)
+    else
+       call mma_gensub_device(this, iter, x, df0dx, fval, dfdx)
+    end if
     call profiler_end_region("MMA gensub")
 
     !solve the approximation problem using interior point method
@@ -108,7 +115,10 @@ contains
 
   module subroutine mma_KKT_device(this, x, df0dx, fval, dfdx)
     class(mma_t), intent(inout) :: this
-    type(c_ptr), intent(in) :: x, df0dx, fval, dfdx
+    type(c_ptr), intent(in) :: x, df0dx
+    type(c_ptr), intent(in), optional :: fval, dfdx
+
+    call this%check_constraint_data(present(fval), present(dfdx))
 
     if (this%unconstrained_problem) then
        call mma_unconstrained_KKT_device(this, x, df0dx)
@@ -316,17 +326,21 @@ contains
     ! Generate the approximation sub problem by computing   !
     ! the lower and upper asymtotes and the other necessary !
     ! parameters (alpha, beta, p0j, q0j, pij, qij, ...).    !
+    ! The terms of the constraints (pij, qij, bi) are only  !
+    ! generated when there are constraints, from fval and   !
+    ! dfdx, which are absent otherwise.                     !
     ! ----------------------------------------------------- !
     class(mma_t), intent(inout) :: this
     type(c_ptr), intent(in) :: x
     type(c_ptr), intent(in) :: df0dx
-    type(c_ptr), intent(in) :: fval
-    type(c_ptr), intent(in) :: dfdx
+    type(c_ptr), intent(in), optional :: fval
+    type(c_ptr), intent(in), optional :: dfdx
 
     integer, intent(in) :: iter
     integer :: ierr
 
     type(vector_t), pointer :: x_diff, xmin_eff, xmax_eff
+    type(c_ptr) :: dfdx_d, pij_d, qij_d
     integer :: ind(3)
 
     call this%scratch%request(x_diff, ind(1), this%n, .false.)
@@ -364,40 +378,53 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Calculate p0j, q0j, pij, qij, alpha, and beta
 
+    ! Without constraints the kernels loop over m = 0 constraints, and never
+    ! touch the null pointers in place of dfdx, pij and qij
+    dfdx_d = C_NULL_PTR
+    pij_d = C_NULL_PTR
+    qij_d = C_NULL_PTR
+    if (.not. this%unconstrained_problem) then
+       dfdx_d = dfdx
+       pij_d = this%pij%x_d
+       qij_d = this%qij%x_d
+    end if
+
     if (this%subsolver .eq. "dip") then
        ! Following MMA::GenSub in the Cpp code by Niels (topopt_in_petsc,
        ! constraintModification = false): only the objective is
        ! regularised, by 0.5e-6/(upp - low).
-       call device_mma_gensub3_dip(x, df0dx, dfdx, this%low%x_d, &
+       call device_mma_gensub3_dip(x, df0dx, dfdx_d, this%low%x_d, &
             this%upp%x_d, xmin_eff%x_d, xmax_eff%x_d, this%alpha%x_d, &
-            this%beta%x_d, this%p0j%x_d, this%q0j%x_d, this%pij%x_d, &
-            this%qij%x_d, this%n, this%m)
+            this%beta%x_d, this%p0j%x_d, this%q0j%x_d, pij_d, qij_d, &
+            this%n, this%m)
     else
        ! Following mmasub by Svanberg: the objective and all constraints
        ! are regularised by 1e-5/max(x_diff, 1e-5).
-       call device_mma_gensub3(x, df0dx, dfdx, this%low%x_d, &
+       call device_mma_gensub3(x, df0dx, dfdx_d, this%low%x_d, &
             this%upp%x_d, xmin_eff%x_d, xmax_eff%x_d, this%alpha%x_d, &
-            this%beta%x_d, this%p0j%x_d, this%q0j%x_d, this%pij%x_d, &
-            this%qij%x_d, this%n, this%m)
+            this%beta%x_d, this%p0j%x_d, this%q0j%x_d, pij_d, qij_d, &
+            this%n, this%m)
     end if
 
     ! ------------------------------------------------------------------------ !
     ! Computing bi as defined in page 5
 
-    ! A rank without design variables does not write bi, and must add zero
-    ! to the sum over the ranks below
-    call device_cfill(this%bi%x_d, 0.0_rp, this%m)
-    call device_mma_gensub4(x, this%low%x_d, this%upp%x_d, this%pij%x_d, &
-         this%qij%x_d, this%n, this%m, this%bi%x_d)
+    if (.not. this%unconstrained_problem) then
+       ! A rank without design variables does not write bi, and must add zero
+       ! to the sum over the ranks below
+       call device_cfill(this%bi%x_d, 0.0_rp, this%m)
+       call device_mma_gensub4(x, this%low%x_d, this%upp%x_d, this%pij%x_d, &
+            this%qij%x_d, this%n, this%m, this%bi%x_d)
 
-    call device_memcpy(this%bi%x, this%bi%x_d, this%m, DEVICE_TO_HOST, &
-         sync = .true.)
-    call MPI_Allreduce(MPI_IN_PLACE, this%bi%x, this%m, &
-         mpi_real_precision, mpi_sum, neko_comm, ierr)
-    call device_memcpy(this%bi%x, this%bi%x_d, this%m, HOST_TO_DEVICE, &
-         sync = .true.)
+       call device_memcpy(this%bi%x, this%bi%x_d, this%m, DEVICE_TO_HOST, &
+            sync = .true.)
+       call MPI_Allreduce(MPI_IN_PLACE, this%bi%x, this%m, &
+            mpi_real_precision, mpi_sum, neko_comm, ierr)
+       call device_memcpy(this%bi%x, this%bi%x_d, this%m, HOST_TO_DEVICE, &
+            sync = .true.)
 
-    call device_sub2(this%bi%x_d, fval, this%m)
+       call device_sub2(this%bi%x_d, fval, this%m)
+    end if
 
     call this%scratch%relinquish(ind)
   end subroutine mma_gensub_device

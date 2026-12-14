@@ -95,9 +95,13 @@ module mma
      real(kind=rp) :: a0, asyinit, asyincr, asydecr, epsimin, &
           residumax, residunorm
      real(kind=rp) :: move_limit = 0.2_rp
-     type(vector_t) :: xold1, xold2, low, upp, alpha, beta, a, c, d, xmax, xmin
+     type(vector_t) :: xold1, xold2, low, upp, alpha, beta, xmax, xmin
+     !> Penalty parameters of the constraints, only initialised when m > 0
+     type(vector_t) :: a, c, d
      logical :: is_initialized = .false.
      logical :: is_updated = .false.
+     !> No constraints (m = 0): the constraint parameters, the subproblem
+     !! terms of the constraints and the duals are never initialised
      logical :: unconstrained_problem = .false.
      type(scratch_registry_t) :: scratch
      character(len=:), allocatable :: subsolver, bcknd
@@ -106,11 +110,13 @@ module mma
 
      ! Internal dummy variables for MMA
      type(vector_t) :: p0j, q0j
+     !> Subproblem terms of the constraints, only initialised when m > 0
      type(matrix_t) :: pij, qij
      type(vector_t) :: bi
 
      !---nesessary for KKT check after updating df0dx, fval, dfdx --------
      real(kind=rp) :: z, zeta
+     ! Duals of the subproblem, only initialised when m > 0
      type(vector_t) :: y, lambda, s, mu
      type(vector_t) :: xsi, eta
    contains
@@ -143,6 +149,8 @@ module mma
 
      ! Private utilities
      procedure, pass(this) :: copy_from => mma_copy_from
+     procedure, pass(this) :: check_constraint_data => &
+          mma_check_constraint_data
 
   end type mma_t
 
@@ -171,40 +179,46 @@ module mma
   ! interface for cpu backend module subroutines
 
   interface
-     ! CPU update function, runs one iteration of MMA
+     ! CPU update function, runs one iteration of MMA. fval and dfdx are
+     ! required when m > 0 and not referenced when m = 0.
      module subroutine mma_update_cpu(this, iter, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        integer, intent(in) :: iter
        real(kind=rp), dimension(this%n), intent(inout) :: x
        real(kind=rp), dimension(this%n), intent(in) :: df0dx
-       real(kind=rp), dimension(this%m), intent(in) :: fval
-       real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
+       real(kind=rp), dimension(this%m), intent(in), optional :: fval
+       real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
      end subroutine mma_update_cpu
 
-     ! CPU KKT check for convergence
+     ! CPU KKT check for convergence. fval and dfdx are required when m > 0
+     ! and not referenced when m = 0.
      module subroutine mma_KKT_cpu(this, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        real(kind=rp), dimension(this%n), intent(in) :: x
        real(kind=rp), dimension(this%n), intent(in) :: df0dx
-       real(kind=rp), dimension(this%m), intent(in) :: fval
-       real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
+       real(kind=rp), dimension(this%m), intent(in), optional :: fval
+       real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
      end subroutine mma_KKT_cpu
 
      ! ========================================================================== !
      ! interface for device backend module subroutines
 
-     ! Device update function, runs one iteration of MMA
+     ! Device update function, runs one iteration of MMA. fval and dfdx are
+     ! required when m > 0 and not referenced when m = 0.
      module subroutine mma_update_device(this, iter, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        integer, intent(in) :: iter
        type(c_ptr), intent(inout) :: x
-       type(c_ptr), intent(in) :: df0dx, fval, dfdx
+       type(c_ptr), intent(in) :: df0dx
+       type(c_ptr), intent(in), optional :: fval, dfdx
      end subroutine mma_update_device
 
-     !> Device KKT check for convergence
+     !> Device KKT check for convergence. fval and dfdx are required when
+     !! m > 0 and not referenced when m = 0.
      module subroutine mma_KKT_device(this, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
-       type(c_ptr), intent(in) :: x, df0dx, fval, dfdx
+       type(c_ptr), intent(in) :: x, df0dx
+       type(c_ptr), intent(in), optional :: fval, dfdx
      end subroutine mma_KKT_device
 
   end interface
@@ -260,7 +274,7 @@ contains
     !                z >= 0,   y_i >= 0,         i = 1,...,m             !
     ! -------------------------------------------------------------------!
     real(kind=rp), dimension(n) :: xmax, xmin
-    real(kind=rp), dimension(m) :: a, c, d
+    real(kind=rp), allocatable :: a(:), c(:), d(:)
     character(len=:), allocatable :: subsolver, bcknd, bcknd_default
 
     ! For reading the values from json and then set the value for the arrays
@@ -301,27 +315,44 @@ contains
     call json_get_or_default(json, 'mma.xmin', xmin_const, xmin_default)
     call json_get_or_default(json, 'mma.xmax', xmax_const, xmax_default)
     call json_get_or_default(json, 'mma.a0', a0, a0_default)
-    call json_get_or_default(json, 'mma.a', a_const, a_default)
-    call json_get_or_default(json, 'mma.c', c_const, c_default)
-    call json_get_or_default(json, 'mma.d', d_const, d_default)
     call json_get_or_default(json, 'mma.move_limit', move_limit, move_limit_default)
 
     call json_get_or_default(json, 'mma.scale', scale, scale_default)
     call json_get_or_default(json, 'mma.auto_scale', auto_scale, auto_scale_default)
 
-    ! Initialize the MMA object with the parsed parameters
-    a = a_const
-    c = c_const
-    d = d_const
+    ! The automatic scale is taken from the value of the first constraint
+    if (auto_scale .and. m .eq. 0) then
+       call neko_error("MMA: auto_scale requires at least one constraint, " // &
+            "but the problem has none.")
+    end if
+
     xmin = xmin_const
     xmax = xmax_const
 
     ! ------------------------------------------------------------------------ !
-    ! Initialize the MMA object with the parameters read from json
+    ! Initialize the MMA object with the parameters read from json. The
+    ! penalty parameters of the constraints are only read when there are any.
 
-    call this%init(x, n, m, a0, a, c, d, xmin, xmax, &
-         max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
-         move_limit, bisection)
+    if (m .gt. 0) then
+       call json_get_or_default(json, 'mma.a', a_const, a_default)
+       call json_get_or_default(json, 'mma.c', c_const, c_default)
+       call json_get_or_default(json, 'mma.d', d_const, d_default)
+
+       allocate(a(m), c(m), d(m))
+       a = a_const
+       c = c_const
+       d = d_const
+
+       call this%init(x, n, m, a0, a, c, d, xmin, xmax, &
+            max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
+            move_limit, bisection)
+    else
+       call this%init(x, n, m, a0, xmin = xmin, xmax = xmax, &
+            max_iter = max_iter, epsimin = epsimin, asyinit = asyinit, &
+            asyincr = asyincr, asydecr = asydecr, bcknd = bcknd, &
+            subsolver = subsolver, move_limit = move_limit, &
+            bisection = bisection)
+    end if
 
   end subroutine mma_init_from_json
 
@@ -372,11 +403,11 @@ contains
   !! @param a0 MMA parameter \f$ a_0 \f$, the coefficient of z in the
   !! objective of the subproblem.
   !! @param a MMA parameters \f$ a_i \f$, of size m, the coefficients of z
-  !! in the constraints.
+  !! in the constraints. Required when m > 0, not referenced when m = 0.
   !! @param c MMA parameters \f$ c_i \f$, of size m, the linear penalties
-  !! on y.
+  !! on y. Required when m > 0, not referenced when m = 0.
   !! @param d MMA parameters \f$ d_i \f$, of size m, the quadratic
-  !! penalties on y.
+  !! penalties on y. Required when m > 0, not referenced when m = 0.
   !! @param xmin Lower bounds of the design variables, of size n.
   !! @param xmax Upper bounds of the design variables, of size n.
   !! @param max_iter Max iterations for the subproblem (default 100).
@@ -417,7 +448,7 @@ contains
     !                z >= 0,   y_i >= 0,         i = 1,...,m             !
     ! -------------------------------------------------------------------!
     real(kind=rp), intent(in), dimension(n) :: xmax, xmin
-    real(kind=rp), intent(in), dimension(m) :: a, c, d
+    real(kind=rp), intent(in), dimension(m), optional :: a, c, d
     real(kind=rp), intent(in) :: a0
     integer, intent(in), optional :: max_iter
     real(kind=rp), intent(in), optional :: epsimin, asyinit, asyincr, asydecr
@@ -434,6 +465,12 @@ contains
     this%m = m
     this%unconstrained_problem = m .eq. 0
 
+    if (.not. this%unconstrained_problem .and. &
+         .not. (present(a) .and. present(c) .and. present(d))) then
+       call neko_error("MMA: the parameters a, c and d are required " // &
+            "when there are constraints.")
+    end if
+
     call mma_vector_init(this%xold1, n)
     call mma_vector_init(this%xold2, n)
     this%xold1 = x
@@ -448,9 +485,6 @@ contains
     call mma_vector_init(this%alpha, n)
     call mma_vector_init(this%beta, n)
 
-    call this%a%init(m)
-    call this%c%init(m)
-    call this%d%init(m)
     call mma_vector_init(this%low, n)
     call mma_vector_init(this%upp, n)
     call mma_vector_init(this%xmax, n)
@@ -459,33 +493,44 @@ contains
     !internal dummy variables for MMA
     call mma_vector_init(this%p0j, n)
     call mma_vector_init(this%q0j, n)
-    call this%pij%init(m, n)
-    call this%qij%init(m, n)
-    call this%bi%init(m)
 
-    ! Necessary for KKT check after updating df0dx, fval, dfdx
-    call this%y%init(m)
-    call this%lambda%init(m)
-    call this%s%init(m)
-    call this%mu%init(m)
-    call mma_vector_init(this%xsi, n)
-    call mma_vector_init(this%eta, n)
+    this%a0 = a0
     this%z = 0.0_rp
     this%zeta = 0.0_rp
 
-    this%a0 = a0
-    this%a%x = a
-    this%c%x = c
-    this%d%x = d
+    ! The parameters, the subproblem terms and the duals of the constraints
+    if (.not. this%unconstrained_problem) then
+       call this%a%init(m)
+       call this%c%init(m)
+       call this%d%init(m)
+
+       call this%pij%init(m, n)
+       call this%qij%init(m, n)
+       call this%bi%init(m)
+
+       ! Necessary for KKT check after updating df0dx, fval, dfdx
+       call this%y%init(m)
+       call this%lambda%init(m)
+       call this%s%init(m)
+       call this%mu%init(m)
+       call mma_vector_init(this%xsi, n)
+       call mma_vector_init(this%eta, n)
+
+       this%a%x = a
+       this%c%x = c
+       this%d%x = d
+    end if
 
     ! Set the bounds for the design variable based on the problem
     this%xmax%x = xmax
     this%xmin%x = xmin
 
     if (NEKO_BCKND_DEVICE .eq. 1) then
-       call this%a%copy_from(HOST_TO_DEVICE, sync = .false.)
-       call this%c%copy_from(HOST_TO_DEVICE, sync = .false.)
-       call this%d%copy_from(HOST_TO_DEVICE, sync = .false.)
+       if (.not. this%unconstrained_problem) then
+          call this%a%copy_from(HOST_TO_DEVICE, sync = .false.)
+          call this%c%copy_from(HOST_TO_DEVICE, sync = .false.)
+          call this%d%copy_from(HOST_TO_DEVICE, sync = .false.)
+       end if
        call this%xmax%copy_from(HOST_TO_DEVICE, sync = .false.)
        call this%xmin%copy_from(HOST_TO_DEVICE, sync = .true.)
     end if
@@ -585,21 +630,23 @@ contains
     write(log_msg, '(A10,1X,E11.5)') 'movelimit ', this%move_limit
     call neko_log%message(log_msg)
 
-    call neko_log%message('Parameters a')
-    do i = 1, this%m
-       write(log_msg, '(3X,A,I2,A,E11.5)') 'a(', i, ') = ', this%a%x(i)
-       call neko_log%message(log_msg)
-    end do
-    call neko_log%message('Parameters c')
-    do i = 1, this%m
-       write(log_msg, '(3X,A,I2,A,E11.5)') 'c(', i, ') = ', this%c%x(i)
-       call neko_log%message(log_msg)
-    end do
-    call neko_log%message('Parameters d')
-    do i = 1, this%m
-       write(log_msg, '(3X,A,I2,A,E11.5)') 'd(', i, ') = ', this%d%x(i)
-       call neko_log%message(log_msg)
-    end do
+    if (.not. this%unconstrained_problem) then
+       call neko_log%message('Parameters a')
+       do i = 1, this%m
+          write(log_msg, '(3X,A,I2,A,E11.5)') 'a(', i, ') = ', this%a%x(i)
+          call neko_log%message(log_msg)
+       end do
+       call neko_log%message('Parameters c')
+       do i = 1, this%m
+          write(log_msg, '(3X,A,I2,A,E11.5)') 'c(', i, ') = ', this%c%x(i)
+          call neko_log%message(log_msg)
+       end do
+       call neko_log%message('Parameters d')
+       do i = 1, this%m
+          write(log_msg, '(3X,A,I2,A,E11.5)') 'd(', i, ') = ', this%d%x(i)
+          call neko_log%message(log_msg)
+       end do
+    end if
 
     call neko_log%end_section()
 
@@ -611,13 +658,28 @@ contains
   ! Updator and KKT checker
 
   !> Call the update function based on the backend
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The design variables, updated in place.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values. Required when m > 0, not referenced
+  !! when m = 0.
+  !! @param dfdx The constraint sensitivities. Required when m > 0, not
+  !! referenced when m = 0.
   subroutine mma_update_vector(this, iter, x, df0dx, fval, dfdx)
     class(mma_t), intent(inout) :: this
     integer, intent(in) :: iter
     type(vector_t), intent(inout) :: x
-    type(vector_t), intent(inout) :: df0dx, fval
-    type(matrix_t), intent(inout) :: dfdx
+    type(vector_t), intent(inout) :: df0dx
+    type(vector_t), intent(inout), optional :: fval
+    type(matrix_t), intent(inout), optional :: dfdx
     real(kind=rp) :: x_empty(0), df0dx_empty(0)
+
+    if (this%unconstrained_problem) then
+       call mma_update_unconstrained_vector(this, iter, x, df0dx)
+       return
+    end if
+    call this%check_constraint_data(present(fval), present(dfdx))
 
     call profiler_start_region('FullMMAupdate')
     ! Select backend type
@@ -653,12 +715,68 @@ contains
     call profiler_end_region('FullMMAupdate')
   end subroutine mma_update_vector
 
+  !> Call the update function of a problem without constraints based on the
+  !! backend
+  !! @param this The MMA object, with m = 0.
+  !! @param iter The outer iteration number.
+  !! @param x The design variables, updated in place.
+  !! @param df0dx The sensitivities of the objective.
+  subroutine mma_update_unconstrained_vector(this, iter, x, df0dx)
+    class(mma_t), intent(inout) :: this
+    integer, intent(in) :: iter
+    type(vector_t), intent(inout) :: x
+    type(vector_t), intent(inout) :: df0dx
+    real(kind=rp) :: x_empty(0), df0dx_empty(0)
+
+    call profiler_start_region('FullMMAupdate')
+    select case (this%bcknd)
+    case ("cpu")
+       if (NEKO_BCKND_DEVICE .eq. 1) then
+          call x%copy_from(DEVICE_TO_HOST, sync = .false.)
+          call df0dx%copy_from(DEVICE_TO_HOST, sync = .true.)
+       end if
+
+       ! The host arrays of the design and its sensitivities may be
+       ! unallocated on a rank without design variables
+       if (this%n .gt. 0) then
+          call mma_update_cpu(this, iter, x%x, df0dx%x)
+       else
+          call mma_update_cpu(this, iter, x_empty, df0dx_empty)
+       end if
+
+       if (NEKO_BCKND_DEVICE .eq. 1) then
+          call x%copy_from(HOST_TO_DEVICE, sync = .true.)
+       end if
+
+    case ("device")
+       call mma_update_device(this, iter, x%x_d, df0dx%x_d)
+    case default
+       call neko_error('mma_update_vector: Unknown backend: ' // &
+            trim(this%bcknd))
+    end select
+    call profiler_end_region('FullMMAupdate')
+  end subroutine mma_update_unconstrained_vector
+
   !> Call the KKT ckeck function based on the backend
+  !! @param this The MMA object.
+  !! @param x The design variables.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values. Required when m > 0, not referenced
+  !! when m = 0.
+  !! @param dfdx The constraint sensitivities. Required when m > 0, not
+  !! referenced when m = 0.
   subroutine mma_KKT_vector(this, x, df0dx, fval, dfdx)
     class(mma_t), intent(inout) :: this
-    type(vector_t), intent(inout) :: x, df0dx, fval
-    type(matrix_t), intent(inout) :: dfdx
+    type(vector_t), intent(inout) :: x, df0dx
+    type(vector_t), intent(inout), optional :: fval
+    type(matrix_t), intent(inout), optional :: dfdx
     real(kind=rp) :: x_empty(0), df0dx_empty(0)
+
+    if (this%unconstrained_problem) then
+       call mma_KKT_unconstrained_vector(this, x, df0dx)
+       return
+    end if
+    call this%check_constraint_data(present(fval), present(dfdx))
 
     ! Select backend type
     select case (this%bcknd )
@@ -684,6 +802,38 @@ contains
             trim(this%bcknd))
     end select
   end subroutine mma_KKT_vector
+
+  !> Call the KKT check function of a problem without constraints based on
+  !! the backend
+  !! @param this The MMA object, with m = 0.
+  !! @param x The design variables.
+  !! @param df0dx The sensitivities of the objective.
+  subroutine mma_KKT_unconstrained_vector(this, x, df0dx)
+    class(mma_t), intent(inout) :: this
+    type(vector_t), intent(inout) :: x, df0dx
+    real(kind=rp) :: x_empty(0), df0dx_empty(0)
+
+    select case (this%bcknd)
+    case ("cpu")
+       if (NEKO_BCKND_DEVICE .eq. 1) then
+          call x%copy_from(DEVICE_TO_HOST, sync = .false.)
+          call df0dx%copy_from(DEVICE_TO_HOST, sync = .true.)
+       end if
+
+       ! The host arrays of the design and its sensitivities may be
+       ! unallocated on a rank without design variables
+       if (this%n .gt. 0) then
+          call mma_KKT_cpu(this, x%x, df0dx%x)
+       else
+          call mma_KKT_cpu(this, x_empty, df0dx_empty)
+       end if
+    case ("device")
+       call mma_KKT_device(this, x%x_d, df0dx%x_d)
+    case default
+       call neko_error('mma_KKT_vector: Unknown backend: ' // &
+            trim(this%bcknd))
+    end select
+  end subroutine mma_KKT_unconstrained_vector
 
   ! ========================================================================== !
   ! IO Functions
@@ -792,6 +942,23 @@ contains
   ! ========================================================================== !
   ! Private utilities
 
+  !> Stop with an error when the constraint data is missing for a problem
+  !! with constraints.
+  !! @param this The MMA object.
+  !! @param has_fval Whether the constraint values were passed.
+  !! @param has_dfdx Whether the constraint sensitivities were passed.
+  subroutine mma_check_constraint_data(this, has_fval, has_dfdx)
+    class(mma_t), intent(in) :: this
+    logical, intent(in) :: has_fval, has_dfdx
+
+    if (this%unconstrained_problem) return
+    if (.not. (has_fval .and. has_dfdx)) then
+       call neko_error("MMA: the constraint values and sensitivities are " // &
+            "required when there are constraints.")
+    end if
+
+  end subroutine mma_check_constraint_data
+
   !> Initialise a vector of n design variables, with a host array also for
   !! n = 0. vector_t leaves the host array of an empty vector unallocated,
   !! but the cpu backend references the host arrays of these vectors on every
@@ -831,20 +998,27 @@ contains
     call this%low%copy_from(direction, sync = .false.)
     call this%upp%copy_from(direction, sync = .false.)
 
+    call this%p0j%copy_from(direction, sync = .false.)
+    call this%q0j%copy_from(direction, sync = .false.)
+    call this%alpha%copy_from(direction, sync = .false.)
+
+    ! Without constraints the state ends here
+    if (this%unconstrained_problem) then
+       call this%beta%copy_from(direction, sync = sync)
+       return
+    end if
+    call this%beta%copy_from(direction, sync = .false.)
+
     call this%a%copy_from(direction, sync = .false.)
     call this%c%copy_from(direction, sync = .false.)
     call this%d%copy_from(direction, sync = .false.)
     call this%y%copy_from(direction, sync = .false.)
     call this%s%copy_from(direction, sync = .false.)
 
-    call this%p0j%copy_from(direction, sync = .false.)
-    call this%q0j%copy_from(direction, sync = .false.)
     call this%pij%copy_from(direction, sync = .false.)
     call this%qij%copy_from(direction, sync = .false.)
     call this%bi%copy_from(direction, sync = .false.)
 
-    call this%alpha%copy_from(direction, sync = .false.)
-    call this%beta%copy_from(direction, sync = .false.)
     call this%lambda%copy_from(direction, sync = .false.)
     call this%mu%copy_from(direction, sync = .false.)
     call this%xsi%copy_from(direction, sync = .false.)
