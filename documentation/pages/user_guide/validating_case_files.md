@@ -179,8 +179,11 @@ A schema that accepts a case file is not a guarantee that the run works:
   64 characters without its trailing blanks, since a registered name is
   stored in 64 characters and could never match it. One rule
   involves registered types: a design of any type other than `brinkman` is
-  rejected together with a `brinkman_dissipation` objective or a `volume`
-  constraint, because both stop the run on any other design.
+  rejected together with a `brinkman_dissipation` objective, because the
+  objective stops the run on any other design. A `volume` constraint is
+  accepted with any design: it needs one value per node of the fluid mesh,
+  which the schema cannot see and the constraint checks at set-up (see
+  \ref constraint_volume).
 
 The rules that were considered and left out for that reason are listed with
 their code behaviour in the schema tests (`ACCEPTED_AFTER_THE_TRIM` in

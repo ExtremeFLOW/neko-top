@@ -26,8 +26,7 @@ S, U = "steady", "unsteady"
 PLACES = {
     "objective": (S, "optimization.objectives[0]", {}),
     "constraint": (S, "optimization.constraints[0]", {}),
-    # A non-Brinkman design cannot carry the volume constraint.
-    "design": (S, "optimization.design", {"optimization.constraints": DEL}),
+    "design": (S, "optimization.design", {}),
     # The steepest descent solver takes no constraints, a registered one
     # may; the fixture with mma is used.
     "solver": (S, "optimization.solver", {}),
@@ -196,13 +195,14 @@ def test_built_in_type_with_a_bad_parameter(top_validator, name, base, edits,
 
 
 # --------------------------------------------------------------------------- #
-# brinkman_dissipation_objective.f90:210-219 and volume_constraint.f90:
-# 305-311 abort unless the design is the Brinkman design.
+# brinkman_dissipation_objective.f90:210-219 aborts unless the design is the
+# Brinkman design. The volume constraint takes any design with one value per
+# fluid-mesh node, which the setup checks and the schema cannot see.
 # --------------------------------------------------------------------------- #
-def test_registered_design_rejects_the_volume_constraint(top_validator):
+def test_registered_design_takes_the_volume_constraint(top_validator):
     instance = build(S, {"optimization.design": {"type": "my_design"}})
-    paths = error_paths(top_validator, instance)
-    assert any("constraints[0]" in path for path in paths), sorted(paths)
+    found = errors(top_validator, instance)
+    assert not found, short(found)
 
 
 def test_registered_design_rejects_brinkman_dissipation(top_validator):

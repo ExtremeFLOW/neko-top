@@ -253,11 +253,16 @@ Once registered, the type is used like a built-in one:
 }
 ```
 
-The `brinkman_dissipation` objective and the `volume` constraint work only
-with the `brinkman` design: with a design of any other type, a registered one
-included, they stop the run with "Brinkman dissipation only works with
-brinkman_design" or "Volume constraint only works with brinkman_design". The
-case-file schema rejects these combinations, see \ref validating_case_files.
+The `brinkman_dissipation` objective works only with the `brinkman` design:
+with a design of any other type, a registered one included, it stops the run
+with "Brinkman dissipation only works with brinkman_design". The case-file
+schema rejects this combination, see \ref validating_case_files.
+
+The `volume` constraint works with a design of any type that holds one value
+per node of the fluid mesh, ordered as the nodes of the fluid; see
+\ref constraint_volume for the check at set-up. This holds once the
+generalisation of the volume constraint to any design is merged; until then
+the constraint stops the run on any design other than `brinkman`.
 
 A design of a named type, built-in or registered, can also be allocated
 without being initialised, with `design_allocator(object, type_name)`.
