@@ -253,5 +253,11 @@ Once registered, the type is used like a built-in one:
 }
 ```
 
+The `brinkman_dissipation` objective and the `volume` constraint work only
+with the `brinkman` design: with a design of any other type, a registered one
+included, they stop the run with "Brinkman dissipation only works with
+brinkman_design" or "Volume constraint only works with brinkman_design". The
+case-file schema rejects these combinations, see \ref validating_case_files.
+
 A design of a named type, built-in or registered, can also be allocated
 without being initialised, with `design_allocator(object, type_name)`.

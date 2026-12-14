@@ -236,8 +236,8 @@
       "additionalProperties": false
     },
     "registeredObjective": {
-      "description": "A objective type registered with `register_objective` in user code, which reads its own keys; only `type` is checked here. See the user guide, Custom objectives and constraints.",
-      "$comment": "sources/problem/objectives/objective_factory.f90:127-145: a `type` that is not a built-in name is looked up among the registered types, and aborts if none matches. A registered name is stored in character(len=NEKO_TYPENAME_LEN) (:60, 64 in neko src/common/utils.f90:44) and compared after trim, so a longer `type` never matches. register_objective aborts for a built-in name (:160-165). The `not` pattern also rejects the built-in names (`viscous_dissipation`, `scalar_mixing`, `brinkman_dissipation`) written with other case, with `-`, a blank or nothing for `_`, or with blanks around them: such a name is either the built-in type itself (trailing blanks are trimmed) or almost certainly a misspelling of it. Any other misspelling is indistinguishable from a registered name.",
+      "description": "An objective type registered with `register_objective` in user code, which reads its own keys; only `type` is checked here. See the user guide, Custom objectives and constraints.",
+      "$comment": "sources/problem/objectives/objective_factory.f90:127-145: a `type` that is not a built-in name is looked up among the registered types, and aborts if none matches. The allocator compares trim(type) with the built-in names case-sensitively, so the built-in names (`viscous_dissipation`, `scalar_mixing`, `brinkman_dissipation`), with or without trailing blanks, select the built-in type and are excluded here; register_objective refuses exactly those names (:160-165). Any other string, including a built-in name in another case, with other separators or with leading blanks, is a legal registered name. A registered name is stored in character(len=NEKO_TYPENAME_LEN) (:60, 64 in neko src/common/utils.f90:44) and compared after trim, so the pattern bounds the name without its trailing blanks to 1 to 64 characters: a longer one is truncated on registration and never matches.",
       "type": "object",
       "required": [
         "type"
@@ -245,10 +245,9 @@
       "properties": {
         "type": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
+          "pattern": "^.{0,63}[^ ] *$",
           "not": {
-            "pattern": "^ *([Vv][Ii][Ss][Cc][Oo][Uu][Ss][-_ ]?[Dd][Ii][Ss][Ss][Ii][Pp][Aa][Tt][Ii][Oo][Nn]|[Ss][Cc][Aa][Ll][Aa][Rr][-_ ]?[Mm][Ii][Xx][Ii][Nn][Gg]|[Bb][Rr][Ii][Nn][Kk][Mm][Aa][Nn][-_ ]?[Dd][Ii][Ss][Ss][Ii][Pp][Aa][Tt][Ii][Oo][Nn]) *$"
+            "pattern": "^(viscous_dissipation|scalar_mixing|brinkman_dissipation) *$"
           }
         }
       },

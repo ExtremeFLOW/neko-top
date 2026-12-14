@@ -198,8 +198,8 @@ def excluded_names(schemas, schema: str, name: str, branch: str):
                          ids=[row[0] for row in REGISTERED_FAMILIES])
 def test_registered_branch_excludes_the_built_in_types(schemas, row):
     """The registered-type branch is in the union, and its pattern of
-    excluded names covers every built-in label of the allocator, which are
-    the names `register` refuses (KNOWN_TYPES)."""
+    excluded names is every built-in label of the allocator, which are the
+    names `register` refuses (KNOWN_TYPES), and nothing else."""
     family, schema, name, branch, source, register = row
     labels = case_labels(source, f"{family}_allocator")
     assert labels == known_list(source, "KNOWN_TYPES"), family
@@ -208,6 +208,12 @@ def test_registered_branch_excludes_the_built_in_types(schemas, row):
     missing = {label for label in labels if not excluded.search(label)}
     assert not missing, f"{family}: built-in names not excluded: {missing}"
     assert not excluded.search(f"my_{family}")
+    # Exactly the names the allocator selects: trailing blanks are trimmed,
+    # but the comparison is case-sensitive and leading blanks are kept.
+    for label in labels:
+        assert excluded.search(label + "  "), label
+        assert not excluded.search(label.upper()), label
+        assert not excluded.search(" " + label), label
 
 
 def test_state_recovery_type_is_a_property_not_a_oneof(schemas):

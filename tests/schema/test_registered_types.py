@@ -4,9 +4,10 @@ A `type` that is not a built-in name is looked up among the types that user
 code registered with `register_objective`, `register_constraint`,
 `register_design` or `register_optimizer`. The schemas cannot know those
 types, so they accept any other `type` string with free keys, and check the
-built-in types in full. Names that only differ from a built-in one by case,
-by `-`, a blank or nothing for `_`, or by blanks around them are rejected:
-they are the built-in type itself or a misspelling of it.
+built-in types in full. The allocators compare `trim(type)` with the
+built-in names case-sensitively, so only a built-in name with or without
+trailing blanks is the built-in type; a built-in name in another case, with
+other separators or with leading blanks is a legal registered name.
 
 Like test_tables, the rows are checked against Neko-TOP's part of the root
 alone (the `top_validator` fixture).
@@ -63,9 +64,31 @@ for _family in PLACES:
         # The names of 1d_beam, mma and the registry unit tests.
         (f"{_family}_name_with_digits", _family, f"{_family}_2d", {}),
         (f"{_family}_64_characters", _family, "t" * 64, {}),
-        # Built-in names embedded in a longer name are other names.
-        (f"{_family}_builtin_prefix", _family, "volume_fraction", {}),
+        # Trailing blanks are trimmed before the registry is searched.
+        (f"{_family}_64_characters_and_blanks", _family,
+         "t" * 64 + " " * 2, {}),
     ]
+# Built-in names embedded in a longer name are other names.
+ACCEPTED += [
+    ("objective_builtin_prefix", "objective", "scalar_mixing_2", {}),
+    ("constraint_builtin_prefix", "constraint", "volume_fraction", {}),
+    ("design_builtin_prefix", "design", "brinkman_ramp", {}),
+    ("solver_builtin_prefix", "solver", "mma_gpu", {}),
+]
+# A built-in name in another case, with other separators or with leading
+# blanks is not a built-in name: the allocators compare case-sensitively
+# and register_* refuses only the exact names.
+_LOOKALIKES = {
+    "objective": ["Viscous_Dissipation", "scalar-mixing",
+                  "brinkman dissipation", "BRINKMANDISSIPATION",
+                  " scalar_mixing"],
+    "constraint": ["Volume", "VOLUME", " volume"],
+    "design": ["Brinkman", "SIMPLE", " brinkman"],
+    "solver": ["MMA", "Mma", "steepest-descent", "SteepestDescent", " mma"],
+}
+for _family, _names in _LOOKALIKES.items():
+    ACCEPTED += [(f"{_family}_lookalike_{_index}", _family, _type, {})
+                 for _index, _type in enumerate(_names)]
 ACCEPTED += [
     ("objective_beam_weight", "objective", "beam_weight", {}),
     ("constraint_beam_stress", "constraint", "beam_stress",
@@ -77,12 +100,12 @@ ACCEPTED += [
 
 @pytest.mark.parametrize("row", ACCEPTED, ids=[row[0] for row in ACCEPTED])
 def test_registered_type_is_accepted(top_validator, validator, row):
-    _, family, type_name, keys = row
+    name, family, type_name, keys = row
     instance = registered(family, type_name, **keys)
     found = errors(top_validator, instance)
-    assert not found, short(found)
+    assert not found, f"{name}: {short(found)}"
     found = errors(validator, instance)
-    assert not found, short(found)
+    assert not found, f"{name}: {short(found)}"
 
 
 # --------------------------------------------------------------------------- #
@@ -90,27 +113,29 @@ def test_registered_type_is_accepted(top_validator, validator, row):
 # --------------------------------------------------------------------------- #
 _WHERE = {"objective": "objectives[0]", "constraint": "constraints[0]",
           "design": "optimization.design", "solver": "optimization.solver"}
-_NEAR_MISSES = {
-    "objective": ["Viscous_Dissipation", "scalar-mixing",
-                  "brinkman dissipation", "BRINKMANDISSIPATION",
-                  "scalar_mixing ", " scalar_mixing"],
-    "constraint": ["Volume", "VOLUME", "volume ", " volume"],
-    "design": ["Brinkman", "brinkman ", "SIMPLE"],
-    "solver": ["MMA", "Mma", "steepest-descent", "SteepestDescent",
-               "mma "],
+# The built-in names with trailing blanks are the built-in types, which
+# trim(type) selects: they do not pass as registered types.
+_TRAILING_BLANKS = {
+    "objective": ["scalar_mixing ", "brinkman_dissipation" + " " * 3],
+    "constraint": ["volume "],
+    "design": ["brinkman ", "simple "],
+    "solver": ["mma ", "steepest_descent" + " " * 2],
 }
 REJECTED = []
 for _family, _where in _WHERE.items():
     REJECTED += [
         (f"{_family}_without_type", _family, DEL, {"my_key": 1}, _where),
         (f"{_family}_empty_type", _family, "", {}, _where),
+        # Empty once trimmed.
+        (f"{_family}_blank_type", _family, " " * 3, {}, _where),
         (f"{_family}_type_not_a_string", _family, 3, {}, _where),
         # A registered name is held in 64 characters: a longer one never
         # matches.
         (f"{_family}_type_65_characters", _family, "t" * 65, {}, _where),
     ]
-    REJECTED += [(f"{_family}_near_miss_{_index}", _family, _type, {}, _where)
-                 for _index, _type in enumerate(_NEAR_MISSES[_family])]
+    REJECTED += [(f"{_family}_trailing_blanks_{_index}", _family, _type, {},
+                  _where)
+                 for _index, _type in enumerate(_TRAILING_BLANKS[_family])]
 REJECTED += [
     ("simple_design", "design", "simple", {}, "optimization.design"),
 ]

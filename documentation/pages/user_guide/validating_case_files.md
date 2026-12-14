@@ -168,12 +168,18 @@ A schema that accepts a case file is not a guarantee that the run works:
   an optimizer of a type of your own (see \ref objectives_custom,
   \ref design_types-custom and \ref configuration-solver-custom) is accepted
   under any `type` that is not a built-in name, and its other keys are not
-  checked. A `type` that differs from a built-in name only by case, by `-`, a
-  blank or nothing in place of `_`, or by blanks around it, such as `Volume`
-  or `steepest-descent`, is rejected as a misspelling; any other misspelling
-  of a built-in name cannot be told apart from a registered type and is
-  accepted. A type name longer than 64 characters is rejected, since a
-  registered name is stored in 64 characters and could never match it.
+  checked. The code compares a `type` with the built-in names after removing
+  trailing blanks, and with regard to case, so only a built-in name, with or
+  without trailing blanks, selects the built-in type; `Volume`, `MMA` or
+  `steepest-descent` are legal names of registered types. A misspelling of a
+  built-in name therefore cannot be told apart from a registered type and is
+  accepted; the run then stops at set-up with a list of the known types if no
+  such type is registered. A `type` that is empty, or longer than 64
+  characters without its trailing blanks, is rejected, since a registered
+  name is stored in 64 characters and could never match it. One rule
+  involves registered types: a design of any type other than `brinkman` is
+  rejected together with a `brinkman_dissipation` objective or a `volume`
+  constraint, because both stop the run on any other design.
 
 The rules that were considered and left out for that reason are listed with
 their code behaviour in the schema tests (`ACCEPTED_AFTER_THE_TRIM` in
