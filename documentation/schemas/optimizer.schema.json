@@ -191,7 +191,7 @@
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
             },
             "a0": {
-              "description": "MMA constant a0. Default 1.0.",
+              "description": "MMA constant a0, the coefficient of the artificial variable z. Default 1.0. Only with constraints: rejected without any (see the rule in `optimization`).",
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
             },
             "a": {
@@ -211,11 +211,11 @@
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
             },
             "scale": {
-              "description": "Scaling of the constraints. Default 1.0.",
+              "description": "Scaling of the constraints. Default 1.0. Only with constraints: rejected without any (see the rule in `optimization`).",
               "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
             },
             "auto_scale": {
-              "description": "Scale by the first constraint value. Default false.",
+              "description": "Scale by the first constraint value. Default false. Only with constraints: rejected without any, whatever its value (see the rule in `optimization`).",
               "type": "boolean"
             }
           },

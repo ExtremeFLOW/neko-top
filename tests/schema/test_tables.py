@@ -53,13 +53,21 @@ ACCEPTED_BY_THE_CODE = [
     ("max_runtime_empty", S, {"optimization.solver.max_runtime": ""}),
     # optimizer.f90:433: empty restart_file means no restart.
     ("restart_file_empty", S, {"optimization.solver.restart_file": ""}),
-    # mma.f90 (mma_init_from_json): a, c and d are read only with constraints.
+    # mma.f90 (mma_init_from_json): a0, a, c, d, scale and auto_scale are
+    # read only with constraints. The fixture sets scale, so the rows without
+    # constraints remove it.
     ("mma_acd_with_constraints", S,
      {"optimization.solver.mma.a": 0.0, "optimization.solver.mma.c": 1000.0,
       "optimization.solver.mma.d": 0.0}),
-    ("mma_unconstrained_without_acd", S, {"optimization.constraints": DEL}),
+    ("mma_a0_scale_auto_scale_with_constraints", S,
+     {"optimization.solver.mma.a0": 1.0, "optimization.solver.mma.scale": 1.0,
+      "optimization.solver.mma.auto_scale": False}),
+    ("mma_auto_scale_with_constraints", S,
+     {"optimization.solver.mma.auto_scale": True}),
+    ("mma_unconstrained_without_acd", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.scale": DEL}),
     ("mma_empty_constraints_without_acd", S,
-     {"optimization.constraints": []}),
+     {"optimization.constraints": [], "optimization.solver.mma.scale": DEL}),
     # mma.f90:290: both backends are known to the MMA object.
     ("mma_backend_cpu", S, {"optimization.solver.mma.backend": "cpu"}),
     # mma.f90:291: the other subsolver.
@@ -679,6 +687,36 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"optimization.constraints": [], "optimization.solver.mma.a": 0.0,
       "optimization.solver.mma.c": 1000.0, "optimization.solver.mma.d": 0.0},
      "optimization.solver.mma"),
+    # mma.f90 (mma_init_from_json): a0, scale and auto_scale are read only
+    # when there are constraints (m > 0) too, so they are rejected without
+    # any, whatever their value. The fixture's own scale is removed, so that
+    # each row is rejected for its one key.
+    ("mma_unconstrained_with_a0", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.a0": 1.0}, "optimization.solver.mma"),
+    ("mma_unconstrained_with_scale", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.scale": 1.0},
+     "optimization.solver.mma"),
+    ("mma_unconstrained_with_auto_scale_false", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.auto_scale": False}, "optimization.solver.mma"),
+    ("mma_unconstrained_with_auto_scale_true", S,
+     {"optimization.constraints": DEL, "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.auto_scale": True}, "optimization.solver.mma"),
+    ("mma_empty_constraints_with_a0", S,
+     {"optimization.constraints": [], "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.a0": 1.0}, "optimization.solver.mma"),
+    ("mma_empty_constraints_with_scale", S,
+     {"optimization.constraints": [], "optimization.solver.mma.scale": 1.0},
+     "optimization.solver.mma"),
+    ("mma_empty_constraints_with_auto_scale", S,
+     {"optimization.constraints": [], "optimization.solver.mma.scale": DEL,
+      "optimization.solver.mma.auto_scale": True}, "optimization.solver.mma"),
+    # Once accepted: a negative scale without constraints, which only the
+    # constraints would see. Now scale is rejected there whatever its value.
+    ("mma_negative_scale_without_constraints", S,
+     {"optimization.solver.mma.scale": -1.0,
+      "optimization.constraints": []}, "optimization.solver.mma"),
     # mma.f90 (mma_init): bisection needs exactly one constraint. Without
     # constraints MMA runs with m = 0 and adds none of its own.
     ("mma_bisection_with_two_constraints", S,
@@ -689,9 +727,11 @@ REJECTED_AS_THE_CODE_ABORTS = [
      "constraints"),
     ("mma_bisection_without_constraints", S,
      {"optimization.solver.mma.bisection": True,
+      "optimization.solver.mma.scale": DEL,
       "optimization.constraints": DEL}, "$.optimization"),
     ("mma_bisection_with_empty_constraints", S,
      {"optimization.solver.mma.bisection": True,
+      "optimization.solver.mma.scale": DEL,
       "optimization.constraints": []}, "constraints"),
     ("mma_bisection_string", S,
      {"optimization.solver.mma.bisection": "yes"},
@@ -1371,10 +1411,6 @@ ACCEPTED_BY_THE_CODE += [
     ("mma_xmin_xmax_both_above_one", S,
      {"optimization.solver.mma.xmin": 1.5,
       "optimization.solver.mma.xmax": 2.0}),
-    # mma_optimizer.f90:194,328-336: only the constraints are scaled.
-    ("mma_negative_scale_without_constraints", S,
-     {"optimization.solver.mma.scale": -1.0,
-      "optimization.constraints": []}),
     # mma_optimizer.f90:328-331: abs(scale / g1) with auto_scale.
     ("mma_negative_scale_with_auto_scale", S,
      {"optimization.solver.mma.scale": -1000.0,

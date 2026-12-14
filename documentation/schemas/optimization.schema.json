@@ -254,8 +254,8 @@
           }
         },
         {
-          "$comment": "sources/mma/mma.f90, mma_init_from_json, reads `mma.a`, `mma.c` and `mma.d` only inside its `if (m .gt. 0) then` block, so with no constraint they are never read. A problem without constraints is a missing `constraints` key or an empty array; a non-array value is rejected elsewhere, and counts here as constrained.",
-          "description": "With the MMA solver and no constraint, `solver.mma` must not set `a`, `c` or `d`: they are the penalty parameters of the constraints and are not read without any.",
+          "$comment": "sources/mma/mma.f90, mma_init_from_json, reads `mma.scale`, `mma.auto_scale`, `mma.a0`, `mma.a`, `mma.c` and `mma.d` only inside its `if (m .gt. 0) then` block, so with no constraint they are never read, whatever their value: the scale is then 1 and the automatic scale off. A problem without constraints is a missing `constraints` key or an empty array; a non-array value is rejected elsewhere, and counts here as constrained.",
+          "description": "With the MMA solver and no constraint, `solver.mma` must not set `a0`, `a`, `c`, `d`, `scale` or `auto_scale`, whatever their value: they belong to the constraints (`a0` is the coefficient of the artificial variable z, which only exists with constraints, and `scale` and `auto_scale` scale the constraints only) and are not read without any.",
           "if": {
             "required": [
               "solver"
@@ -292,6 +292,11 @@
                       "anyOf": [
                         {
                           "required": [
+                            "a0"
+                          ]
+                        },
+                        {
+                          "required": [
                             "a"
                           ]
                         },
@@ -303,6 +308,16 @@
                         {
                           "required": [
                             "d"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "scale"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "auto_scale"
                           ]
                         }
                       ]

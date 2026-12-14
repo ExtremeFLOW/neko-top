@@ -729,7 +729,7 @@ The key parameters selected are
 - a convergence criterion of 1.0e-3 (`"tolerance": 1.0e-3`)
 - no constraints: the `constraints` list is empty, so no `mma` key of the
   constraints is given (`a0`, `a`, `c`, `d`, `scale` and `auto_scale` are
-  not read without constraints, and there is no `mma.m` key)
+  rejected without constraints, and there is no `mma.m` key)
 - assert that \f$ \rho \in [0,1] \f$
 
 ```.json
