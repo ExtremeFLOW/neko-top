@@ -320,6 +320,7 @@ contains
     ! The control: the same designs with the gradient of the variables on a
     ! bound flipped, so that it points into the box, are not stationary
     this%df0dx%x = -this%df0dx%x
+    call this%df0dx%copy_from(HOST_TO_DEVICE, sync = .true.)
     call this%mma%kkt(this%x, this%df0dx)
     @assertTrue(this%mma%get_residumax() .gt. 0.1_rp, &
          message = "flipped gradient is not stationary")
@@ -763,6 +764,8 @@ contains
        if (constrained) then
           this%fval%x = -1.0_rp
           if (n .gt. 0) this%dfdx%x = 0.0_rp
+          call this%fval%copy_from(HOST_TO_DEVICE, sync = .false.)
+          call this%dfdx%copy_from(HOST_TO_DEVICE, sync = .true.)
           call this%mma%update(iter, this%x, this%df0dx, this%fval, &
                this%dfdx)
           call evaluate(this%x, offset, this%df0dx)
