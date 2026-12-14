@@ -199,8 +199,8 @@ The volume of a design with a mass matrix is then weighted with it. A mask or
 a mapping of the volume constraint acts on the nodes of the fluid mesh, so it
 needs a design with a mass matrix and one value per node of the fluid mesh, in
 the order of the nodes; with any other design the constraint stops with an
-error when it is set up. Of the built-in designs only `brinkman` has a mass matrix, the one of
-the fluid mesh.
+error when it is set up. Of the built-in designs only `brinkman` has a mass
+matrix, the one of the fluid mesh.
 
 ### Registering the type {#design_types-custom-register}
 
