@@ -1,6 +1,6 @@
 !> Unit test: an HDF5 checkpoint of an MMA object without constraints (m = 0)
 !! must round-trip, and must hold no datasets of the constraint parameters
-!! a, c and d, which such an object never initialises.
+!! a0, a, c and d, which such an object never initialises.
 !!
 !! The test takes two MMA updates of a separable quadratic, which makes the
 !! two previous designs and the two asymptotes differ from each other and
@@ -8,7 +8,7 @@
 !! into an object initialised with other values, and saves the loaded object
 !! again. The saved checkpoint must hold the state of the first object, the
 !! distributed datasets of the two checkpoints must be equal, and neither may
-!! hold a, c or d. The next update of the two objects must give the same
+!! hold a0, a, c or d. The next update of the two objects must give the same
 !! design, bit for bit, since the same arithmetic runs on the same values:
 !! no tolerance applies to a replay. It runs with the design variables
 !! spread over both ranks and with all of them on one, which leaves the
@@ -47,7 +47,8 @@ module mma_unconstrained_hdf5
   character(len=5), parameter :: dist_names(6) = &
        ['xmin ', 'xmax ', 'xold1', 'xold2', 'low  ', 'upp  ']
   !> The datasets of the constraint parameters, that must not exist.
-  character(len=1), parameter :: constraint_names(3) = ['a', 'c', 'd']
+  character(len=2), parameter :: constraint_names(4) = &
+       ['a0', 'a ', 'c ', 'd ']
 
 contains
 
@@ -125,7 +126,8 @@ contains
   !! object initialised with other values, and save that object again. Then
   !! compare the distributed datasets of the first file with the state of the
   !! first object, those of the second file with the first, look for the
-  !! datasets of a, c and d, and compare the next update of the two objects.
+  !! datasets of a0, a, c and d, and compare the next update of the two
+  !! objects.
   !! @param this The test case, owning the objects.
   !! @param n_local The numbers of design variables on ranks 0 and 1.
   !! @param bcknd The MMA backend, 'cpu' or 'device'.
@@ -199,14 +201,14 @@ contains
        ! The loaded object saved what it loaded
        checks(3) = maxval(abs(second - first))
 
-       ! The datasets of a, c and d exist in neither file. The control,
-       ! that the lookup finds a dataset that is there, counts as one
-       ! missing if it does not
+       ! The datasets of a0, a, c and d exist in neither file. The
+       ! control, that the lookup finds a dataset that is there, counts as
+       ! one missing if it does not
        checks(4) = real(count_datasets(prefix // '_saved.h5', &
             constraint_names) + count_datasets(prefix // '_loaded.h5', &
             constraint_names), kind=rp)
-       checks(5) = real(2 - count_datasets(prefix // '_saved.h5', ['a0']) &
-            - count_datasets(prefix // '_loaded.h5', ['a0']), kind=rp)
+       checks(5) = real(2 - count_datasets(prefix // '_saved.h5', ['xmin']) &
+            - count_datasets(prefix // '_loaded.h5', ['xmin']), kind=rp)
        call hdf5_session_finalize()
     end if
     call MPI_Bcast(checks, 5, MPI_REAL_PRECISION%mpi_val, 0, &
@@ -215,8 +217,9 @@ contains
     @assertEqual(0.0_rp, checks(1), message = "saved file vs saved state")
     @assertEqual(0.0_rp, checks(2), message = "asymptotes around the design")
     @assertEqual(0.0_rp, checks(3), message = "loaded file vs saved file")
-    @assertEqual(0.0_rp, checks(4), message = "datasets a, c, d in the file")
-    @assertEqual(0.0_rp, checks(5), message = "dataset a0 in the file")
+    @assertEqual(0.0_rp, checks(4), &
+         message = "datasets a0, a, c, d in the file")
+    @assertEqual(0.0_rp, checks(5), message = "dataset xmin in the file")
 
     ! Guard against a vacuous pass: the update moved the design on, so that
     ! the two objects agreeing is not two copies of a design at rest
@@ -256,8 +259,8 @@ contains
     xmin = lower
     xmax = upper
 
-    call obj%init_from_components(x, n, 0, 1.0_rp, xmin = xmin, &
-         xmax = xmax, bcknd = bcknd, subsolver = 'dip')
+    call obj%init_from_components(x, n, 0, xmin = xmin, xmax = xmax, &
+         bcknd = bcknd, subsolver = 'dip')
 
   end subroutine init_mma
 

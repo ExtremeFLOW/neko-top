@@ -92,8 +92,10 @@ module mma
   type, public :: mma_t
      private
      integer :: n, m, n_global, max_iter
-     real(kind=rp) :: a0, asyinit, asyincr, asydecr, epsimin, &
+     real(kind=rp) :: asyinit, asyincr, asydecr, epsimin, &
           residumax, residunorm
+     !> Coefficient of z in the subproblem, only set when m > 0
+     real(kind=rp) :: a0
      real(kind=rp) :: move_limit = 0.2_rp
      type(vector_t) :: xold1, xold2, low, upp, alpha, beta, xmax, xmin
      !> Penalty parameters of the constraints, only initialised when m > 0
@@ -295,7 +297,8 @@ contains
 
     type(json_file), intent(inout) :: json
 
-    ! Read the scaling info for fval and dfdx from json
+    ! Read the scaling info for fval and dfdx from json, only with
+    ! constraints: without, scale is its default and auto_scale is false
     real(kind=rp), intent(out) :: scale
     logical, intent(out) :: auto_scale
     ! -------------------------------------------------------------------!
@@ -346,27 +349,26 @@ contains
 
     call json_get_or_default(json, 'mma.xmin', xmin_const, xmin_default)
     call json_get_or_default(json, 'mma.xmax', xmax_const, xmax_default)
-    call json_get_or_default(json, 'mma.a0', a0, a0_default)
     call json_get_or_default(json, 'mma.move_limit', move_limit, move_limit_default)
-
-    call json_get_or_default(json, 'mma.scale', scale, scale_default)
-
-    ! The automatic scale is taken from the value of the first constraint, so
-    ! it is only read when there are constraints
-    auto_scale = .false.
-    if (m .gt. 0) then
-       call json_get_or_default(json, 'mma.auto_scale', auto_scale, &
-            auto_scale_default)
-    end if
 
     xmin = xmin_const
     xmax = xmax_const
 
     ! ------------------------------------------------------------------------ !
     ! Initialize the MMA object with the parameters read from json. The
-    ! penalty parameters of the constraints are only read when there are any.
+    ! parameters of the constraints are only read when there are any: a0 is
+    ! the coefficient of z, which only exists with constraints, and the scale
+    ! and the automatic scale, which is taken from the value of the first
+    ! constraint, only apply to the constraints.
 
+    scale = scale_default
+    auto_scale = .false.
     if (m .gt. 0) then
+       call json_get_or_default(json, 'mma.scale', scale, scale_default)
+       call json_get_or_default(json, 'mma.auto_scale', auto_scale, &
+            auto_scale_default)
+
+       call json_get_or_default(json, 'mma.a0', a0, a0_default)
        call json_get_or_default(json, 'mma.a', a_const, a_default)
        call json_get_or_default(json, 'mma.c', c_const, c_default)
        call json_get_or_default(json, 'mma.d', d_const, d_default)
@@ -380,7 +382,7 @@ contains
             max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
             move_limit, bisection)
     else
-       call this%init(x, n, m, a0, xmin = xmin, xmax = xmax, &
+       call this%init(x, n, m, xmin = xmin, xmax = xmax, &
             max_iter = max_iter, epsimin = epsimin, asyinit = asyinit, &
             asyincr = asyincr, asydecr = asydecr, bcknd = bcknd, &
             subsolver = subsolver, move_limit = move_limit, &
@@ -434,7 +436,8 @@ contains
   !! @param n Number of design variables on this rank.
   !! @param m Number of constraints.
   !! @param a0 MMA parameter \f$ a_0 \f$, the coefficient of z in the
-  !! objective of the subproblem.
+  !! objective of the subproblem. Required when m > 0, not referenced when
+  !! m = 0, as z only exists with constraints.
   !! @param a MMA parameters \f$ a_i \f$, of size m, the coefficients of z
   !! in the constraints. Required when m > 0, not referenced when m = 0.
   !! @param c MMA parameters \f$ c_i \f$, of size m, the linear penalties
@@ -482,7 +485,7 @@ contains
     ! -------------------------------------------------------------------!
     real(kind=rp), intent(in), dimension(n) :: xmax, xmin
     real(kind=rp), intent(in), dimension(m), optional :: a, c, d
-    real(kind=rp), intent(in) :: a0
+    real(kind=rp), intent(in), optional :: a0
     integer, intent(in), optional :: max_iter
     real(kind=rp), intent(in), optional :: epsimin, asyinit, asyincr, asydecr
     real(kind=rp), intent(in), optional :: move_limit
@@ -498,9 +501,9 @@ contains
     this%m = m
     this%unconstrained_problem = m .eq. 0
 
-    if (.not. this%unconstrained_problem .and. &
-         .not. (present(a) .and. present(c) .and. present(d))) then
-       call neko_error("MMA: the parameters a, c and d are required " // &
+    if (.not. this%unconstrained_problem .and. .not. (present(a0) .and. &
+         present(a) .and. present(c) .and. present(d))) then
+       call neko_error("MMA: the parameters a0, a, c and d are required " // &
             "when there are constraints.")
        return
     end if
@@ -528,12 +531,12 @@ contains
     call mma_vector_init(this%p0j, n)
     call mma_vector_init(this%q0j, n)
 
-    this%a0 = a0
     this%z = 0.0_rp
     this%zeta = 0.0_rp
 
     ! The parameters, the subproblem terms and the duals of the constraints
     if (.not. this%unconstrained_problem) then
+       this%a0 = a0
        call this%a%init(m)
        call this%c%init(m)
        call this%d%init(m)
@@ -659,12 +662,12 @@ contains
     call neko_log%message(log_msg)
     write(log_msg, '(A10,1X,E11.5)') 'asydecr   ', this%asydecr
     call neko_log%message(log_msg)
-    write(log_msg, '(A10,1X,E11.5)') 'a0        ', this%a0
-    call neko_log%message(log_msg)
     write(log_msg, '(A10,1X,E11.5)') 'movelimit ', this%move_limit
     call neko_log%message(log_msg)
 
     if (.not. this%unconstrained_problem) then
+       write(log_msg, '(A10,1X,E11.5)') 'a0        ', this%a0
+       call neko_log%message(log_msg)
        call neko_log%message('Parameters a')
        do i = 1, this%m
           write(log_msg, '(3X,A,I2,A,E11.5)') 'a(', i, ') = ', this%a%x(i)

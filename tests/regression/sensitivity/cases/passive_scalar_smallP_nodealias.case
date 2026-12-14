@@ -228,7 +228,6 @@
             "tolerance": 0.001,
             "subsolve": "dip",
             "mma": {
-                "scale": 1000.0,
                 "xmin": 0.0,
                 "xmax": 1.0
             }

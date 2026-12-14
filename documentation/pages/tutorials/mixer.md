@@ -703,7 +703,6 @@ In this tutorial we we select the MMA algorithm by prescribing
     "tolerance": 1.0e-3,
     "mma": {
         "m": 0,
-        "scale": 1000.0,
         "xmin": 0.0,
         "xmax": 1.0
     }
@@ -714,16 +713,12 @@ The key parameters selected are
 - a maximum of 100 optimization iterations (`"max_iterations": 100`)
 - a convergence criterion of 1.0e-3 (`"tolerance": 1.0e-3`)
 - no constraints (`"m": 0`)
-- a scaling factor of 1000 for the objective function (`"scale": 1000.0`)
 - assert that \f$ \rho \in [0,1] \f$
 
 ```.json
 "xmin": 0.0,
 "xmax": 1.0
 ```
-
-Scaling factors can be adjusted to influence convergence rates of the optimization
-problem.
 
 ### The final case file
 The final case file should now read

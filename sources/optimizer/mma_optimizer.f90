@@ -74,7 +74,8 @@ module mma_optimizer
      !! constraint_value%x=scale*constraint_value%x)
      !! When auto_scale is true, we use an adaptable scale for
      !! constraint_value%x and constraint_sensitivities%x
-     !! in every iteration (variable scale factors)
+     !! in every iteration (variable scale factors).
+     !! Without constraints neither is read, and the scale is 1.
      real(kind=rp), private :: scale = 1.0_rp
      real(kind=rp), private :: scaling_factor = 1.0_rp
      logical, private :: auto_scale = .false.

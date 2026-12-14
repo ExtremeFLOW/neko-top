@@ -227,17 +227,17 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Global arrays datasets
 
-    ddim(1) = 1
-    call h5screate_f(H5S_SCALAR_F, filespace, ierr)
-
-    call h5dcreate_f(grp_id, 'a0', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
-    call h5sclose_f(filespace, ierr)
-
-    ! The next batch are vectors of size m, which only exist when there are
-    ! constraints
+    ! The penalty parameters, a0 and the vectors of size m, only exist when
+    ! there are constraints
     if (.not. object%unconstrained_problem) then
+       ddim(1) = 1
+       call h5screate_f(H5S_SCALAR_F, filespace, ierr)
+
+       call h5dcreate_f(grp_id, 'a0', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
+       call h5sclose_f(filespace, ierr)
+
        ddim(1) = object%m
        drank = 1
 
@@ -501,15 +501,14 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Global arrays datasets
 
-    ! Read penalty parameters
-    ddim(1) = 1
-    call h5dopen_f(grp_id, 'a0', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
-
-    ! The penalty parameters of the constraints only exist when there are
-    ! constraints; m matches the object, checked above
+    ! The penalty parameters only exist when there are constraints; m
+    ! matches the object, checked above
     if (.not. object%unconstrained_problem) then
+       ddim(1) = 1
+       call h5dopen_f(grp_id, 'a0', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
+
        ddim(1) = m
        call h5dopen_f(grp_id, 'a', dset_id, ierr)
        call h5dread_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)

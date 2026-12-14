@@ -1,15 +1,15 @@
 !> Unit tests for MMA without constraints (m = 0), and for the errors that a
 !! problem with constraints raises when its constraint data is missing.
 !!
-!! Without constraints the parameters a, c and d, the subproblem terms and
-!! the duals of the constraints are never initialised, and the constraint
+!! Without constraints the parameters a0, a, c and d, the subproblem terms
+!! and the duals of the constraints are never initialised, and the constraint
 !! values and sensitivities are optional in the update and in the KKT check.
 !! The components of the MMA type are private, so that what is not
 !! allocated cannot be inspected from here. The tests check what the public
-!! interface lets through instead: an object initialised without a, c and d,
-!! freed and initialised again between m = 0 and m = 1 in both directions
-!! without an error, and an update and a KKT check that give the right
-!! numbers without any constraint data.
+!! interface lets through instead: an object initialised without a0, a, c
+!! and d, freed and initialised again between m = 0 and m = 1 in both
+!! directions without an error, and an update and a KKT check that give the
+!! right numbers without any constraint data.
 !!
 !! The solve is a separable quadratic with box bounds, whose minimiser is
 !! known in closed form, solved with every design variable on one of the two
@@ -140,7 +140,8 @@ contains
     throw_error => count_error
     n_errors = 0
 
-    ! No a, c and d in the case file, as there is nothing to apply them to
+    ! No a0, a, c and d in the case file, as there is nothing to apply them
+    ! to
     call json%load_from_string('{"mma": {"subsolver": "dip"}}')
     call this%mma%init(this%x, n, 0, json, scale, auto_scale)
     call json%destroy()
@@ -352,7 +353,7 @@ contains
     n_errors = 0
     call this%mma%init(this%x, n, m, 1.0_rp, a, c, d, xmin, xmax, &
          bcknd = 'cpu')
-    @assertEqual(0, n_errors, message = "errors, a, c and d present")
+    @assertEqual(0, n_errors, message = "errors, a0, a, c and d present")
 
     n_errors = 0
     call this%mma%init(this%x, n, m, 1.0_rp, c = c, d = d, xmin = xmin, &
@@ -368,6 +369,11 @@ contains
     call this%mma%init(this%x, n, m, 1.0_rp, a = a, c = c, xmin = xmin, &
          xmax = xmax, bcknd = 'cpu')
     @assertEqual(1, n_errors, message = "errors, d missing")
+
+    n_errors = 0
+    call this%mma%init(this%x, n, m, a = a, c = c, d = d, xmin = xmin, &
+         xmax = xmax, bcknd = 'cpu')
+    @assertEqual(1, n_errors, message = "errors, a0 missing")
 
     n_errors = 0
     call this%mma%init(this%x, n, m, 1.0_rp, xmin = xmin, xmax = xmax, &
@@ -461,7 +467,8 @@ contains
 
   !> The automatic scale is the value of the first constraint, so that it is
   !! not used without any: auto_scale in the case file block is then no
-  !! error and is not read, and the update is the one without it.
+  !! error and is not read, and the update is the one without it. Nor is the
+  !! scale of the constraints read, which is then 1.
   @test(npes=[2])
   subroutine auto_scale_without_constraints(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
@@ -475,22 +482,24 @@ contains
     call build(this, n, 1)
     throw_error => count_error
 
-    ! auto_scale with a constraint is read, the control
+    ! auto_scale and scale with a constraint are read, the control
     n_errors = 0
-    call json%load_from_string('{"mma": {"auto_scale": true}}')
+    call json%load_from_string('{"mma": {"auto_scale": true, "scale": 5.0}}')
     call this%mma%init(this%x, n, 1, json, scale, auto_scale)
     call json%destroy()
     @assertEqual(0, n_errors, message = "errors, auto_scale, m = 1")
     @assertTrue(auto_scale, message = "auto_scale read, m = 1")
+    @assertEqual(5.0_rp, scale, message = "scale read, m = 1")
 
     ! Without constraints it is no error, is not read, and the update is
     ! the one with auto_scale false
     n_errors = 0
-    call json%load_from_string('{"mma": {"auto_scale": true}}')
+    call json%load_from_string('{"mma": {"auto_scale": true, "scale": 5.0}}')
     call this%mma%init(this%x, n, 0, json, scale, auto_scale)
     call json%destroy()
     @assertEqual(0, n_errors, message = "errors, auto_scale, m = 0")
     @assertFalse(auto_scale, message = "auto_scale not read, m = 0")
+    @assertEqual(1.0_rp, scale, message = "scale not read, m = 0")
     call reset_design(this)
     call this%mma%update(1, this%x, this%df0dx)
     call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
@@ -619,8 +628,8 @@ contains
 
   end subroutine init_constrained
 
-  !> Initialise the MMA object without constraints, without a, c and d, with
-  !! the box [0, 1].
+  !> Initialise the MMA object without constraints, without a0, a, c and d,
+  !! with the box [0, 1].
   !! @param this The test case, owning the objects.
   !! @param n The number of design variables on this rank.
   !! @param offset The global index of the first local design variable,
@@ -639,7 +648,7 @@ contains
     xmax = 1.0_rp
     if (n .gt. 0) this%x%x = x0
     call this%x%copy_from(HOST_TO_DEVICE, sync = .true.)
-    call this%mma%init(this%x, n, 0, 1.0_rp, xmin = xmin, xmax = xmax, &
+    call this%mma%init(this%x, n, 0, xmin = xmin, xmax = xmax, &
          bcknd = bcknd, move_limit = move_limit)
     deallocate(xmin, xmax)
 
@@ -683,7 +692,7 @@ contains
     throw_error => count_error
     n_errors = 0
 
-    ! m = 0, without a, c and d
+    ! m = 0, without a0, a, c and d
     call init_unconstrained(this, n, 0, bcknd)
     @assertEqual(0, this%mma%get_m(), message = "m, first init")
     @assertEqual(n, this%mma%get_n(), message = "n, first init")
