@@ -97,6 +97,10 @@ module sensitivity
        FD_STATUS_UNREACHABLE
   implicit none
   private
+  public :: compute_sensitivity, compute_sensitivity_directional
+  public :: fd_read_perturbations, fd_read_central_difference, fd_read_mode
+  public :: fd_read_probe_index, fd_read_strict_options, fd_read_targets
+  public :: fd_resolve_probe_index, fd_argmax_probe_index
 
   !> One thing a finite-difference driver checks: either the weighted total
   !! of every objective, or one individual constraint.
