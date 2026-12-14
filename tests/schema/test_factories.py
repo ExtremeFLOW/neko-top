@@ -191,7 +191,11 @@ def excluded_names(schemas, schema: str, name: str, branch: str):
             for member in top_def(schemas, schema, name)["oneOf"]}
     assert branch in refs, f"{branch} is not in the union"
     node = top_def(schemas, schema, branch)["properties"]["type"]
-    return re.compile(node["not"]["pattern"])
+    return node["not"]["pattern"]
+
+
+# The excluded names of a registered branch: `^(a|b) *$`.
+EXCLUDED_ALTERNATIVES = re.compile(r"^\^\(([^()]*)\) \*\$$")
 
 
 @pytest.mark.parametrize("row", REGISTERED_FAMILIES,
@@ -204,7 +208,13 @@ def test_registered_branch_excludes_the_built_in_types(schemas, row):
     labels = case_labels(source, f"{family}_allocator")
     assert labels == known_list(source, "KNOWN_TYPES"), family
     assert defines_subroutine(source, register), f"{register} not found"
-    excluded = excluded_names(schemas, schema, name, branch)
+    pattern = excluded_names(schemas, schema, name, branch)
+    alternatives = EXCLUDED_ALTERNATIVES.match(pattern)
+    assert alternatives, f"{family}: pattern {pattern!r} is not ^(a|b) *$"
+    assert set(alternatives.group(1).split("|")) == labels, (
+        f"{family}: excluded {alternatives.group(1).split('|')} != "
+        f"built-in {sorted(labels)}")
+    excluded = re.compile(pattern)
     missing = {label for label in labels if not excluded.search(label)}
     assert not missing, f"{family}: built-in names not excluded: {missing}"
     assert not excluded.search(f"my_{family}")
