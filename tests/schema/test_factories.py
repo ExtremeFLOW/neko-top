@@ -1,11 +1,11 @@
 """The type names of the schemas equal the case labels of the Fortran factories.
 
 For every family that Neko-TOP builds from a `type` key, the names a schema
-accepts are compared with the labels of the `select case` in the factory
-subroutine that builds it (multi-label cases such as `case ("a", "b")` count
-for both, comments are ignored, and only the named subroutine is read). The
-families with a registration instead of a factory compare with the
-`register_*` calls.
+accepts are compared with the labels of the `select case` in the factory or
+allocator subroutine that builds it (multi-label cases such as
+`case ("a", "b")` count for both, comments are ignored, and only the named
+subroutine is read). The families with a registration instead of a factory
+compare with the `register_*` calls.
 
 The Fortran sources are read from `NEKO_TOP_FACTORY_SOURCE_ROOT` when it is
 set (a copy of the tree, to show the test going red), otherwise from the
@@ -127,15 +127,16 @@ FACTORY_FAMILIES = [
      "sources/mapping_functions/mapping_fctry.f90", "mapping_factory", set()),
     ("objective", "objectives", "objective",
      "sources/problem/objectives/objective_factory.f90",
-     "objective_factory", set()),
+     "objective_allocator", set()),
     ("constraint", "constraints", "constraint",
      "sources/problem/constraints/constraint_factory.f90",
-     "constraint_factory", set()),
-    # design.f90:262: simple_design_t lacks init_from_json_sim.
+     "constraint_allocator", set()),
+    # design.f90:301-308: simple_design_t lacks init_from_json_sim.
     ("design", "design", "design",
-     "sources/design/design_factory.f90", "design_factory", {"simple"}),
+     "sources/design/design_factory.f90", "design_allocator", {"simple"}),
     ("optimizer", "optimizer", "solver",
-     "sources/optimizer/optimizer_factory.f90", "optimizer_factory", set()),
+     "sources/optimizer/optimizer_factory.f90", "optimizer_allocator",
+     set()),
     ("state_recovery", "state-recovery", "stateRecovery",
      "sources/state_recovery/state_recover_fctry.f90",
      "state_recover_allocator", set()),
