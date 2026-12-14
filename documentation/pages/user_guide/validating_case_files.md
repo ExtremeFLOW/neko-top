@@ -181,8 +181,9 @@ A schema that accepts a case file is not a guarantee that the run works:
   involves registered types: a design of any type other than `brinkman` is
   rejected together with a `brinkman_dissipation` objective, because the
   objective stops the run on any other design. A `volume` constraint is
-  accepted with any design: it needs one value per node of the fluid mesh,
-  which the schema cannot see and the constraint checks at set-up (see
+  accepted with any design. The one combination the code rejects at set-up,
+  a `mask` or a `mapping` on a design without a mass matrix, is not checked
+  by the schema, which cannot know whether a registered design has one (see
   \ref constraint_volume).
 
 The rules that were considered and left out for that reason are listed with
