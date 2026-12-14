@@ -104,7 +104,7 @@ module sensitivity
   private :: count_tokens, fd_lowercase, fd_sync_to_host, fd_project, &
        fd_step_headroom, fd_report_probe, fd_run_sweep, fd_global_offset, &
        fd_write_verdict, fd_sensitivity_floor, fd_sensitivity_scale, &
-       fd_assert_verdict, fd_env_truncated, &
+       fd_assert_verdict, fd_env_truncated, fd_sync_to_device, &
        fd_name_targets, &
        fd_default_perturbations, fd_strict_perturbations, fd_design_lower, &
        fd_design_upper, fd_no_limit, fd_direction_floor
