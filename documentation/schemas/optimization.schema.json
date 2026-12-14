@@ -4,7 +4,7 @@
   "$defs": {
     "optimization": {
       "description": "The `optimization` object of the topology optimisation drivers.",
-      "$comment": "sources/drivers/topopt.f90:84 (design), sources/optimizer/optimizer_factory.f90:79 (solver), sources/problem/problem.f90:369-392,420.",
+      "$comment": "sources/drivers/topopt.f90:84 (design), sources/optimizer/optimizer_factory.f90:93 (solver), sources/problem/problem.f90:369-392,420.",
       "type": "object",
       "required": [
         "design",
@@ -313,6 +313,60 @@
                         "pattern": "^[\\x00-\\x7F]*$"
                       }
                     ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "$comment": "brinkman_dissipation_objective.f90:210-219 and volume_constraint.f90:305-311 abort unless the design is a brinkman_design_t, which only the `brinkman` type allocates (design_factory.f90:117-118); `type is` matches no extension of it, so a registered design type cannot carry either. Not foreseen: a registered allocator that allocates brinkman_design_t itself under another name.",
+          "if": {
+            "required": [
+              "design"
+            ],
+            "properties": {
+              "design": {
+                "required": [
+                  "type"
+                ],
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "brinkman"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "objectives": {
+                "items": {
+                  "not": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "brinkman_dissipation"
+                      }
+                    }
+                  }
+                }
+              },
+              "constraints": {
+                "items": {
+                  "not": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "volume"
+                      }
+                    }
                   }
                 }
               }

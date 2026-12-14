@@ -459,9 +459,8 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"optimization.design.mapping[2].type": "Borrvall_Petersson",
       "optimization.design.mapping[2].eta": 0.5}, "mapping[2]"),
     # ---- objectives -------------------------------------------------------
-    # objective_factory.f90:81
-    ("objective_unknown_type", S,
-     {"optimization.objectives[0].type": "drag"}, "objectives[0]"),
+    # An unknown objective, constraint, design or solver type is a
+    # registered one: test_registered_types.py.
     # scalar_mixing_objective_function.f90:128: target_concentration is not
     # read, and phi_ref is read without a default.
     ("scalar_mixing_target_concentration", S,
@@ -498,16 +497,13 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("objective_mask_name_integer", S,
      {"optimization.objectives[1].mask_name": 3}, "objectives[1]"),
     # ---- constraints ------------------------------------------------------
-    # constraint_factory.f90:72
-    ("constraint_unknown_type", S,
-     {"optimization.constraints[0].type": "perimeter"}, "constraints[0]"),
     # volume_constraint.f90:137: limit is required, a JSON real.
     ("volume_without_limit", S,
      {"optimization.constraints[0].limit": DEL}, "constraints[0]"),
     ("volume_limit_integer", S,
      {"optimization.constraints[0].limit": 1}, "constraints[0]"),
     # ---- design -----------------------------------------------------------
-    # design.f90:262: simple always aborts in the shipped drivers.
+    # design.f90:301-308: simple always aborts in the shipped drivers.
     ("design_simple", S,
      {"optimization.design": {"type": "simple"}}, "optimization.design"),
     # design_brinkman.f90:302,307
@@ -562,9 +558,6 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"optimization.design.initial_distribution":
       {"type": "field", "file_name": "mean0.fld"}}, "initial_distribution"),
     # ---- optimizer --------------------------------------------------------
-    # optimizer_factory.f90:88
-    ("solver_unknown_type", S,
-     {"optimization.solver.type": "gradient_flow"}, "optimization.solver"),
     ("solver_without_type", S,
      {"optimization.solver.type": DEL}, "optimization.solver"),
     # optimization.f90 / the factory: solver and design are required.

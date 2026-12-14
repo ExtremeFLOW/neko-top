@@ -159,6 +159,57 @@ def test_schema_types_equal_factory_labels(schemas, family, schema, name,
         f"{sorted(labels - aborting)}")
 
 
+# Families whose allocator falls back on types registered in user code:
+# (family, schema, def, def of the registered branch, source, register).
+REGISTERED_FAMILIES = [
+    ("objective", "objectives", "objective", "registeredObjective",
+     "sources/problem/objectives/objective_factory.f90",
+     "register_objective"),
+    ("constraint", "constraints", "constraint", "registeredConstraint",
+     "sources/problem/constraints/constraint_factory.f90",
+     "register_constraint"),
+    ("design", "design", "design", "registeredDesign",
+     "sources/design/design_factory.f90", "register_design"),
+    ("optimizer", "optimizer", "solver", "registeredSolver",
+     "sources/optimizer/optimizer_factory.f90", "register_optimizer"),
+]
+
+
+def defines_subroutine(source: str, routine: str):
+    """Whether the file `source` defines the subroutine `routine`."""
+    for line in read_lines(source):
+        match = SUBROUTINE.match(line)
+        if match and match.group(1).lower() == routine:
+            return True
+    return False
+
+
+def excluded_names(schemas, schema: str, name: str, branch: str):
+    """The pattern of names that the registered branch `branch` of the union
+    `name` excludes; the branch must be in the union."""
+    refs = {member.get("$ref", "").rsplit("/", 1)[-1]
+            for member in top_def(schemas, schema, name)["oneOf"]}
+    assert branch in refs, f"{branch} is not in the union"
+    node = top_def(schemas, schema, branch)["properties"]["type"]
+    return re.compile(node["not"]["pattern"])
+
+
+@pytest.mark.parametrize("row", REGISTERED_FAMILIES,
+                         ids=[row[0] for row in REGISTERED_FAMILIES])
+def test_registered_branch_excludes_the_built_in_types(schemas, row):
+    """The registered-type branch is in the union, and its pattern of
+    excluded names covers every built-in label of the allocator, which are
+    the names `register` refuses (KNOWN_TYPES)."""
+    family, schema, name, branch, source, register = row
+    labels = case_labels(source, f"{family}_allocator")
+    assert labels == known_list(source, "KNOWN_TYPES"), family
+    assert defines_subroutine(source, register), f"{register} not found"
+    excluded = excluded_names(schemas, schema, name, branch)
+    missing = {label for label in labels if not excluded.search(label)}
+    assert not missing, f"{family}: built-in names not excluded: {missing}"
+    assert not excluded.search(f"my_{family}")
+
+
 def test_state_recovery_type_is_a_property_not_a_oneof(schemas):
     """`state_recovery.type` is an enum inside one closed object, and the
     default factory case is the `checkpoint` label."""

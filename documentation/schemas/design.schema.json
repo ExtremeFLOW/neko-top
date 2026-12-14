@@ -115,11 +115,11 @@
           "type": "boolean"
         },
         "verbose_design": {
-          "description": "Write every forward cascade stage of the design. When false, only the first unmapped stage and the mapped Brinkman amplitude are written (the design is written every iteration either way, mapping_handler.f90:165-176,184-196 configure the writers; optimizer.f90:586-587,586-587 write every iteration). Default false.",
+          "description": "Write every forward cascade stage of the design. When false, only the first unmapped stage and the mapped Brinkman amplitude are written (the design is written every iteration either way, mapping_handler.f90:165-176,184-196 configure the writers; optimizer.f90:628-629 write every iteration). Default false.",
           "type": "boolean"
         },
         "verbose_sensitivity": {
-          "description": "Write every backward chain-rule stage of the sensitivity as well as the final sensitivity. When false, only the final sensitivity is written (the sensitivity is written every iteration either way, mapping_handler.f90:198-221 configure the writers; optimizer.f90:586-587,586-587 write every iteration). Default false.",
+          "description": "Write every backward chain-rule stage of the sensitivity as well as the final sensitivity. When false, only the final sensitivity is written (the sensitivity is written every iteration either way, mapping_handler.f90:198-221 configure the writers; optimizer.f90:628-629 write every iteration). Default false.",
           "type": "boolean"
         },
         "output_precision": {
@@ -136,7 +136,7 @@
         },
         "output_format": {
           "description": "Output format. Default `fld`. `bp` and `adios2` both write `.bp` and need an ADIOS2-enabled Neko.",
-          "$comment": "design_brinkman.f90:333 passes the string to field_output_t%init (mapping_handler.f90:180,205,216), which builds the suffix `.<format>` (neko src/io/field_output.f90:83-86). Other file_t suffixes (csv, vtk, chkp, nmsh, stl) abort on the first write (vtk_file.f90:141, csv_file.f90:96, chkp_file.f90:293, nmsh_file.f90:93), because the design is always written (optimizer.f90:586-587,586-587); `rea` silently writes nothing (neko src/io/rea_file.f90:452-456), `re2` and `map` abort (re2_file.f90:243, map_file.f90:93), and any other value aborts at file_t init (file.f90:133).",
+          "$comment": "design_brinkman.f90:333 passes the string to field_output_t%init (mapping_handler.f90:180,205,216), which builds the suffix `.<format>` (neko src/io/field_output.f90:83-86). Other file_t suffixes (csv, vtk, chkp, nmsh, stl) abort on the first write (vtk_file.f90:141, csv_file.f90:96, chkp_file.f90:293, nmsh_file.f90:93), because the design is always written (optimizer.f90:628-629); `rea` silently writes nothing (neko src/io/rea_file.f90:452-456), `re2` and `map` abort (re2_file.f90:243, map_file.f90:93), and any other value aborts at file_t init (file.f90:133).",
           "enum": [
             "fld",
             "nek5000",
@@ -161,12 +161,34 @@
       },
       "additionalProperties": false
     },
+    "registeredDesign": {
+      "description": "A design type registered with `register_design` in user code, which reads its own keys; only `type` is checked here. See the user guide, Custom designs.",
+      "$comment": "sources/design/design_factory.f90:122-140: a `type` that is not a built-in name is looked up among the registered types, and aborts if none matches. A registered name is stored in character(len=NEKO_TYPENAME_LEN) (:58, 64 in neko src/common/utils.f90:44) and compared after trim, so a longer `type` never matches. register_design aborts for a built-in name (:155-160). The `not` pattern also rejects the built-in names (`brinkman`, `simple`) written with other case, with `-`, a blank or nothing for `_`, or with blanks around them: such a name is either the built-in type itself (trailing blanks are trimmed) or almost certainly a misspelling of it. Any other misspelling is indistinguishable from a registered name.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "not": {
+            "pattern": "^ *([Bb][Rr][Ii][Nn][Kk][Mm][Aa][Nn]|[Ss][Ii][Mm][Pp][Ll][Ee]) *$"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
     "design": {
       "description": "`optimization.design`, discriminated by `type`.",
-      "$comment": "Factory: sources/design/design_factory.f90:73-81. The label `simple` is a factory case, but the shipped drivers always abort on it (simple_design_t lacks init_from_json_sim, design.f90:260-267), so it is not accepted.",
+      "$comment": "Factory: sources/design/design_factory.f90:79-100, allocator :105-142. The built-in types are the `case` labels at :116-121; any other `type` is a type registered with register_design (:149-181), or aborts (:140). The label `simple` is a built-in case, but the shipped drivers always abort on it (they pass a simulation, :95-96, and simple_design_t lacks init_from_json_sim, design.f90:301-308), so it is not accepted, and it cannot be registered either.",
       "oneOf": [
         {
           "$ref": "#/$defs/brinkmanDesign"
+        },
+        {
+          "$ref": "#/$defs/registeredDesign"
         }
       ]
     }

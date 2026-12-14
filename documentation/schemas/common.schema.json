@@ -22,7 +22,7 @@
       "$ref": "urn:neko:schema:common#/$defs/integerOrRef"
     },
     "pointZoneName": {
-      "$comment": "Passed to the point-zone registry as is; an empty string means no mask (sources/problem/objective.f90:150-152).",
+      "$comment": "Passed to the point-zone registry as is; an empty string means no mask (sources/problem/objective.f90:192-194).",
       "type": "string"
     }
   }

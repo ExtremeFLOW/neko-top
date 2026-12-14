@@ -106,7 +106,8 @@ which first checks that the Python packages import and that
 | Module | Tests |
 |---|---|
 | `test_files.py` | Every schema is well-formed draft 2020-12, its `$id` matches its path, its references resolve and it uses only keywords that Neko's own checker supports. |
-| `test_factories.py` | The type names a schema accepts equal the labels of the `select case` in the Fortran factory that builds that family. |
+| `test_factories.py` | The type names a schema accepts equal the labels of the `select case` in the Fortran factory or allocator that builds that family, and the branch of user-registered types excludes every built-in name. |
+| `test_registered_types.py` | Objectives, constraints, designs and solvers of a user-registered type: any other `type` is accepted with free keys, while a missing or malformed `type`, a misspelling of a built-in name that differs only by case or separators, and a built-in type with a bad parameter are rejected. Checked against Neko-TOP's part of the root. |
 | `test_tables.py` | Table-driven rows, each a fixture with a few edits: values the code accepts, values on which it aborts, and the other families of rule. Checked against Neko-TOP's part of the root only. |
 | `test_case_files.py` | Every `examples/**/*.case` and `tests/**/*.case` of the repository: against Neko's root, and against Neko-TOP's part of the root. |
 | `test_validator_cli.py` | The exit codes and the schema-directory discovery of the validator. |
@@ -140,9 +141,18 @@ registered-type fallback (see \ref validating_case_files_neko).
 `test_factories.py` compares the schema with the Fortran. The families are in
 `FACTORY_FAMILIES` (mapping, objective, constraint, design, optimizer and state
 recovery), each naming the schema file, the definition, the factory source file
-and the factory subroutine. The registrations of simulation components and
-source terms are compared with the `register_*` calls, and the adjoint boundary
-conditions with the factories of `sources/adjoint`.
+and the factory or allocator subroutine that holds the `select case`. The
+registrations of simulation components and source terms are compared with the
+`register_*` calls, and the adjoint boundary conditions with the factories of
+`sources/adjoint`.
+
+Objectives, constraints, designs and optimizers can also be of a type
+registered in user code (`register_objective` and its siblings), which the
+schema cannot know. Their union has one more branch, `registered<Family>`,
+that accepts any other `type` with free keys and excludes the built-in names
+with a pattern. `REGISTERED_FAMILIES` in `test_factories.py` checks that the
+pattern covers every built-in label, so a new built-in type is added to that
+pattern as well as to the union.
 
 When a type is added to, or removed from, one of these factories, the test goes
 red until the schema agrees: add the type to the schema file (its `type`

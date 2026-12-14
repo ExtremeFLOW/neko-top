@@ -164,6 +164,16 @@ A schema that accepts a case file is not a guarantee that the run works:
   any non-empty string where a constants name is allowed, and cannot see
   `case.constants` (see \ref validating_case_files_constants).
 - **Things only a user routine can decide**, which the schema cannot see.
+- **Types registered in user code.** An objective, a constraint, a design or
+  an optimizer of a type of your own (see \ref objectives_custom,
+  \ref design_types-custom and \ref configuration-solver-custom) is accepted
+  under any `type` that is not a built-in name, and its other keys are not
+  checked. A `type` that differs from a built-in name only by case, by `-`, a
+  blank or nothing in place of `_`, or by blanks around it, such as `Volume`
+  or `steepest-descent`, is rejected as a misspelling; any other misspelling
+  of a built-in name cannot be told apart from a registered type and is
+  accepted. A type name longer than 64 characters is rejected, since a
+  registered name is stored in 64 characters and could never match it.
 
 The rules that were considered and left out for that reason are listed with
 their code behaviour in the schema tests (`ACCEPTED_AFTER_THE_TRIM` in

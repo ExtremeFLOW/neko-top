@@ -40,12 +40,34 @@
       },
       "additionalProperties": false
     },
+    "registeredConstraint": {
+      "description": "A constraint type registered with `register_constraint` in user code, which reads its own keys; only `type` is checked here. See the user guide, Custom objectives and constraints.",
+      "$comment": "sources/problem/constraints/constraint_factory.f90:119-137: a `type` that is not a built-in name is looked up among the registered types, and aborts if none matches. A registered name is stored in character(len=NEKO_TYPENAME_LEN) (:56, 64 in neko src/common/utils.f90:44) and compared after trim, so a longer `type` never matches. register_constraint aborts for a built-in name (:152-157). The `not` pattern also rejects the built-in names (`volume`) written with other case, with `-`, a blank or nothing for `_`, or with blanks around them: such a name is either the built-in type itself (trailing blanks are trimmed) or almost certainly a misspelling of it. Any other misspelling is indistinguishable from a registered name.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "not": {
+            "pattern": "^ *([Vv][Oo][Ll][Uu][Mm][Ee]) *$"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
     "constraint": {
       "description": "One entry of `optimization.constraints`, discriminated by `type`.",
-      "$comment": "Factory: sources/problem/constraints/constraint_factory.f90:67-72 (no fallback).",
+      "$comment": "Factory: sources/problem/constraints/constraint_factory.f90:77-99, allocator :104-139. The built-in type is the `case` label at :116; any other `type` is a type registered with register_constraint (:146-178), or aborts (:137).",
       "oneOf": [
         {
           "$ref": "#/$defs/volumeConstraint"
+        },
+        {
+          "$ref": "#/$defs/registeredConstraint"
         }
       ]
     }
