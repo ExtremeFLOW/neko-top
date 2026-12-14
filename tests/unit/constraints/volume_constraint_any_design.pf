@@ -189,9 +189,9 @@ contains
     ! Minimum volume: V > limit, value = limit - V.
     call con%init_from_components(des, sim, "volume", "", .false., limit)
     @assertEqual(0, n_errors, "design without a mass matrix rejected")
-    @assertEqual(limit - mean, con%get_value(), tol, "min value")
+    @assertEqual(limit - mean, uniform(con%get_value()), tol, "min value")
     call con%get_log_values(log_values)
-    @assertEqual(mean, log_values(2), tol, "min volume ratio")
+    @assertEqual(mean, uniform(log_values(2)), tol, "min volume ratio")
     call con%update_sensitivity(des)
     call get_host_sensitivity(con, s)
     @assertEqual(n_local, s%size(), "sensitivity size")
@@ -203,9 +203,9 @@ contains
     ! Maximum volume: V < limit, value = V - limit.
     call con%init_from_components(des, sim, "volume", "", .true., limit)
     @assertEqual(0, n_errors, "design without a mass matrix rejected")
-    @assertEqual(mean - limit, con%get_value(), tol, "max value")
+    @assertEqual(mean - limit, uniform(con%get_value()), tol, "max value")
     call con%get_log_values(log_values)
-    @assertEqual(mean, log_values(2), tol, "max volume ratio")
+    @assertEqual(mean, uniform(log_values(2)), tol, "max volume ratio")
     call con%update_sensitivity(des)
     call get_host_sensitivity(con, s)
     @assertEqual(1.0_rp / n_global, glmin(s%x, n_local), tol, &
@@ -275,8 +275,9 @@ contains
                "sensitivity is not the FD")
        end do
 
-       ! The finite difference must not be inert.
-       @assertTrue(abs(fd) > 1.0e-2_rp, "finite difference is inert")
+       ! The finite difference must not be inert, on any rank.
+       @assertTrue(glmin([abs(fd)], 1) > 1.0e-2_rp, &
+            "finite difference is inert")
     end select
 
     call s%free()
@@ -347,8 +348,8 @@ contains
          limit)
     call con_t%init_from_components(des, sim, "volume", "", .false., limit)
     @assertEqual(0, n_errors, "design with a mass matrix rejected")
-    @assertEqual(expected, con_b%get_value(), tol, "Brinkman value")
-    @assertEqual(expected, con_t%get_value(), tol, "value")
+    @assertEqual(expected, uniform(con_b%get_value()), tol, "Brinkman value")
+    @assertEqual(expected, uniform(con_t%get_value()), tol, "value")
     call con_t%update_sensitivity(des)
     call get_host_sensitivity(con_t, s_t)
     @assertEqual(-1.0_rp / box_volume, glmin(s_t%x, n), tol, "sensitivity")
@@ -383,8 +384,9 @@ contains
          "optimization_domain", .false., limit)
     @assertEqual(0, n_errors, &
          "design with a mass matrix and a mask rejected")
-    @assertEqual(expected, con_b%get_value(), tol, "masked Brinkman value")
-    @assertEqual(expected, con_t%get_value(), tol, "masked value")
+    @assertEqual(expected, uniform(con_b%get_value()), tol, &
+         "masked Brinkman value")
+    @assertEqual(expected, uniform(con_t%get_value()), tol, "masked value")
     call con_b%update_sensitivity(brinkman)
     call get_host_sensitivity(con_b, s_b)
     call con_t%update_sensitivity(des)
@@ -411,7 +413,8 @@ contains
          glmin([minval(s_b%x, mask = inside)], 1), 1.0e-2_rp * scale, &
          "filter is inert")
     @assertEqual(0.0_rp, glmin(abs(s_b%x), n), tol, "mask is inert")
-    @assertEqual(con_b%get_value(), con_t%get_value(), tol, "value differs")
+    @assertEqual(uniform(con_b%get_value()), con_t%get_value(), tol, &
+         "value differs")
     @assertEqual(0.0_rp, glmax(abs(s_t%x - s_b%x), n) / scale, tol, &
          "sensitivity differs")
 
@@ -555,6 +558,21 @@ contains
     end if
     call values%copy_from(HOST_TO_DEVICE, sync = .true.)
   end subroutine perturb
+
+  !> A scalar that must be the same on every rank.
+  !! @param x The scalar on this rank.
+  !! @return x if it is the same on every rank, otherwise huge, on every
+  !! rank, so an assertion on it fails on every rank or on none.
+  function uniform(x) result(y)
+    real(kind=rp), intent(in) :: x
+    real(kind=rp) :: y
+
+    if (glmax([x], 1) .eq. glmin([x], 1)) then
+       y = x
+    else
+       y = huge(x)
+    end if
+  end function uniform
 
   !> Copy the sensitivity of a constraint into a host-side vector.
   !! @param constraint The constraint to read.
