@@ -96,18 +96,7 @@ module sensitivity
        FD_STATUS_OK, FD_STATUS_FLOOR_EXCEEDED, FD_STATUS_INCONCLUSIVE, &
        FD_STATUS_UNREACHABLE
   implicit none
-
-  ! Everything the drivers do not call. The module parameters belong here
-  ! too: they are implementation constants of the harness, and the list named
-  ! only one of them, silently leaving the rest part of the module's
-  ! interface.
-  private :: count_tokens, fd_lowercase, fd_sync_to_host, fd_project, &
-       fd_step_headroom, fd_report_probe, fd_run_sweep, fd_global_offset, &
-       fd_write_verdict, fd_sensitivity_floor, fd_sensitivity_scale, &
-       fd_assert_verdict, fd_env_truncated, fd_sync_to_device, &
-       fd_name_targets, &
-       fd_default_perturbations, fd_strict_perturbations, fd_design_lower, &
-       fd_design_upper, fd_no_limit, fd_direction_floor
+  private
 
   !> One thing a finite-difference driver checks: either the weighted total
   !! of every objective, or one individual constraint.
