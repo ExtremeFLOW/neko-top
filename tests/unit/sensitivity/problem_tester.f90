@@ -12,17 +12,15 @@ program problem_tester
   use utils, only: neko_error
   use neko_top, only: neko_top_register_types
   use mask_ops, only: mask_exterior_const
-  use neko_config, only: NEKO_BCKND_DEVICE
-  use device, only: device_memcpy, DEVICE_TO_HOST, HOST_TO_DEVICE
+  use device, only: HOST_TO_DEVICE
 
   ! Modules specific to this test
   use num_types, only: rp
   use vector, only: vector_t
   use matrix, only: matrix_t
-  use sensitivity, only: compute_sensitivity, fd_read_strict_options, &
-       fd_read_perturbations, fd_read_targets, fd_target_t, &
-       fd_argmax_probe_index
-  use fd_criterion, only: fd_strict_options_t
+  use math, only: abscmp
+  use sensitivity, only: compute_sensitivity, fd_read_targets, &
+       fd_target_t, fd_settings_t
   use logger, only: neko_log, LOG_SIZE
   use continuation_scheduler, only: nekotop_continuation
   implicit none
@@ -39,29 +37,19 @@ program problem_tester
   !> The problem type
   type(problem_t) :: prob
 
-  ! Test specific variables. The tolerance may be overridden per case via the
-  ! optional JSON key `optimization.fd_test_tolerance`; it defaults to a tight
-  ! round-off floor suited to linear functionals (e.g. the volume constraint).
-  ! PDE-coupled objectives, whose finite-difference floor is set by the
-  ! discretisation/steady-state, set a looser value in their case file.
+  !> Bound on the finite-difference errors, `optimization.fd_test_tolerance`.
+  !! Every case sets its own: the right bound depends on the functional, so
+  !! there is no default.
   real(kind=rp) :: tolerance
-  !> The sweep this tier has always run. Kept as the default so that the
-  !! logged CSVs stay comparable run to run; the strict criterion asks for a
-  !! geometric sweep instead, because its order estimate is a statement about
-  !! successive ratios and these alternate 5, 2, 5, 2.
-  real(kind=rp), parameter :: default_perturbations(8) = [ &
-       5e-1_rp, 1e-1_rp, 5e-2_rp, 1e-2_rp, 5e-3_rp, 1e-3_rp, 5e-4_rp, 1e-4_rp]
-  real(kind=rp), allocatable :: perturbations(:)
-  !> Settings of the strict assertion criterion. Disabled unless the case
-  !! file asks for it, so the historical assertion stays the default.
-  type(fd_strict_options_t) :: strict_options
+  !> Settings of the finite-difference check: steps, directions and the
+  !! strict criterion, see `fd_settings_t` in tests/shared/sensitivity.f90.
+  type(fd_settings_t) :: settings
 
   !> The analytic sensitivity of each target, read out before any sweep
   !! perturbs the design.
   type(vector_t), allocatable :: target_sensitivities(:)
   type(matrix_t) :: constraint_sensitivity
 
-  integer :: i_max
   integer :: continuation_iteration
 
   !> What this run checks: the weighted objective total, individual
@@ -89,22 +77,18 @@ program problem_tester
   ! Read the parameters file
   parameters = json_read_file(trim(parameter_file))
   call json_get(parameters, 'optimization.design', design_parameters)
-  call json_get_or_default(parameters, 'optimization.fd_test_tolerance', &
-       tolerance, 1e-5_rp)
+  if (.not. parameters%valid_path('optimization.fd_test_tolerance')) then
+     call neko_error('optimization.fd_test_tolerance is missing: every ' // &
+          'finite-difference case sets its own bound.')
+  end if
+  call json_get(parameters, 'optimization.fd_test_tolerance', tolerance)
   ! Optionally advance the continuation scheduler to the given optimisation
   ! iteration before differentiating, as the optimizer does.
   call json_get_or_default(parameters, &
        'optimization.fd_test_continuation_iteration', continuation_iteration, &
        0)
 
-  ! This tier always takes a one-sided difference, hence the .false.
-  call fd_read_strict_options(parameters, .false., strict_options)
-  if (strict_options%enabled) then
-     call fd_read_perturbations(parameters, .true., perturbations)
-  else
-     allocate(perturbations(size(default_perturbations)))
-     perturbations = default_perturbations
-  end if
+  call settings%init(parameters, tolerance)
 
   ! -------------------------------------------------------------------------- !
   ! Initialization of the components
@@ -201,32 +185,21 @@ program problem_tester
   call sim%reset()
 
   ! -------------------------------------------------------------------------- !
-  ! Loop over the perturbations and compare the finite difference estimate with
-  ! the sensitivity computed by our method, once per target.
+  ! Compare the sensitivity computed by our method with finite differences
+  ! along the case's directions, once per target. The check runs on any
+  ! number of ranks.
 
   do it = 1, n_targets
-     if (NEKO_BCKND_DEVICE .eq. 1) then
-        call device_memcpy(target_sensitivities(it)%x, &
-             target_sensitivities(it)%x_d, target_sensitivities(it)%size(), &
-             DEVICE_TO_HOST, .true.)
-     end if
-
-     ! Probe the largest |sensitivity|, nominated on the one rank that holds
-     ! it; every other rank gets -1.
-     call fd_argmax_probe_index(target_sensitivities(it), des%size(), i_max)
-
      call compute_sensitivity(prob, sim, des, target_sensitivities(it), &
-          i_max, perturbations, tolerance, trim(parameter_file), &
-          targets(it)%is_objective, sim%fluid%gs_Xh, &
-          strict_options = strict_options, &
-          constraint_index = targets(it)%constraint_index, &
-          name_suffix = trim(targets(it)%suffix))
+          settings, trim(parameter_file), targets(it)%is_objective, &
+          sim%fluid%gs_Xh, targets(it)%constraint_index, &
+          trim(targets(it)%suffix))
   end do
 
   ! -------------------------------------------------------------------------- !
   ! Clean up the components
 
-  if (allocated(perturbations)) deallocate(perturbations)
+  call settings%free()
 
   do it = 1, n_targets
      call target_sensitivities(it)%free()

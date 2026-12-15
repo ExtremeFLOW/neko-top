@@ -90,8 +90,10 @@ export NEKO_LOG_FILE="neko_${case_name%.*}.log"
 # FD_check_<case>__<target>.csv (`fd_name_targets` in
 # tests/shared/sensitivity.f90); the double underscore keeps those apart
 # from the output of a case whose name merely extends this one, such as
-# <case>_nodealias.
-rm -f "FD_check_${case_stem}.csv" "FD_check_${case_stem}__"*.csv
+# <case>_nodealias. The verdict files a strict case writes,
+# FD_verdict_<case>[__<target>].csv, are appended to in the same way.
+rm -f "FD_check_${case_stem}.csv" "FD_check_${case_stem}__"*.csv \
+    "FD_verdict_${case_stem}.csv" "FD_verdict_${case_stem}__"*.csv
 
 # The FD-vs-analytic tolerance assertion happens inside the driver itself
 # (shared `sensitivity` module, see tests/shared/sensitivity.f90) —

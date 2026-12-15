@@ -1,5 +1,5 @@
-# CMakeLists.txt for the fd_argmax_probe_index unit tests
-# (tests/shared/sensitivity.f90).
+# CMakeLists.txt for the unit tests of the probe pick under MPI,
+# fd_local_select (tests/shared/fd_directions.f90).
 #
 # Kept in its own directory rather than alongside tests/unit/fd_criterion:
 # that directory's whole premise is "no MPI, no mesh, no simulation" (see
@@ -11,17 +11,15 @@
 # tie-break the routine exists for) with one npes=[1] test (the
 # single-rank reduction to a plain maxloc) -- see the .pf file's own doc
 # comment for how the two coexist in one MAX_PES 2 executable.
-# OTHER_SOURCES repeats the fd_criterion.f90 + sensitivity.f90 pair from
-# tests/unit/fd_criterion/CMakeLists.txt: sensitivity `use`s fd_criterion,
-# so both have to be compiled into this executable too, fd_criterion first
-# so its module exists by then.
+# OTHER_SOURCES repeats the fd_criterion.f90 + fd_directions.f90 pair from
+# tests/unit/fd_directions/CMakeLists.txt.
 
 set(CMAKE_FOLDER "Tests/Unit/FDArgmaxProbe")
 
 add_pfunit_ctest(fd_argmax_probe_test
     TEST_SOURCES fd_argmax_probe_test.pf
     OTHER_SOURCES ${SHARED_TEST_SOURCES}/fd_criterion.f90
-        ${SHARED_TEST_SOURCES}/sensitivity.f90
+        ${SHARED_TEST_SOURCES}/fd_directions.f90
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     LINK_LIBRARIES Neko-TOP::neko-top
     MAX_PES 2

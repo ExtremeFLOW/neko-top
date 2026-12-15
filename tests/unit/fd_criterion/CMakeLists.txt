@@ -51,6 +51,7 @@ endif()
 
 add_executable(fd_criterion_reject EXCLUDE_FROM_ALL
     ${SHARED_TEST_SOURCES}/fd_criterion.f90
+    ${SHARED_TEST_SOURCES}/fd_directions.f90
     ${SHARED_TEST_SOURCES}/sensitivity.f90
     ${CMAKE_CURRENT_SOURCE_DIR}/fd_criterion_reject.f90
 )
