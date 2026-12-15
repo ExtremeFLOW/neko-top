@@ -440,7 +440,10 @@ its log to `optimization_data_1.csv` instead, with its own header, and says so
 in a warning in the log. If that file exists with another header too,
 `optimization_data_2.csv` is tried, and so on, while an existing file with the
 header of the run is appended to. When there is no log, or it is empty, or
-its first line is, the restart writes its header to it, and appends to it.
+its first line is empty or blank (whitespace only), the restart writes its
+header to it, and appends to it. When the log, or one of the numbered files
+tried in its place, exists but cannot be read, the run stops with the error
+`optimizer: the log "<name>" exists but cannot be read.`
 
 Parameters related to checkpointing can be set under the `optimization.solver`
 section of the case file.
