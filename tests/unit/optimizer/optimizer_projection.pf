@@ -1,0 +1,255 @@
+! The optimizers project every sensitivity through the design, whatever its
+! type. A stub design, not a `brinkman_design_t`, overrides both specifics of
+! `project_sensitivity` and counts its calls, and each optimizer is created
+! through `optimizer_factory` on the objective f(x) = sum (x - d)^2, without a
+! constraint, so the MMA optimizer adds its dummy constraint.
+! Two tests:
+!   1. MMA projects the objective sensitivity and the constraint
+!      sensitivities once when it is initialised, and twice in a step, before
+!      and after the update.
+!   2. Steepest descent projects the objective sensitivity once in a step.
+module optimizer_projection
+  use pfunit
+  use num_types, only: rp
+  use json_module, only: json_file
+  use vector, only: vector_t
+  use matrix, only: matrix_t
+  use vector_math, only: vector_sub2, vector_cmult, vector_glsc2
+  use design, only: design_t
+  use objective, only: objective_t
+  use problem, only: problem_t
+  use optimizer, only: optimizer_t, optimizer_factory
+  use neko, only: neko_init
+  use device, only: DEVICE_TO_HOST, HOST_TO_DEVICE
+
+  implicit none
+
+  logical :: initialized_lock = .false.
+
+  !> A stub design that stores its values and counts the projections.
+  type, extends(design_t) :: counting_design_t
+     type(vector_t) :: values
+     !> The number of projections of a vector sensitivity
+     integer :: n_vector = 0
+     !> The number of projections of a matrix of sensitivities
+     integer :: n_matrix = 0
+   contains
+     procedure, pass(this) :: init => counting_design_init
+     procedure, pass(this) :: free => counting_design_free
+     procedure, pass(this) :: get_values => counting_design_get_values
+     procedure, pass(this) :: update_design => counting_design_update_design
+     procedure, pass(this) :: map_forward => counting_design_map_forward
+     procedure, pass(this) :: map_backward => counting_design_map_backward
+     procedure, pass(this) :: write => counting_design_write
+     procedure, pass(this) :: project_sensitivity_vector => &
+          counting_design_project_vector
+     procedure, pass(this) :: project_sensitivity_matrix => &
+          counting_design_project_matrix
+  end type counting_design_t
+
+  !> f = sum (x - d)^2, globally reduced, with its exact gradient.
+  type, extends(objective_t) :: quad_obj_t
+     type(vector_t) :: d
+   contains
+     procedure, pass(this) :: free => quad_obj_free
+     procedure, pass(this) :: update_value => quad_obj_update_value
+     procedure, pass(this) :: update_sensitivity => quad_obj_update_sensitivity
+  end type quad_obj_t
+
+  @TestCase
+  type, extends(MPITestCase) :: test_optimizer_projection
+     type(counting_design_t) :: des
+     type(problem_t) :: prob
+     class(optimizer_t), allocatable :: opt
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_optimizer_projection
+
+contains
+
+  subroutine setUp(this)
+    class(test_optimizer_projection), intent(inout) :: this
+
+    if (initialized_lock) return
+    initialized_lock = .true.
+    call neko_init()
+  end subroutine setUp
+
+  !> Free whatever the test built, also if an assertion returned early.
+  subroutine tearDown(this)
+    class(test_optimizer_projection), intent(inout) :: this
+
+    if (allocated(this%opt)) then
+       call this%opt%free()
+       deallocate(this%opt)
+    end if
+    call this%prob%free()
+    call this%des%free()
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! counting_design_t
+
+  subroutine counting_design_init(this, x0)
+    class(counting_design_t), intent(inout) :: this
+    real(kind=rp), intent(in) :: x0(:)
+
+    call this%init_base('counting_design', size(x0))
+    this%values = x0
+    this%n_vector = 0
+    this%n_matrix = 0
+  end subroutine counting_design_init
+
+  subroutine counting_design_free(this)
+    class(counting_design_t), intent(inout) :: this
+
+    call this%values%free()
+    call this%free_base()
+  end subroutine counting_design_free
+
+  subroutine counting_design_get_values(this, values)
+    class(counting_design_t), intent(in) :: this
+    type(vector_t), intent(inout) :: values
+
+    values%x(1:this%size()) = this%values%x(:)
+    call values%copy_from(HOST_TO_DEVICE, .true.)
+  end subroutine counting_design_get_values
+
+  subroutine counting_design_update_design(this, values)
+    class(counting_design_t), intent(inout) :: this
+    type(vector_t), intent(inout) :: values
+
+    call values%copy_from(DEVICE_TO_HOST, .true.)
+    this%values%x(:) = values%x(1:this%size())
+    call this%values%copy_from(HOST_TO_DEVICE, .true.)
+  end subroutine counting_design_update_design
+
+  subroutine counting_design_map_forward(this)
+    class(counting_design_t), intent(inout) :: this
+  end subroutine counting_design_map_forward
+
+  subroutine counting_design_map_backward(this, sensitivity)
+    class(counting_design_t), intent(inout) :: this
+    type(vector_t), intent(in) :: sensitivity
+  end subroutine counting_design_map_backward
+
+  subroutine counting_design_write(this, idx)
+    class(counting_design_t), intent(inout) :: this
+    integer, intent(in) :: idx
+  end subroutine counting_design_write
+
+  !> Count the projection of a vector, which is left unchanged.
+  subroutine counting_design_project_vector(this, sensitivity)
+    class(counting_design_t), intent(inout) :: this
+    type(vector_t), intent(inout) :: sensitivity
+
+    this%n_vector = this%n_vector + 1
+  end subroutine counting_design_project_vector
+
+  !> Count the projection of a matrix, which is left unchanged.
+  subroutine counting_design_project_matrix(this, sensitivity)
+    class(counting_design_t), intent(inout) :: this
+    type(matrix_t), intent(inout) :: sensitivity
+
+    this%n_matrix = this%n_matrix + 1
+  end subroutine counting_design_project_matrix
+
+  ! ========================================================================== !
+  ! quad_obj_t
+
+  subroutine quad_obj_free(this)
+    class(quad_obj_t), intent(inout) :: this
+
+    call this%d%free()
+    call this%free_base()
+  end subroutine quad_obj_free
+
+  subroutine quad_obj_update_value(this, design)
+    class(quad_obj_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+    type(vector_t) :: r
+
+    call r%init(design%size())
+    call design%get_values(r)
+    call vector_sub2(r, this%d)
+    this%value = vector_glsc2(r, r)
+    call r%free()
+  end subroutine quad_obj_update_value
+
+  subroutine quad_obj_update_sensitivity(this, design)
+    class(quad_obj_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+
+    call design%get_values(this%sensitivity)
+    call vector_sub2(this%sensitivity, this%d)
+    call vector_cmult(this%sensitivity, 2.0_rp)
+  end subroutine quad_obj_update_sensitivity
+
+  ! ========================================================================== !
+  ! Helpers
+
+  !> Build the design, the problem and the optimizer of the given type.
+  !! @param this The test case.
+  !! @param solver_type The type of the optimizer.
+  subroutine build(this, solver_type)
+    class(test_optimizer_projection), intent(inout) :: this
+    character(len=*), intent(in) :: solver_type
+    type(json_file) :: parameters
+    class(objective_t), allocatable :: obj
+
+    call this%des%init([0.2_rp, 0.5_rp, 0.9_rp])
+
+    call parameters%initialize()
+    call parameters%load_from_string('{"optimization": {"solver": ' // &
+         '{"type": "' // solver_type // '", "enable_output": false}}}')
+    call this%prob%init(parameters, this%des)
+
+    allocate(quad_obj_t :: obj)
+    select type (q => obj)
+    type is (quad_obj_t)
+       call q%init_base('quadratic', this%des%size(), 1.0_rp)
+       q%d = [0.4_rp, 0.4_rp, 0.4_rp]
+    end select
+    call this%prob%add_objective(obj)
+
+    call optimizer_factory(this%opt, parameters, this%prob, this%des)
+    call parameters%destroy()
+  end subroutine build
+
+  ! ========================================================================== !
+  ! Tests
+
+  !> MMA projects the objective sensitivity and the constraint
+  !! sensitivities once when initialised, and twice in a step.
+  @test(npes=[1])
+  subroutine mma_projects_through_the_design(this)
+    class(test_optimizer_projection), intent(inout) :: this
+    logical :: converged
+
+    call build(this, 'mma')
+
+    call this%opt%initialize(this%prob, this%des)
+    @assertEqual(1, this%des%n_vector, 'vector projections, initialize')
+    @assertEqual(1, this%des%n_matrix, 'matrix projections, initialize')
+
+    converged = this%opt%step(1, this%prob, this%des)
+    @assertEqual(3, this%des%n_vector, 'vector projections, step')
+    @assertEqual(3, this%des%n_matrix, 'matrix projections, step')
+  end subroutine mma_projects_through_the_design
+
+  !> Steepest descent projects the objective sensitivity once in a step.
+  @test(npes=[1])
+  subroutine sd_projects_through_the_design(this)
+    class(test_optimizer_projection), intent(inout) :: this
+    logical :: converged
+
+    call build(this, 'steepest_descent')
+
+    call this%opt%initialize(this%prob, this%des)
+    converged = this%opt%step(1, this%prob, this%des)
+    @assertEqual(1, this%des%n_vector, 'vector projections, step')
+    @assertEqual(0, this%des%n_matrix, 'matrix projections, step')
+  end subroutine sd_projects_through_the_design
+
+end module optimizer_projection
