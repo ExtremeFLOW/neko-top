@@ -58,6 +58,7 @@ module volume_constraint
   use vector_math, only: vector_cmult, vector_cfill, vector_glsc2, &
        vector_glsum
   use math_ext, only: glsc2_mask
+  use math, only: glimax
   use field_math, only: field_rone, field_copy, field_cmult, field_cfill
   use utils, only: neko_error
   use vector, only: vector_t
@@ -155,7 +156,7 @@ contains
                design%get_name() // '" has none')
           return
        end if
-       if (design%size() .ne. this%c_Xh%dof%size()) then
+       if (size_mismatch(design, this%c_Xh)) then
           call neko_error('Volume constraint "' // name // '": a mapping ' // &
                'needs a design with one value per node of the fluid ' // &
                'mesh, and design "' // design%get_name() // &
@@ -205,13 +206,14 @@ contains
             design%get_name() // '" has none')
        return
     end if
-    if (len_trim(mask_name) .gt. 0 .and. &
-         design%size() .ne. simulation%neko_case%fluid%c_Xh%dof%size()) then
-       call neko_error('Volume constraint "' // name // '": a mask ' // &
-            'needs a design with one value per node of the fluid mesh, ' // &
-            'and design "' // design%get_name() // '" has a different ' // &
-            'number of values')
-       return
+    if (len_trim(mask_name) .gt. 0) then
+       if (size_mismatch(design, simulation%neko_case%fluid%c_Xh)) then
+          call neko_error('Volume constraint "' // name // '": a mask ' // &
+               'needs a design with one value per node of the fluid ' // &
+               'mesh, and design "' // design%get_name() // '" has a ' // &
+               'different number of values')
+          return
+       end if
     end if
 
     ! Initialize the base class
@@ -403,6 +405,22 @@ contains
     call neko_scratch_registry%relinquish(ind_value)
 
   end function compute_volume
+
+  !> Whether the design has another number of values than the fluid mesh has
+  !! nodes, on any rank.
+  !! @details A collective call, so that every rank stops with the error
+  !! together, also when only some ranks differ.
+  !! @param design the design.
+  !! @param c_Xh the coefficients of the fluid mesh.
+  !! @return Whether the sizes differ on any rank.
+  function size_mismatch(design, c_Xh) result(mismatch)
+    class(design_t), intent(in) :: design
+    class(coef_t), intent(in) :: c_Xh
+    logical :: mismatch
+
+    mismatch = glimax([merge(1, 0, design%size() .ne. c_Xh%dof%size())], &
+         1) .gt. 0
+  end function size_mismatch
 
   !> Return number of log entries for volume constraint.
   !! @param[in] this The constraint object.

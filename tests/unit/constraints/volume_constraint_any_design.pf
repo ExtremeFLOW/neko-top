@@ -9,7 +9,7 @@
 ! Every test runs on two ranks, so the sums over the design must be global.
 ! Every assertion is on a global quantity, so a failure stops both ranks at
 ! the same point, rather than leave one rank alone in a collective call.
-! Six tests:
+! Seven tests:
 !   1. Without a mass matrix, 7 values per rank, unrelated to the fluid mesh,
 !      give the volume as the mean of the values over both ranks, and the
 !      sensitivity -1/N, with N = 14 values in total, as a minimum and as a
@@ -32,6 +32,8 @@
 !   6. A mask or a mapping with a design that has a mass matrix but not one
 !      value per fluid node is one error, from components and through the
 !      constraint factory, and so are a mask and a mapping together.
+!   7. The same, with one value per fluid node on rank 0 and another number
+!      of values on rank 1 only: every rank raises the one error.
 module volume_constraint_any_design
   use mpi
   use pfunit
@@ -598,6 +600,51 @@ contains
     call parameters%destroy()
 
   end subroutine wrong_size_mass_design_is_error
+
+  !> A mask or a mapping with a design that has a mass matrix and one value
+  !! per fluid node on rank 0, but not on rank 1, is one error on every
+  !! rank, so that no rank goes on alone into a collective call.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine one_rank_wrong_size_is_error(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    type(volume_constraint_t) :: con
+    integer :: n_fluid
+    character(len=*), parameter :: mapping = &
+         '"mapping": [{"type": "PDE_filter", "r": 0.2, "tol": 1.0e-10}]'
+
+    parameters = json_read_file(case_file)
+    call sim%init(parameters)
+    n_fluid = sim%neko_case%fluid%c_Xh%dof%size()
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .true., merge(n_fluid, n_local, &
+         pe_rank .eq. 0))
+    @assertEqual(0, uniform(n_errors), "errors creating the design")
+    @assertEqual(1, glimax([merge(1, 0, des%size() .ne. n_fluid)], 1) - &
+         glimin([merge(1, 0, des%size() .ne. n_fluid)], 1), &
+         "the design size does not differ between the ranks")
+
+    call con%init_from_components(des, sim, "volume", &
+         "optimization_domain", .false., limit)
+    @assertEqual(1, uniform(n_errors), &
+         "mask accepted for a design of another size on one rank")
+    @assertEqual(1, uniform(factory_errors('{"type": "volume", ' // &
+         '"limit": 0.2, ' // mapping // '}', des, sim)), &
+         "mapping accepted for a design of another size on one rank")
+
+    throw_error => default_throw_error
+    call con%free()
+    call des%free()
+    deallocate(des)
+    call free_simulation(sim)
+    call parameters%destroy()
+
+  end subroutine one_rank_wrong_size_is_error
 
   ! ========================================================================== !
   ! Helpers
