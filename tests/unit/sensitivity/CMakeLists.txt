@@ -287,6 +287,43 @@ foreach(variant ${freeze_reset_variants})
 endforeach()
 
 # ============================================================================ #
+# (rho, mu) -> (s rho, s mu) invariance of the adjoint sensitivity on a
+# wall-bounded viscous-dissipation case with rho != 1. The finite-difference
+# checks above cannot see a wrong rho factor on the adjoint curl-curl load
+# (its bias is cancelled by the truncation error at the single delta they
+# assert on); this identity can. Derivation and bounds are in
+# check_scaling_invariance.py. It runs the driver three times (about 15 s
+# each) and compares the logs, so it needs no new executable.
+set(scaling_cases
+    unsteady_viscous_dissipation_walls_scale_ref
+    unsteady_viscous_dissipation_walls_scale_s
+    unsteady_viscous_dissipation_walls_scale_control
+)
+set(scaling_sources
+    ${CMAKE_CURRENT_SOURCE_DIR}/run_adjoint_scaling_invariance.sh
+    ${CMAKE_CURRENT_SOURCE_DIR}/check_scaling_invariance.py
+)
+foreach(case_name ${scaling_cases})
+    list(APPEND scaling_sources ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case)
+endforeach()
+add_custom_target(adjoint_scaling_invariance_files SOURCES ${scaling_sources})
+
+add_test(NAME adjoint_scaling_invariance_sensitivity
+    COMMAND ${CMAKE_COMMAND} -E env
+        PATH=${neko_PATH}
+        LD_LIBRARY_PATH=${neko_LD_LIBRARY_PATH}
+        bash ${CMAKE_CURRENT_SOURCE_DIR}/run_adjoint_scaling_invariance.sh
+        $<TARGET_FILE:problem_tester_sensitivity_bin>
+        ${CMAKE_CURRENT_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(adjoint_scaling_invariance_sensitivity PROPERTIES
+    LABELS "sensitivity;unit"
+    ENVIRONMENT "NEKO_LOG_FILE=adjoint_scaling_invariance.log"
+    TIMEOUT 300
+)
+
+# ============================================================================ #
 # Final dependencies
 add_dependencies(Unit sensitivity_test_prepare)
 
