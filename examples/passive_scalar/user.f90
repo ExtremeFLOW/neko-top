@@ -9,7 +9,7 @@ module user
   use field_list, only : field_list_t
   use field_dirichlet, only : field_dirichlet_t
   use time_state, only : time_state_t
-  use field_registry, only : neko_field_registry
+  use registry, only : neko_registry
   use math, only : rzero, copy, chsign
   use device_math, only: device_copy, device_cmult
   use neko_config, only: NEKO_BCKND_DEVICE
@@ -62,9 +62,9 @@ contains
 
        do i = 1, bc%msk(0)
           idx = bc%msk(i)
-          x = u%dof%x(idx, 1, 1, 1)
-          y = u%dof%y(idx, 1, 1, 1)
-          z = u%dof%z(idx, 1, 1, 1)
+          x = u%dof%x%x(idx, 1, 1, 1)
+          y = u%dof%y%x(idx, 1, 1, 1)
+          z = u%dof%z%x(idx, 1, 1, 1)
 
           ! Inflow velocity profile is a paraboloid
           u%x(idx, 1, 1, 1) = -0.5_rp * (y - 1.0_rp)**2 - &
@@ -84,7 +84,7 @@ contains
 
        do i = 1, bc%msk(0)
           idx = bc%msk(i)
-          z = s%dof%z(idx, 1, 1, 1)
+          z = s%dof%z%x(idx, 1, 1, 1)
           ! Inflow scalar profile is a sigmoid separating the two species
           s%x(idx, 1, 1, 1) = L / (1.0_rp + exp(-k*(z - z_0)))
        end do
@@ -106,7 +106,7 @@ contains
     ! Initial scalar profile is a sigmoid separating the two species
     s => fields%get("s")
     do i = 1, s%dof%size()
-       s%x(i,1,1,1) = L / (1.0_rp + exp(-k*(s%dof%z(i,1,1,1) - z_0)))
+       s%x(i,1,1,1) = L / (1.0_rp + exp(-k*(s%dof%z%x(i,1,1,1) - z_0)))
     end do
 
     if (NEKO_BCKND_DEVICE .eq. 1) then

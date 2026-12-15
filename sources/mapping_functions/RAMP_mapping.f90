@@ -1,35 +1,36 @@
-! Copyright (c) 2023, The Neko Authors
-! All rights reserved.
-!
-! Redistribution and use in source and binary forms, with or without
-! modification, are permitted provided that the following conditions
-! are met:
-!
-!   * Redistributions of source code must retain the above copyright
-!     notice, this list of conditions and the following disclaimer.
-!
-!   * Redistributions in binary form must reproduce the above
-!     copyright notice, this list of conditions and the following
-!     disclaimer in the documentation and/or other materials provided
-!     with the distribution.
-!
-!   * Neither the name of the authors nor the names of its
-!     contributors may be used to endorse or promote products derived
-!     from this software without specific prior written permission.
-!
-! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-! POSSIBILITY OF SUCH DAMAGE.
-!
+!> @file RAMP_mapping.f90
+!! @copyright
+!! Copyright (c) 2024-2026, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
 !
 !> A RAMP mapping of coefficients
 module RAMP_mapping
@@ -40,10 +41,13 @@ module RAMP_mapping
   use coefs, only: coef_t
   use neko_config, only: NEKO_BCKND_DEVICE
   use device_RAMP_mapping, only: device_convex_down_RAMP_mapping_apply, &
-       device_convex_down_RAMP_mapping_apply_backward, &
-       device_convex_up_RAMP_mapping_apply, &
-       device_convex_up_RAMP_mapping_apply_backward
+       device_convex_down_RAMP_mapping_apply_backward
+  use RAMP_mapping_cpu, only: convex_down_RAMP_mapping_apply_cpu, &
+       convex_down_RAMP_mapping_apply_backward_cpu
   use json_utils, only: json_get, json_get_or_default
+  use logger, only: neko_log
+  use utils, only: neko_error
+  use continuation_scheduler, only: nekotop_continuation
   implicit none
   private
 
@@ -53,6 +57,8 @@ module RAMP_mapping
   !!
   !! \f$f(x) = f_{min} + (f_{max} - f_{min}) \frac{x}{1 + q(1 - x)}\f$
   !!
+  !! This is increasing, with \f$f(0) = f_{min}\f$ (fluid) and
+  !! \f$f(1) = f_{max}\f$ (solid), for the convention x=0: fluid, x=1: solid.
   !!
   !!  |        .
   !!  |        .
@@ -61,30 +67,16 @@ module RAMP_mapping
   !!  |  ...
   !!  |_________
   !!
-  !! or a convex up equivelent used by Borrvall & Peterson
-  !! https://doi.org/10.1002/fld.1964
-  !!
-  !! \f$f(x) = f_{min} + (f_{max} - f_{min}) x \frac{q + 1}{q + x}\f$
-  !!
-  !! It seems very similar to RAMP but with the convexity the other way
-  !!
-  !!  |       ...
-  !!  |    ..
-  !!  |  .
-  !!  | .
-  !!  |.
-  !!  |_________
+  !! For the converse convention (x=0: solid, x=1: fluid) use the
+  !! Borrvall & Petersson mapping instead.
 
   type, public, extends(mapping_t) :: RAMP_mapping_t
-     !> minimum value
+     !> minimum value (the fluid-side value)
      real(kind=rp) :: f_min
-     !> maximum value
+     !> maximum value (the solid-side value)
      real(kind=rp) :: f_max
      !> penalty parameter
      real(kind=rp) :: q
-     !> Convexity of the mapping (with lower being the standard RAMP and
-     !! upper being that used by Borrvall & Peterson)
-     logical :: convex_up
 
    contains
      !> Constructor from json.
@@ -108,31 +100,45 @@ contains
     type(json_file), intent(inout) :: json
     type(coef_t), intent(inout) :: coef
     real(kind=rp) :: f_min, f_max, q
-    logical :: convex_up
+
+    ! The 'convex_up' option has been removed. Fail loud rather than silently
+    ! reinterpreting old case files.
+    if (json%valid_path('convex_up')) then
+       call neko_error("RAMP mapping's 'convex_up' option has been " // &
+            "removed -- plain RAMP is now always the down/increasing form " // &
+            "(x=0:fluid, x=1:solid). For the x=0:solid/x=1:fluid form, " // &
+            "use type 'Borrvall_Petersson' instead.")
+    end if
 
     call json_get_or_default(json, 'f_min', f_min, 0.0_rp)
-    call json_get(json, 'f_max', f_max)
-    call json_get_or_default(json, 'q', q, 1.0_rp)
-    call json_get_or_default(json, 'convex_up', convex_up, .false.)
+    call nekotop_continuation%json_get_or_register(json, 'f_max', this%f_max, &
+         f_max)
+    call nekotop_continuation%json_get_or_register(json, 'q', this%q, q, 1.0_rp)
 
-    call this%init_base(json, coef)
-    call this%init_from_attributes(coef, f_min, f_max, q, &
-         convex_up)
+    call this%init_base(json, coef, "RAMP_mapping")
+    call this%init_from_attributes(coef, f_min, f_max, q)
 
   end subroutine RAMP_mapping_init_from_json
 
   !> Actual constructor.
-  subroutine RAMP_mapping_init_from_attributes(this, coef, f_min, f_max, q, &
-       convex_up)
+  subroutine RAMP_mapping_init_from_attributes(this, coef, f_min, f_max, q)
     class(RAMP_mapping_t), intent(inout) :: this
     type(coef_t), intent(inout) :: coef
     real(kind=rp), intent(in) :: f_min, f_max, q
-    logical, intent(in) :: convex_up
+    character(len=256) :: msg
 
     this%f_min = f_min
     this%f_max = f_max
     this%q = q
-    this%convex_up = convex_up
+
+    call neko_log%section('RAMP Mapping')
+    write(msg, '(A,F8.4)') '  f_min: ', this%f_min
+    call neko_log%message(msg)
+    write(msg, '(A,F8.4)') '  f_max: ', this%f_max
+    call neko_log%message(msg)
+    write(msg, '(A,F8.4)') '  q:     ', this%q
+    call neko_log%message(msg)
+    call neko_log%end_section()
 
   end subroutine RAMP_mapping_init_from_attributes
 
@@ -140,6 +146,9 @@ contains
   subroutine RAMP_mapping_free(this)
     class(RAMP_mapping_t), intent(inout) :: this
 
+    ! The scheduler must not update a parameter of a freed mapping.
+    call nekotop_continuation%deregister(this%f_max)
+    call nekotop_continuation%deregister(this%q)
     call this%free_base()
 
   end subroutine RAMP_mapping_free
@@ -153,13 +162,8 @@ contains
     type(field_t), intent(in) :: X_in
     type(field_t), intent(inout) :: X_out
 
-    if (this%convex_up .eqv. .true.) then
-       call convex_up_RAMP_mapping_apply(this%f_min, this%f_max, &
-            this%q, X_out, X_in)
-    else
-       call convex_down_RAMP_mapping_apply(this%f_min, this%f_max, &
-            this%q, X_out, X_in)
-    end if
+    call convex_down_RAMP_mapping_apply(this%f_min, this%f_max, &
+         this%q, X_out, X_in)
 
   end subroutine RAMP_forward_mapping
 
@@ -175,13 +179,8 @@ contains
     type(field_t), intent(in) :: sens_in
     type(field_t), intent(inout) :: sens_out
 
-    if (this%convex_up .eqv. .true.) then
-       call convex_up_RAMP_mapping_apply_backward(this%f_min, this%f_max, &
-            this%q, sens_out, sens_in, X_in)
-    else
-       call convex_down_RAMP_mapping_apply_backward(this%f_min, this%f_max, &
-            this%q, sens_out, sens_in, X_in)
-    end if
+    call convex_down_RAMP_mapping_apply_backward(this%f_min, this%f_max, &
+         this%q, sens_out, sens_in, X_in)
 
   end subroutine RAMP_backward_mapping
 
@@ -195,7 +194,7 @@ contains
     real(kind=rp), intent(in) :: q, f_min, f_max
     type(field_t), intent(in) :: X_in
     type(field_t), intent(inout) :: X_out
-    integer :: n, i
+    integer :: n
 
     ! x_out = f_min + (f_max - f_min) * x_in / (1 + q * (1 - x_in) )
 
@@ -204,10 +203,8 @@ contains
        call device_convex_down_RAMP_mapping_apply(f_min, f_max, q, &
             X_out%x_d, X_in%x_d, n)
     else
-       do i = 1, n
-          X_out%x(i,1,1,1) = f_min + (f_max - f_min) * &
-               X_in%x(i,1,1,1) / (1.0_rp + q * (1.0_rp - X_in%x(i,1,1,1) ) )
-       end do
+       call convex_down_RAMP_mapping_apply_cpu(f_min, f_max, q, &
+            X_out%x, X_in%x, n)
     end if
 
   end subroutine convex_down_RAMP_mapping_apply
@@ -226,11 +223,11 @@ contains
     type(field_t), intent(in) :: X_in
     type(field_t), intent(in) :: sens_in
     type(field_t), intent(inout) :: sens_out
-    integer :: n, i
+    integer :: n
 
     ! df/dx_in = df/dx_out * dx_out/dx_in
 
-    ! dx_out/dx_in = (f_min - f_max) * (q + 1) / (1 - q*(x - 1))**2
+    ! dx_out/dx_in = (f_max - f_min) * (q + 1) / (1 - q*(x - 1))**2
 
     n = X_in%dof%size()
 
@@ -238,76 +235,10 @@ contains
        call device_convex_down_RAMP_mapping_apply_backward(f_min, f_max, q, &
             sens_out%x_d, sens_in%x_d, X_in%x_d, n)
     else
-       do i = 1, n
-          sens_out%x(i,1,1,1) = (f_max - f_min) * (q + 1.0_rp) / &
-               ((1.0_rp - q * (X_in%x(i,1,1,1) - 1.0_rp))**2) * &
-               sens_in%x(i,1,1,1)
-       end do
+       call convex_down_RAMP_mapping_apply_backward_cpu(f_min, f_max, q, &
+            sens_out%x, sens_in%x, X_in%x, n)
     end if
 
   end subroutine convex_down_RAMP_mapping_apply_backward
 
-  !> Apply the mapping
-  !! @param f_min minimum value
-  !! @param f_max maximum value
-  !! @param q penalty parameter
-  !! @param X_out mapped field
-  !! @param X_in unmapped field
-  subroutine convex_up_RAMP_mapping_apply(f_min, f_max, q, X_out, X_in)
-    real(kind=rp), intent(in) :: f_min, f_max, q
-    type(field_t), intent(in) :: X_in
-    type(field_t), intent(inout) :: X_out
-    integer :: n, i
-
-    ! x_out = f_min + (f_max - f_min) * x_in * (q + 1) / (x_in + q)
-
-    n = X_in%dof%size()
-
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_convex_up_RAMP_mapping_apply(f_min, f_max, q, &
-            X_out%x_d, X_in%x_d, n)
-    else
-       do i = 1, n
-          X_out%x(i,1,1,1) = f_min + (f_max - f_min) * &
-               X_in%x(i,1,1,1) * (1.0_rp + q ) / (X_in%x(i,1,1,1) + q)
-       end do
-    end if
-
-
-  end subroutine convex_up_RAMP_mapping_apply
-
-
-  !> Apply the  chain rule
-  !! @param f_min minimum value
-  !! @param f_max maximum value
-  !! @param q penalty parameter
-  !! @param X_in unmapped field
-  !! @param sens_out is the sensitivity with respect to the unfiltered design
-  !! @param sens_in is the sensitivity with respect to the filtered design
-  subroutine convex_up_RAMP_mapping_apply_backward(f_min, f_max, q, &
-       sens_out, sens_in, X_in)
-    real(kind=rp), intent(in) :: f_min, f_max, q
-    type(field_t), intent(in) :: X_in
-    type(field_t), intent(in) :: sens_in
-    type(field_t), intent(inout) :: sens_out
-    integer :: n, i
-
-    ! df/dx_in = df/dx_out * dx_out/dx_in
-
-    ! dx_out/dx_in = (f_min - f_max) * (q + 1) * q / (q + x)**2
-
-    n = X_in%dof%size()
-
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_convex_up_RAMP_mapping_apply_backward(f_min, f_max, q, &
-            sens_out%x_d, sens_in%x_d, X_in%x_d, n)
-    else
-       do i = 1, n
-          sens_out%x(i,1,1,1) = (f_max - f_min) * (q + 1.0_rp) * q / &
-               ( (X_in%x(i,1,1,1) + q)**2) * &
-               sens_in%x(i,1,1,1)
-       end do
-    end if
-
-  end subroutine convex_up_RAMP_mapping_apply_backward
 end module RAMP_mapping

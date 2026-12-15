@@ -164,7 +164,7 @@ key excerpts in this script read
 
 ```bash
 # Handle options
-Nx=30 && Ny=10 && Nz=10
+Nx=15 && Ny=5 && Nz=5
 
 ...
 
@@ -173,7 +173,9 @@ genmeshbox 0 6 0 2 0 2 $Nx $Ny $Nz .false. .false. .false.
 ```
 
 indicating that a box mesh of dimensions \f$[0,6] \times [0,2] \times [0,2] \f$
-will be created with \f$30 \times 10 \times 10 \f$ elements.
+will be created with \f$15 \times 5 \times 5 \f$ elements by default; the
+numbers of elements can be changed with the options `-x#`, `-y#` and `-z#` of
+`prepare.sh`.
 \note The `.false.` arguments refer to periodic boundary conditions, which in
 `neko` are treated as topologically linking these boundary. In the current
 problem there are no periodic boundary conditions, hence the `.false.` arguments
@@ -210,8 +212,9 @@ high level case structure reads
         "adjoint_scalar": {}
     },
     "optimization": {
-        "domain": {},
-        "design": {},
+        "design": {
+            "domain": {}
+        },
         "solver": {},
         "objectives": [],
         "constraints": []
@@ -229,8 +232,10 @@ numerics and case set up.
     "output_checkpoints": false,
     "output_at_end": false,
     "output_boundary": false,
-    "end_time": 8.0,
-    "timestep": 2e-4,
+    "time": {
+        "end_time": 5.0,
+        "timestep": 5e-3
+    },
     "numerics": {
         "time_order": 1,
         "polynomial_order": 5,
@@ -245,9 +250,10 @@ and instead rely on the output samplers provided by `neko-top` to alleviate
 excessive outputs when looping between the forward and adjoint runs.
 
 Here we have prescribed: 
-- a time-step \f$\Delta t = 2\times 10^{-4} \f$ (`"timestep": 2e-4`)
+- an end time of 5 and a time-step \f$\Delta t = 5\times 10^{-3} \f$
+  (`"end_time": 5.0`, `"timestep": 5e-3`, both in `case.time`)
 - a first order time integration scheme (`"time_order": 1`)
-- a polynomial order of 6 (`"polynomial_order": 6`)
+- a polynomial order of 5 (`"polynomial_order": 5`)
 - the use of overintegration when evaluating the convective terms (`"dealias": true`)
 
 \attention Despite intending to solve the steady Navier-Stokes equation,
@@ -263,7 +269,6 @@ state simulation component
 "simulation_components": [
     {
         "type": "steady",
-        "is_user": true,
         "tol": 1e-7,
         "compute_control": "tsteps",
         "compute_value": 1
@@ -282,28 +287,31 @@ solvers, boundary conditions and initial conditions.
 ```.json
 "fluid": {
     "scheme": "pnpn",
-    "Re": 2,
+    "Re": 2.0,
+    "strict_convergence": true,
     "initial_condition": {
         "type": "uniform",
         "value": [ 0.0, 0.0, 0.0 ]
     },
     "velocity_solver": {
         "type": "cg",
-        "preconditioner": "jacobi",
-        "projection_space_size": 0,
+        "preconditioner": {
+            "type": "jacobi"
+        },
         "absolute_tolerance": 1e-4,
         "max_iterations": 50
     },
     "pressure_solver": {
         "type": "gmres",
-        "preconditioner": "hsmg",
-        "projection_space_size": 0,
+        "preconditioner": {
+            "type": "hsmg"
+        },
         "absolute_tolerance": 1e-4,
         "max_iterations": 50
     },
     "boundary_conditions": [
         {
-            "type": "user_velocity_pointwise",
+            "type": "user_velocity",
             "zone_indices": [1]
         },
         {
@@ -347,7 +355,7 @@ The key details which are prescribed are:
 - a user defined inflow condition on \f$\Gamma_\text{in}\f$
 
 ```.json
-"type": "user_velocity_pointwise",
+"type": "user_velocity",
 "zone_indices": [1]
 ```
 
@@ -366,36 +374,17 @@ tutorial we will provide an additional `user.f90`. Further details on the `neko`
 user interface can be found
 [here](https://neko.cfd/docs/release/d6/def/user-file.html).
 
-In this tutorial we wish to prescribe a paraboloid as an inflow condition, this
-is achieved by asserting `user%fluid_user_if => user_inflow_eval` and providing
-the following code excerpt:
+In this tutorial we wish to prescribe a paraboloid as an inflow condition. The
+user Dirichlet conditions are registered with
+`user%dirichlet_conditions => user_bc`, and `user_bc` sets the velocity on the
+points of the boundary condition with the paraboloid
 
-```fortran
-!> user-defined boundary condition
-subroutine user_inflow_eval(u, v, w, x, y, z, nx, ny, nz, ix, iy, iz, &
-     ie, t, tstep)
-  real(kind=rp), intent(inout) :: u
-  real(kind=rp), intent(inout) :: v
-  real(kind=rp), intent(inout) :: w
-  real(kind=rp), intent(in) :: x
-  real(kind=rp), intent(in) :: y
-  real(kind=rp), intent(in) :: z
-  real(kind=rp), intent(in) :: nx
-  real(kind=rp), intent(in) :: ny
-  real(kind=rp), intent(in) :: nz
-  integer, intent(in) :: ix
-  integer, intent(in) :: iy
-  integer, intent(in) :: iz
-  integer, intent(in) :: ie
-  real(kind=rp), intent(in) :: t
-  integer, intent(in) :: tstep
+\f[
+u = 1 - \frac{1}{2}(y-1)^2 - \frac{1}{2}(z-1)^2, \quad v = w = 0.
+\f]
 
-  ! Inflow velocity profile is a paraboloid
-  u = -0.5_rp * (y - 1.0_rp)**2 - 0.5_rp * (z - 1.0_rp)**2 + 1.0_rp
-  v = 0._rp
-  w = 0._rp
-end subroutine user_inflow_eval
-```
+The complete routine, which also prescribes the scalar inflow condition, is
+included in the [Scalar](@ref mixer_case_file) section below.
 
 ### Scalar
 Similarly, the scalar section of the case file allows the user to prescribe 
@@ -404,11 +393,13 @@ scalar properties, solvers, boundary conditions and initial conditions.
 ```.json
 "scalar": {
     "enabled": true,
-    "Pe": 5000.0,
+    "Pe": 500.0,
+    "strict_convergence": true,
     "solver": {
         "type": "cg",
-        "preconditioner": "jacobi",
-        "projection_space_size": 0,
+        "preconditioner": {
+            "type": "jacobi"
+        },
         "absolute_tolerance": 1e-6,
         "max_iterations": 50
     },
@@ -417,12 +408,12 @@ scalar properties, solvers, boundary conditions and initial conditions.
     },
     "boundary_conditions": [
         {
-            "type": "user_pointwise",
+            "type": "user_dirichlet",
             "zone_indices": [1]
         },
         {
             "type": "neumann",
-            "flux": 0,
+            "flux": 0.0,
             "zone_indices": [2, 3, 4, 5, 6]
         }
     ]
@@ -430,7 +421,7 @@ scalar properties, solvers, boundary conditions and initial conditions.
 ```
 
 The key details which are prescribed are:
-- a significantly high Peclet number (`"Pe": 5000.0`)
+- a significantly high Peclet number (`"Pe": 500.0`)
 - a user defined initial condition
 
 ```.json
@@ -443,19 +434,21 @@ The key details which are prescribed are:
 
 ```.json
 "type": "neumann",
-"flux": 0,
+"flux": 0.0,
 "zone_indices": [2, 3, 4, 5, 6]
 ```
 
 - a user defined scalar inflow condition on \f$ \Gamma_\text{in}\f$
 
 ```.json
-"type": "user_pointwise",
+"type": "user_dirichlet",
 "zone_indices": [1]
 ```
 
 The user defined scalar inflow condition and scalar initial condition are 
-prescribed with `user%scalar_user_bc` and `user%scalar_user_ic`. Here we wish
+prescribed with `user%dirichlet_conditions` (the routine `user_bc`, which
+serves both the velocity and the scalar) and `user%initial_conditions` (the
+routine `scalar_ic`). Here we wish
 to prescribe a separation between the two scalar species where 
 \f$\phi = 0\f$ represents one species and \f$\phi = 1\f$ represents the other.
 It is well understood that spectral methods struggle to represent discontinuities,
@@ -560,46 +553,31 @@ In this tutorial we must define \f$\Omega_\text{opt}\f$ and
     {
         "name": "optimization_domain",
         "geometry": "box",
-        "x_bounds": [
-            1.5,
-            4.5,
-        ],
-        "y_bounds": [
-            -1.0,
-                3.0,
-        ],
-        "z_bounds": [
-            -1.0,
-            3.0,
-        ]
+        "x_bounds": [1.5, 4.5],
+        "y_bounds": [-1.0, 3.0],
+        "z_bounds": [-1.0, 3.0]
     },
     {
         "name": "objective_domain",
         "geometry": "box",
-        "x_bounds": [
-            5.0,
-            6.0,
-        ],
-        "y_bounds": [
-            -1.0,
-                3.0,
-        ],
-        "z_bounds": [
-            -1.0,
-            3.0,
-        ]
+        "x_bounds": [5.0, 6.0],
+        "y_bounds": [-1.0, 3.0],
+        "z_bounds": [-1.0, 3.0]
     }
 ]
 ```
 
 Assigning \f$\Omega_\text{opt}\f$ to the optimization domain is performed in
-the `optimization` section of the case file
+the `optimization.design` section of the case file
 
 ```.json
 "optimization": {
-    "domain": {
-        "type": "point_zone",
-        "zone_name": "optimization_domain"
+    "design": {
+        "type": "brinkman",
+        "domain": {
+            "type": "point_zone",
+            "zone_name": "optimization_domain"
+        }
     }
 }
 ```
@@ -613,8 +591,8 @@ objectives and constraints can be found in [Objectives and constraints](@ref obj
 to implement their own custom objectives and constraints, however this is yet
 to come.
 
-In this tutorial we wish to assign a `"scalar_mixing"` objective and no
-constraints by prescribing
+In this tutorial we wish to assign a `"scalar_mixing"` objective and a
+`"volume"` constraint by prescribing
 ```.json
 "objectives": [
     {
@@ -622,9 +600,16 @@ constraints by prescribing
         "mask_name": "objective_domain",
         "phi_ref": 0.5,
         "weight": 1.0
-    },
+    }
 ],
-"constraints": [ ]
+"constraints": [
+    {
+        "type": "volume",
+        "mask_name": "optimization_domain",
+        "limit": 0.05,
+        "is_max": false
+    }
+]
 ```
 
 In `neko-top` multiple objectives can be prescribed in a list, resulting in
@@ -641,6 +626,11 @@ handled through the MMA functionality discussed in [The Method of Moving Asympto
 Since the scalar \f$ \phi \in [0,1]\f$, we set a target value for the scalar
 concentration to \f$ \phi = 0.5\f$ (`"phi_ref": 0.5`) and assert the area of
 interest is in \f$ \Omega_{mix}\f$ (`"mask_name": "objective_domain"`).
+
+The volume constraint acts on the optimization domain
+(`"mask_name": "optimization_domain"`). With `"is_max": false` the limit is a
+minimum, so the material in the optimization domain must make up at least 5 %
+of it (`"limit": 0.05`), see [Volume constraint](@ref constraint_volume).
 
 
 ### Mapping cascade {#mixer_mapping}
@@ -662,11 +652,12 @@ which can be prescribed with
     "mapping" : [
         {
             "type": "PDE_filter",
-            "r": 0.01
+            "r": 0.05,
+            "tol": 1e-15
         },
         {
             "type": "RAMP",
-            "f_max": 1000
+            "f_max": 100.0
         }
     ]
 }
@@ -675,8 +666,8 @@ which can be prescribed with
 \note It is important to note that the order in which the mappings occur in
 the case file is the order in which they will be executed.
 
-Here we have prescribed a spatial filter with radius 1 followed by a RAMP mapping
-with maximum Brinkman amplitude 1000.
+Here we have prescribed a PDE filter with radius 0.05 and a solver tolerance of
+`1e-15`, followed by a RAMP mapping with maximum Brinkman amplitude 100.
 
 The mapping cascade takes care of both mapping the design forward and performing
 the chain rule backward, i.e. 
@@ -689,7 +680,7 @@ the chain rule backward, i.e.
 ### Optimization parameters {#mixer_MMA}
 The optimization algorithm used to solve optimization problem is prescribed
 in the `"solver"` section of the case file.
-Currently on the MMA algorithm is implemented and more details can be found
+The MMA algorithm is used in this tutorial, and more details can be found
 in [The Method of Moving Asymptotes (MMA)](@ref MMA).
 
 In this tutorial we we select the MMA algorithm by prescribing
@@ -698,9 +689,8 @@ In this tutorial we we select the MMA algorithm by prescribing
 "solver": {
     "type": "mma",
     "max_iterations": 100,
-    "tolerance": 1.0e-3,
+    "tolerance": 1.0e-13,
     "mma": {
-        "m": 0,
         "scale": 1000.0,
         "xmin": 0.0,
         "xmax": 1.0
@@ -710,9 +700,9 @@ In this tutorial we we select the MMA algorithm by prescribing
 
 The key parameters selected are
 - a maximum of 100 optimization iterations (`"max_iterations": 100`)
-- a convergence criterion of 1.0e-3 (`"tolerance": 1.0e-3`)
-- no constraints (`"m": 0`)
-- a scaling factor of 1000 for the objective function (`"scale": 1000.0`)
+- a convergence criterion of 1.0e-13 (`"tolerance": 1.0e-13`)
+- a scaling factor of 1000 for the constraint functions (`"scale": 1000.0`),
+  which does not affect the objective
 - assert that \f$ \rho \in [0,1] \f$
 
 ```.json
@@ -734,17 +724,17 @@ in conjunction with the `neko` library. As such, the user has the freedom to
 create custom drivers to perform specific tasks. Further details regarding drivers
 can be found in [Advanced example setups](@ref examples-advanced).
 
-This functionality can be achieved by providing a `driver.f90` file in the
-example folder along with a `CMakeLists.txt`.
+A custom driver is provided as a `driver.f90` file in the example folder along
+with a `CMakeLists.txt`. This tutorial needs no driver of its own: it uses the
+`topopt-user` driver that ships with `neko-top`, which runs the optimization
+and takes the user routines from the `user.f90` of the example.
 
 For this tutorial, we provide the following `CMakeLists.txt`
 
 \include{} "examples/passive_scalar/CMakeLists.txt"
 
 This script performs the following task:
-- allows `neko-top` to use a custom driver (`set(DRIVER_TYPE "custom")`)
-- indicates to `neko-top` to use the `driver.f90` driver 
-  (`set(DRIVER_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/driver.f90)`)
+- selects the `topopt-user` driver (`set(DRIVER_TYPE "topopt-user")`)
 - includes the additional `user.f90` file used to prescribe user boundary
   conditions and initial conditions.
 
@@ -765,7 +755,7 @@ and additional `neko-top` libraries to perform adjoint sensitivity analysis.
 
 Further details regarding these components can be found in [Code structure ](@ref code-structure).
 
-The basic structure of `driver.f90` is to 
+The basic structure of the driver, here `topopt-user.f90`, is to 
 
 1) declare these objects
 ```fortran
@@ -778,9 +768,10 @@ class(optimizer_t), allocatable :: optimizer
 2) initialize these objects along with the user specified boundary and initial
 conditions
 ```fortran
-call user_setup(simulation%neko_case%usr)
+call nekotop_continuation%init(parameters)
+call user_setup(simulation%neko_case%user)
 call simulation%init(parameters)
-call design_factory(design, parameters, simulation)
+call design_factory(design, design_parameters, simulation)
 call problem%init(parameters, design, simulation)
 call optimizer_factory(optimizer, parameters, problem, design, simulation)
 ```
@@ -797,7 +788,10 @@ if (allocated(optimizer)) deallocate(optimizer)
 call problem%free()
 call design%free()
 call simulation%free()
+call nekotop_continuation%free()
 ```
+
+where `design_parameters` is the entry `optimization.design` of the case file.
 
 ### The driver file
 The complete driver takes the following form
@@ -822,16 +816,19 @@ key components
 1) an optimization log, saved in the file `optimization_data.csv`.
 2) a log of the steady state residual, saved in the file
    `steady_state_data.csv`.
-3) a series of field files
-    - the steady state forward solution `forward_fields0.nek5000`
-    - the steady state adjoint solution `adjoint_fields0.nek5000`
-    - the design field `design0.nek5000`
+3) a series of field files, by default in the `fld` format
+    - the forward solution `forward_fields0`
+    - the adjoint solution `adjoint_fields0`
+    - the design `design0`, holding the unmapped design field
+      \f$\rho \in [0,1]\f$ and the mapped design field
+      \f$\chi \in [0,\chi_{\text{max}}]\f$
+    - the sensitivity \f$\partial \mathcal{F}/\partial\rho\f$ in
+      `sensitivity0`
 
-Within `design0.nek5000` there are 3 fields labeled `x_velocity`, `y_velocity`
-and `z_velocity`, these fields correspond to:
-    - `x_velocity`: The unmapped design field \f$\rho \in [0,1]\f$
-    - `y_velocity`: The mapped design field \f$\chi \in [0,\chi_{\text{max}}]\f$
-    - `z_velocity`: The sensitivity \f$\partial \mathcal{F}/\partial\f$
+The format and precision of the design and sensitivity files are set with
+`output_format` and `output_precision` in `optimization.design`, see
+[Design types](@ref design_types), and the fields of the intermediate mapping
+stages are written as well with `verbose_design` and `verbose_sensitivity`.
 
 Included in this example is a folder `passive_scalar/post_processing`
 containing:

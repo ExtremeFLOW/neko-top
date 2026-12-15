@@ -1,63 +1,59 @@
-! Copyright (c) 2020-2024, The Neko Authors
-! All rights reserved.
-!
-! Redistribution and use in source and binary forms, with or without
-! modification, are permitted provided that the following conditions
-! are met:
-!
-!   * Redistributions of source code must retain the above copyright
-!     notice, this list of conditions and the following disclaimer.
-!
-!   * Redistributions in binary form must reproduce the above
-!     copyright notice, this list of conditions and the following
-!     disclaimer in the documentation and/or other materials provided
-!     with the distribution.
-!
-!   * Neither the name of the authors nor the names of its
-!     contributors may be used to endorse or promote products derived
-!     from this software without specific prior written permission.
-!
-! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-! POSSIBILITY OF SUCH DAMAGE.
+!> @file adjoint_fluid_scheme_incompressible.f90
+!! @copyright
+!! Copyright (c) 2024-2025, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
 !
 !> Fluid formulations
 module adjoint_fluid_scheme_incompressible
   use adjoint_fluid_scheme, only: adjoint_fluid_scheme_t
   use gather_scatter, only: gs_t, GS_OP_MIN, GS_OP_MAX
   use neko_config, only: NEKO_BCKND_DEVICE
-  use num_types, only: rp, i8
+  use num_types, only: rp, dp, i8
   use adjoint_source_term, only: adjoint_source_term_t
   use field, only: field_t
-  use space, only: space_t, GLL
+  use space, only: space_t, GLL, operator(.ne.)
   use dofmap, only: dofmap_t
   use krylov, only: ksp_t, krylov_solver_factory, KSP_MAX_ITER
   use coefs, only: coef_t
-  use jacobi, only: jacobi_t
-  use sx_jacobi, only: sx_jacobi_t
-  use device_jacobi, only: device_jacobi_t
-  use hsmg, only: hsmg_t
-  use phmg, only: phmg_t
-  use precon, only: pc_t, precon_factory, precon_destroy
+  use precon, only: pc_t, precon_factory
   use fluid_stats, only: fluid_stats_t
   use bc, only: bc_t
   use bc_list, only: bc_list_t
   use mesh, only: mesh_t, NEKO_MSH_MAX_ZLBLS, NEKO_MSH_MAX_ZLBL_LEN
   use operators, only: cfl
   use logger, only: neko_log, LOG_SIZE, NEKO_LOG_VERBOSE
-  use field_registry, only: neko_field_registry
+  use registry, only: neko_registry
   use json_utils, only: json_get, json_get_or_default
   use json_module, only: json_file
-  use scratch_registry, only: scratch_registry_t
   use user_intf, only: user_t, dummy_user_material_properties, &
        user_material_properties_intf
   use utils, only: neko_error
@@ -103,7 +99,6 @@ module adjoint_fluid_scheme_incompressible
      integer(kind=i8) :: glb_n_points
      !> Global number of GLL points for the fluid (unique)
      integer(kind=i8) :: glb_unique_points
-     type(scratch_registry_t) :: scratch !< Manager for temporary fields
    contains
      !> Constructor for the base type
      procedure, pass(this) :: init_base => adjoint_fluid_scheme_init_base
@@ -172,14 +167,19 @@ contains
        call this%Xh%init(GLL, lx, lx, lx)
     end if
 
+    ! NOTE. This shouldn't require remaking all this stuff. What should be
+    ! changed on the neko side is a way of initializing a coef FULLY (ie, Bs)
+    ! with just a space.
     call this%dm_Xh%init(msh, this%Xh)
 
     call this%gs_Xh%init(this%dm_Xh)
 
     call this%c_Xh%init(this%gs_Xh)
 
-    ! Local scratch registry
-    call this%scratch%init(this%dm_Xh, 10, 2)
+    ! NOTE. The Gauss over-integration stack (Xh_GL, dm_Xh_GL, gs_Xh_GL,
+    ! c_Xh_GL, GLL_to_GL, scratch_GL) is deliberately not built here. It is
+    ! built on demand by require_gauss_stack, called by each consumer that
+    ! actually over-integrates.
 
     ! Assign a name
     call json_get_or_default(params, 'case.fluid.name', this%name, "fluid")
@@ -189,18 +189,16 @@ contains
     !
 
     call neko_log%section('Adjoint fluid')
-    write(log_buf, '(A, A)') 'Type       : ', trim(scheme)
-    call neko_log%message(log_buf)
-    write(log_buf, '(A, A)') 'Name       : ', trim(this%name)
-    call neko_log%message(log_buf)
+    call neko_log%message('Type       : ' // trim(scheme))
+    call neko_log%message('Name       : ' // trim(this%name))
 
     ! Assign velocity fields
-    call neko_field_registry%add_field(this%dm_Xh, 'u_adj')
-    call neko_field_registry%add_field(this%dm_Xh, 'v_adj')
-    call neko_field_registry%add_field(this%dm_Xh, 'w_adj')
-    this%u_adj => neko_field_registry%get_field('u_adj')
-    this%v_adj => neko_field_registry%get_field('v_adj')
-    this%w_adj => neko_field_registry%get_field('w_adj')
+    call neko_registry%add_field(this%dm_Xh, 'u_adj')
+    call neko_registry%add_field(this%dm_Xh, 'v_adj')
+    call neko_registry%add_field(this%dm_Xh, 'w_adj')
+    this%u_adj => neko_registry%get_field('u_adj')
+    this%v_adj => neko_registry%get_field('v_adj')
+    this%w_adj => neko_registry%get_field('w_adj')
 
     !
     ! Material properties
@@ -343,7 +341,7 @@ contains
        call this%solver_factory(this%ksp_vel, this%dm_Xh%size(), &
             string_val1, integer_val, real_val, logical_val)
        call this%precon_factory_(this%pc_vel, this%ksp_vel, &
-            this%c_Xh, this%dm_Xh, this%gs_Xh, this%bcs_vel, &
+            this%c_Xh, this%bcs_vel, &
             string_val2, json_subdict)
        call neko_log%end_section()
     end if
@@ -357,12 +355,12 @@ contains
     call this%vlag%init(this%v_adj, 2)
     call this%wlag%init(this%w_adj, 2)
 
-    call neko_field_registry%add_field(this%dm_Xh, 'u_adj_e')
-    call neko_field_registry%add_field(this%dm_Xh, 'v_adj_e')
-    call neko_field_registry%add_field(this%dm_Xh, 'w_adj_e')
-    this%u_adj_e => neko_field_registry%get_field('u_adj_e')
-    this%v_adj_e => neko_field_registry%get_field('v_adj_e')
-    this%w_adj_e => neko_field_registry%get_field('w_adj_e')
+    call neko_registry%add_field(this%dm_Xh, 'u_adj_e')
+    call neko_registry%add_field(this%dm_Xh, 'v_adj_e')
+    call neko_registry%add_field(this%dm_Xh, 'w_adj_e')
+    this%u_adj_e => neko_registry%get_field('u_adj_e')
+    this%v_adj_e => neko_registry%get_field('v_adj_e')
+    this%w_adj_e => neko_registry%get_field('w_adj_e')
 
     ! Initialize the source term
     call this%source_term%init(this%f_adj_x, this%f_adj_y, this%f_adj_z, &
@@ -376,8 +374,10 @@ contains
   !> Deallocate a fluid formulation
   subroutine adjoint_fluid_scheme_free(this)
     class(adjoint_fluid_scheme_incompressible_t), intent(inout) :: this
+    class(bc_t), pointer :: bc
+    integer :: i
 
-    call this%Xh%free()
+    bc => null()
 
     if (allocated(this%ksp_vel)) then
        call this%ksp_vel%free()
@@ -390,22 +390,46 @@ contains
     end if
 
     if (allocated(this%pc_vel)) then
-       call precon_destroy(this%pc_vel)
+       call this%pc_vel%free()
        deallocate(this%pc_vel)
     end if
 
     if (allocated(this%pc_prs)) then
-       call precon_destroy(this%pc_prs)
+       call this%pc_prs%free()
        deallocate(this%pc_prs)
     end if
 
+    do i = 1, this%bcs_vel%size()
+       bc => this%bcs_vel%get(i)
+       if (associated(bc)) then
+          call bc%free()
+          deallocate(bc)
+       end if
+    end do
+    call this%bcs_vel%free()
+
+    do i = 1, this%bcs_prs%size()
+       bc => this%bcs_prs%get(i)
+       if (associated(bc)) then
+          call bc%free()
+          deallocate(bc)
+       end if
+    end do
+    call this%bcs_prs%free()
+
     call this%source_term%free()
+
+    call this%GLL_to_GL%free()
 
     call this%gs_Xh%free()
 
+    call this%gs_Xh_GL%free()
+
     call this%c_Xh%free()
 
-    call this%scratch%free()
+    call this%c_Xh_GL%free()
+
+    call this%scratch_GL%free()
 
     nullify(this%u_adj)
     nullify(this%v_adj)
@@ -420,17 +444,19 @@ contains
     call this%vlag%free()
     call this%wlag%free()
 
-
     if (associated(this%f_adj_x)) then
        call this%f_adj_x%free()
+       deallocate(this%f_adj_x)
     end if
 
     if (associated(this%f_adj_y)) then
        call this%f_adj_y%free()
+       deallocate(this%f_adj_y)
     end if
 
     if (associated(this%f_adj_z)) then
        call this%f_adj_z%free()
+       deallocate(this%f_adj_z)
     end if
 
     nullify(this%f_adj_x)
@@ -439,6 +465,14 @@ contains
 
     call this%rho%free()
     call this%mu%free()
+    call this%dm_Xh%free()
+    call this%dm_Xh_GL%free()
+    call this%Xh%free()
+    call this%Xh_GL%free()
+
+    this%gauss_initialised = .false.
+    nullify(this%msh)
+    nullify(bc)
 
   end subroutine adjoint_fluid_scheme_free
 
@@ -462,6 +496,15 @@ contains
        call neko_error('Fields are not allocated')
     end if
 
+    if (this%u_adj%Xh .ne. this%v_adj%Xh .or. &
+         this%u_adj%Xh .ne. this%w_adj%Xh) then
+       call neko_error('Different function spaces for velocity components')
+    end if
+
+    if (this%u_adj%msh%nelv .ne. this%p_adj%msh%nelv) then
+       call neko_error('Velocity and pressure defined on different meshes')
+    end if
+
     if (.not. allocated(this%ksp_vel)) then
        call neko_error('No Krylov solver for velocity defined')
     end if
@@ -469,11 +512,6 @@ contains
     if (.not. allocated(this%ksp_prs)) then
        call neko_error('No Krylov solver for pressure defined')
     end if
-
-    !
-    ! Setup checkpoint structure (if everything is fine)
-    !
-    call this%chkp%init(this%u_adj, this%v_adj, this%w_adj, this%p_adj)
 
   end subroutine adjoint_fluid_scheme_validate
 
@@ -556,60 +594,38 @@ contains
   end subroutine adjoint_fluid_scheme_solver_factory
 
   !> Initialize a Krylov preconditioner
-  subroutine adjoint_fluid_scheme_precon_factory(this, pc, ksp, coef, dof, gs, &
-       bclst, pctype, pcparams)
+  subroutine adjoint_fluid_scheme_precon_factory(this, pc, ksp, coef, &
+       bclst, pctype, json)
     class(adjoint_fluid_scheme_incompressible_t), intent(inout) :: this
     class(pc_t), allocatable, target, intent(inout) :: pc
     class(ksp_t), target, intent(inout) :: ksp
     type(coef_t), target, intent(in) :: coef
-    type(dofmap_t), target, intent(in) :: dof
-    type(gs_t), target, intent(inout) :: gs
     type(bc_list_t), target, intent(inout) :: bclst
     character(len=*) :: pctype
-    type(json_file), intent(inout) :: pcparams
+    type(json_file), intent(inout) :: json
 
-    call precon_factory(pc, pctype)
-
-    select type (pcp => pc)
-    type is (jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (sx_jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (device_jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (hsmg_t)
-       call pcp%init(coef, bclst, pcparams)
-    type is (phmg_t)
-       call pcp%init(coef, bclst, pcparams)
-    end select
-
+    call precon_factory(pc, pctype, coef, bclst, json)
     call ksp%set_pc(pc)
 
   end subroutine adjoint_fluid_scheme_precon_factory
 
-  !> Compute CFL
-  ! TODO
-  ! HARRY
-  ! ok this needs to be discussed.
-  ! To me, the CFL is based on the convecting velocity, so I would argue
-  ! that the CFL of the adjoint is based on
-  ! u, v, w
-  ! not
-  ! u_adj, v_adj, w_adj
-  !
-  ! Then again, this function is really only used for varaible timestep,
-  ! which we can't use if we're checkpointing...
-  !
-  ! hmmmmm.... requires more thought. Because people optimal ICs or Arnouldi
-  ! may use variable timesteps... or us in a steady case..
-  !
-  ! for now.... let's ignore it
+  !> Compute the CFL number of an adjoint time step.
+  !!
+  !! @details The adjoint equations are linear in the adjoint velocity, and
+  !! the primal velocity convects it. The explicit convective terms therefore
+  !! limit the time step through the primal velocity, the baseflow, and not
+  !! through the adjoint velocity, whose amplitude scales with the objective.
+  !! The baseflow is the final forward state in a steady problem, and the
+  !! forward state restored for the current step in an unsteady one.
+  !! @param this The fluid scheme.
+  !! @param dt The time step.
+  !! @return The CFL number of the baseflow.
   function adjoint_compute_cfl(this, dt) result(c)
     class(adjoint_fluid_scheme_incompressible_t), intent(in) :: this
-    real(kind=rp), intent(in) :: dt
-    real(kind=rp) :: c
+    real(kind=dp), intent(in) :: dt
+    real(kind=dp) :: c
 
-    c = cfl(dt, this%u_adj%x, this%v_adj%x, this%w_adj%x, &
+    c = cfl(dt, this%u_b%x, this%v_b%x, this%w_b%x, &
          this%Xh, this%c_Xh, this%msh%nelv, this%msh%gdim)
 
   end function adjoint_compute_cfl
@@ -627,7 +643,7 @@ contains
          this%material_properties, time)
 
     if (len(trim(this%nut_field_name)) > 0) then
-       nut => neko_field_registry%get_field(this%nut_field_name)
+       nut => neko_registry%get_field(this%nut_field_name)
        call field_addcol3(this%mu, nut, this%rho)
     end if
 
@@ -641,6 +657,8 @@ contains
        call device_memcpy(this%mu%x, this%mu%x_d, this%mu%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(nut)
   end subroutine adjoint_fluid_scheme_update_material_properties
 
   !> Sets rho and mu
@@ -736,6 +754,8 @@ contains
        call device_memcpy(this%mu%x, this%mu%x_d, this%mu%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(dummy_mp_ptr)
   end subroutine adjoint_fluid_scheme_set_material_properties
 
 end module adjoint_fluid_scheme_incompressible

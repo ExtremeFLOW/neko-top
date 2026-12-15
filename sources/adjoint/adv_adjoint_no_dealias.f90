@@ -1,34 +1,36 @@
-! Copyright (c) 2021-2024, The Neko Authors
-! All rights reserved.
-!
-! Redistribution and use in source and binary forms, with or without
-! modification, are permitted provided that the following conditions
-! are met:
-!
-!  * Redistributions of source code must retain the above copyright
-!   notice, this list of conditions and the following disclaimer.
-!
-!  * Redistributions in binary form must reproduce the above
-!   copyright notice, this list of conditions and the following
-!   disclaimer in the documentation and/or other materials provided
-!   with the distribution.
-!
-!  * Neither the name of the authors nor the names of its
-!   contributors may be used to endorse or promote products derived
-!   from this software without specific prior written permission.
-!
-! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-! POSSIBILITY OF SUCH DAMAGE.
+!> @file adv_adjoint_no_dealias.f90
+!! @copyright
+!! Copyright (c) 2024-2026, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
 !
 !> Subroutines to add perturbed advection terms to the RHS of a transport
 !! equation.
@@ -45,7 +47,8 @@ module adv_lin_no_dealias
   use operators, only: opgrad, conv1, cdtp
   use device_math, only: device_vdot3, device_sub2, device_add4, &
        device_col3, device_subcol3, device_rzero
-  use device, only: device_free, device_map, device_get_ptr
+  use device, only: device_map, device_unmap, device_get_ptr
+  use utils, only: neko_error
   use, intrinsic :: iso_c_binding, only: c_ptr, C_NULL_PTR, &
        c_associated
   implicit none
@@ -91,6 +94,8 @@ contains
     class(adv_lin_no_dealias_t), intent(inout) :: this
     type(coef_t), intent(in) :: coef
 
+    call this%free()
+
     allocate(this%temp(coef%dof%size()))
 
     if (NEKO_BCKND_DEVICE .eq. 1) then
@@ -100,14 +105,15 @@ contains
   end subroutine init_no_dealias
 
   !> Destructor
+  !! @param this The object.
   subroutine free_no_dealias(this)
     class(adv_lin_no_dealias_t), intent(inout) :: this
 
     if (allocated(this%temp)) then
+       if (c_associated(this%temp_d)) then
+          call device_unmap(this%temp, this%temp_d)
+       end if
        deallocate(this%temp)
-    end if
-    if (c_associated(this%temp_d)) then
-       call device_free(this%temp_d)
     end if
   end subroutine free_no_dealias
 
@@ -145,25 +151,22 @@ contains
     real(kind=rp), dimension(Xh%lxyz) :: duxb, dvxb, dwxb
     real(kind=rp), dimension(Xh%lxyz) :: duyb, dvyb, dwyb
     real(kind=rp), dimension(Xh%lxyz) :: duzb, dvzb, dwzb
-    ! temporary arrays
-    integer :: e, i, idx, idxx
-
+    integer :: e, i
 
     type(field_t), pointer :: tduxb, tdvxb, tdwxb, tduyb, tdvyb, tdwyb, tduzb, &
          tdvzb, tdwzb
     integer :: temp_indices(9)
 
-
     if (NEKO_BCKND_DEVICE .eq. 1) then
-       call neko_scratch_registry%request_field(tduxb, temp_indices(1))
-       call neko_scratch_registry%request_field(tdvxb, temp_indices(2))
-       call neko_scratch_registry%request_field(tdwxb, temp_indices(3))
-       call neko_scratch_registry%request_field(tduyb, temp_indices(4))
-       call neko_scratch_registry%request_field(tdvyb, temp_indices(5))
-       call neko_scratch_registry%request_field(tdwyb, temp_indices(6))
-       call neko_scratch_registry%request_field(tduzb, temp_indices(7))
-       call neko_scratch_registry%request_field(tdvzb, temp_indices(8))
-       call neko_scratch_registry%request_field(tdwzb, temp_indices(9))
+       call neko_scratch_registry%request_field(tduxb, temp_indices(1), .false.)
+       call neko_scratch_registry%request_field(tdvxb, temp_indices(2), .false.)
+       call neko_scratch_registry%request_field(tdwxb, temp_indices(3), .false.)
+       call neko_scratch_registry%request_field(tduyb, temp_indices(4), .false.)
+       call neko_scratch_registry%request_field(tdvyb, temp_indices(5), .false.)
+       call neko_scratch_registry%request_field(tdwyb, temp_indices(6), .false.)
+       call neko_scratch_registry%request_field(tduzb, temp_indices(7), .false.)
+       call neko_scratch_registry%request_field(tdvzb, temp_indices(8), .false.)
+       call neko_scratch_registry%request_field(tdwzb, temp_indices(9), .false.)
        fx_d = fx%x_d
        fy_d = fy%x_d
        fz_d = fz%x_d
@@ -179,7 +182,7 @@ contains
        call opgrad(tdwxb%x, tdwyb%x, tdwzb%x, vzb%x, coef)
 
 
-       ! traspose and multiply
+       ! transpose and multiply
        call device_vdot3(this%temp_d, vx_d, vy_d, vz_d, &
             tduxb%x_d, tdvxb%x_d, tdwxb%x_d, n)
        call device_sub2(fx_d, this%temp_d, n)
@@ -213,29 +216,32 @@ contains
        end associate
 
        call neko_scratch_registry%relinquish_field(temp_indices)
+    else if ((NEKO_BCKND_SX .eq. 1) .or. (NEKO_BCKND_XSMM .eq. 1)) then
+       ! The element loop below relies on opgrad and cdtp honouring an
+       ! element range, which the SX and XSMM backends do not.
+       call neko_error("Adjoint advection without dealiasing is not " // &
+            "implemented for the SX and XSMM backends")
     else
        do e = 1, coef%msh%nelv
           ! u . grad U_b^T
           !-----------------------------
-          call opgrad(duxb, duyb, duzb, vxb%x, coef, e, e)
-          call opgrad(dvxb, dvyb, dvzb, vyb%x, coef, e, e)
-          call opgrad(dwxb, dwyb, dwzb, vzb%x, coef, e, e)
+          call opgrad(duxb, duyb, duzb, vxb%x(1,1,1,e), coef, e, e)
+          call opgrad(dvxb, dvyb, dvzb, vyb%x(1,1,1,e), coef, e, e)
+          call opgrad(dwxb, dwyb, dwzb, vzb%x(1,1,1,e), coef, e, e)
 
-          ! traspose and multiply
-          idx = (e - 1)*Xh%lxyz + 1
+          ! transpose and multiply
           do i = 1, Xh%lxyz
-             idxx = idx + i
-             fx%x(idxx, 1, 1, 1) = fx%x(idxx, 1, 1, 1) - ( &
+             fx%x(i,1,1,e) = fx%x(i,1,1,e) - ( &
                   vx%x(i,1,1,e)*duxb(i) + &
                   vy%x(i,1,1,e)*dvxb(i) + &
                   vz%x(i,1,1,e)*dwxb(i) )
 
-             fy%x(idxx, 1, 1, 1) = fy%x(idxx, 1, 1, 1) - ( &
+             fy%x(i,1,1,e) = fy%x(i,1,1,e) - ( &
                   vx%x(i,1,1,e)*duyb(i) + &
                   vy%x(i,1,1,e)*dvyb(i) + &
                   vz%x(i,1,1,e)*dwyb(i))
 
-             fz%x(idxx, 1, 1, 1) = fz%x(idxx, 1, 1, 1) - ( &
+             fz%x(i,1,1,e) = fz%x(i,1,1,e) - ( &
                   vx%x(i,1,1,e)*duzb(i) + &
                   vy%x(i,1,1,e)*dvzb(i) + &
                   vz%x(i,1,1,e)*dwzb(i))
@@ -268,6 +274,8 @@ contains
 
     end if
 
+    nullify(tduxb, tdvxb, tdwxb, tduyb, tdvyb, tdwyb, tduzb, tdvzb, tdwzb)
+
   end subroutine adjoint_advection_no_dealias
 
   !> Compute a single component of
@@ -279,9 +287,15 @@ contains
   !! @param ub The x component of baseflow.
   !! @param vb The y component of baseflow.
   !! @param wb The z component of baseflow.
-  !! @param Xh The function space.
   !! @param coef The coefficients of the (Xh, mesh) pair.
+  !! @param Xh The function space.
   !! @param n Typically the size of the mesh.
+  !! @param work1 Work field, holds the outer product with ub.
+  !! @param work2 Work field, holds the outer product with vb.
+  !! @param work3 Work field, holds the outer product with wb.
+  !! @param w1 Work field, holds \f$ D_x^T \f$ of work1.
+  !! @param w2 Work field, holds \f$ D_y^T \f$ of work2.
+  !! @param w3 Work field, holds \f$ D_z^T \f$ of work3.
   subroutine adjoint_weak_no_dealias_device(f_d, u_i_d, ub, vb, wb, coef, Xh, &
        n, work1, work2, work3, w1, w2, w3)
     integer, intent(in) :: n
@@ -321,15 +335,22 @@ contains
   !> Compute a single component of
   !! \f$ \int_\Omega \nabla v \cdot (\bar{U} \otimes u^\dagger) d \Omega |_i \f$
   !! , to
-  !! the RHS on CPU.
+  !! the RHS on CPU, for a single element.
   !! @param f The i'th component of this term.
   !! @param u_i The i'th component of adjoint velocity.
   !! @param ub The x component of baseflow.
   !! @param vb The y component of baseflow.
   !! @param wb The z component of baseflow.
-  !! @param Xh The function space.
+  !! @param e The element index.
   !! @param coef The coefficients of the (Xh, mesh) pair.
-  !! @param n Typically the size of the mesh.
+  !! @param Xh The function space.
+  !! @param n The number of points in an element.
+  !! @param work1 Work array, holds the outer product with ub.
+  !! @param work2 Work array, holds the outer product with vb.
+  !! @param work3 Work array, holds the outer product with wb.
+  !! @param w1 Work array, holds \f$ D_x^T \f$ of work1.
+  !! @param w2 Work array, holds \f$ D_y^T \f$ of work2.
+  !! @param w3 Work array, holds \f$ D_z^T \f$ of work3.
   subroutine adjoint_weak_no_dealias_cpu(f, u_i, ub, vb, wb, e, coef, Xh, n, &
        work1, work2, work3, w1, w2, w3)
     implicit none
@@ -357,7 +378,7 @@ contains
 
     ! sum them
     do i = 1, Xh%lxyz
-       f(i) = f(i) - w1(i) + w2(i) + w3(i)
+       f(i) = f(i) - (w1(i) + w2(i) + w3(i))
     end do
   end subroutine adjoint_weak_no_dealias_cpu
 
@@ -473,12 +494,12 @@ contains
     integer :: temp_indices(6)
 
     if (NEKO_BCKND_DEVICE .eq. 1) then
-       call neko_scratch_registry%request_field(w1_d, temp_indices(1))
-       call neko_scratch_registry%request_field(w2_d, temp_indices(2))
-       call neko_scratch_registry%request_field(w3_d, temp_indices(3))
-       call neko_scratch_registry%request_field(w4_d, temp_indices(4))
-       call neko_scratch_registry%request_field(w5_d, temp_indices(5))
-       call neko_scratch_registry%request_field(w6_d, temp_indices(6))
+       call neko_scratch_registry%request_field(w1_d, temp_indices(1), .false.)
+       call neko_scratch_registry%request_field(w2_d, temp_indices(2), .false.)
+       call neko_scratch_registry%request_field(w3_d, temp_indices(3), .false.)
+       call neko_scratch_registry%request_field(w4_d, temp_indices(4), .false.)
+       call neko_scratch_registry%request_field(w5_d, temp_indices(5), .false.)
+       call neko_scratch_registry%request_field(w6_d, temp_indices(6), .false.)
 
        call adjoint_weak_no_dealias_device(fs%x_d, s%x_d, &
             vxb%x, vyb%x, vzb%x, &
@@ -487,6 +508,11 @@ contains
 
        call neko_scratch_registry%relinquish_field(temp_indices)
 
+    else if ((NEKO_BCKND_SX .eq. 1) .or. (NEKO_BCKND_XSMM .eq. 1)) then
+       ! The element loop below relies on cdtp honouring an element range,
+       ! which the SX and XSMM backends do not.
+       call neko_error("Adjoint scalar advection without dealiasing is " // &
+            "not implemented for the SX and XSMM backends")
     else
        do e = 1, coef%msh%nelv
           ! \int \grad r . U_b  s

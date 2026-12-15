@@ -1,35 +1,36 @@
-! Copyright (c) 2023, The Neko Authors
-! All rights reserved.
-!
-! Redistribution and use in source and binary forms, with or without
-! modification, are permitted provided that the following conditions
-! are met:
-!
-!   * Redistributions of source code must retain the above copyright
-!     notice, this list of conditions and the following disclaimer.
-!
-!   * Redistributions in binary form must reproduce the above
-!     copyright notice, this list of conditions and the following
-!     disclaimer in the documentation and/or other materials provided
-!     with the distribution.
-!
-!   * Neither the name of the authors nor the names of its
-!     contributors may be used to endorse or promote products derived
-!     from this software without specific prior written permission.
-!
-! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-! POSSIBILITY OF SUCH DAMAGE.
-!
+!> @file mapping.f90
+!! @copyright
+!! Copyright (c) 2024-2025, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
 !
 !> Mappings to be applied to a scalar field
 module mapping
@@ -38,6 +39,7 @@ module mapping
   use coefs, only: coef_t
   use field, only: field_t
   use field_math, only: field_copy
+  use registry, only: neko_registry
   implicit none
   private
 
@@ -46,7 +48,9 @@ module mapping
      !> Coefficients for the SEM.
      type(coef_t), pointer :: coef => null()
      !> A copy of the unmapped field (often used for chain rule)
-     type(field_t) :: X_in
+     type(field_t), pointer :: X_in => null()
+     !> A name for the field
+     character(len=80) :: fld_name = ""
 
    contains
      !> Constructor for the mapping_t class.
@@ -146,13 +150,39 @@ module mapping
 contains
 
   !> Constructor for the `mapping_t` (base) class.
-  subroutine mapping_init_base(this, json, coef)
+  !! @param this The mapping object.
+  !! @param json The JSON with properties.
+  !! @param coef The SEM coefficients.
+  !! @param fld_name Registry name of the field storing the unmapped input.
+  !! If it is taken, e.g. by a second mapping of the same type in one run,
+  !! the first free name of the form `fld_name_2`, `fld_name_3`, ... is used.
+  !! @note Neko's registry cannot remove a field and `free` does not release
+  !! it, so a re-initialised mapping also takes the next free suffix, while a
+  !! lookup of the base name still returns the field of the first, stale
+  !! instance. Lookups by name, e.g. in examples/wiggles/user.f90 or through
+  !! the checkpoint `extra_fields`, are reliable only for the first
+  !! initialisation.
+  subroutine mapping_init_base(this, json, coef, fld_name)
     class(mapping_t), intent(inout) :: this
     type(json_file), intent(inout) :: json
+    character(len=*), intent(in) :: fld_name
     type(coef_t), intent(inout), target :: coef
+    integer :: i
 
     this%coef => coef
-    call this%X_in%init(coef%dof)
+
+    ! Each instance needs its own field, since the backward mapping uses the
+    ! input stored by the forward mapping of the same instance.
+    this%fld_name = fld_name
+    i = 1
+    do while (neko_registry%field_exists(trim(this%fld_name)))
+       i = i + 1
+       write(this%fld_name, '(A,"_",I0)') trim(fld_name), i
+    end do
+
+    ! The mapping handler will take care of naming this field
+    call neko_registry%add_field(coef%dof, this%fld_name)
+    this%X_in => neko_registry%get_field(this%fld_name)
 
   end subroutine mapping_init_base
 
@@ -160,7 +190,7 @@ contains
   subroutine mapping_free_base(this)
     class(mapping_t), intent(inout) :: this
 
-    call this%X_in%free()
+    nullify(this%X_in)
     nullify(this%coef)
 
   end subroutine mapping_free_base

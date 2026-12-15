@@ -1,62 +1,59 @@
-! Copyright (c) 2022-2024, The Neko Authors
-! All rights reserved.
-!
-! Redistribution and use in source and binary forms, with or without
-! modification, are permitted provided that the following conditions
-! are met:
-!
-!   * Redistributions of source code must retain the above copyright
-!     notice, this list of conditions and the following disclaimer.
-!
-!   * Redistributions in binary form must reproduce the above
-!     copyright notice, this list of conditions and the following
-!     disclaimer in the documentation and/or other materials provided
-!     with the distribution.
-!
-!   * Neither the name of the authors nor the names of its
-!     contributors may be used to endorse or promote products derived
-!     from this software without specific prior written permission.
-!
-! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-! POSSIBILITY OF SUCH DAMAGE.
+!> @file adjoint_scalar_scheme.f90
+!! @copyright
+!! Copyright (c) 2025-2026, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
 !
 !> Contains the adjoint_scalar_scheme_t type.
 
 module adjoint_scalar_scheme
   use gather_scatter, only : gs_t
   use checkpoint, only : chkp_t
+  use checkpoint_payload, only : checkpoint_payload_t
   use num_types, only: rp
   use field, only : field_t
   use field_list, only: field_list_t
   use space, only : space_t
   use dofmap, only : dofmap_t
-  use krylov, only : ksp_t, krylov_solver_factory, KSP_MAX_ITER
+  use krylov, only : ksp_t, krylov_solver_factory, KSP_MAX_ITER, ksp_monitor_t
   use coefs, only : coef_t
-  use dirichlet, only : dirichlet_t
-  use neumann, only : neumann_t
-  use jacobi, only : jacobi_t
-  use device_jacobi, only : device_jacobi_t
-  use sx_jacobi, only : sx_jacobi_t
-  use hsmg, only : hsmg_t
   use bc, only : bc_t
   use bc_list, only : bc_list_t
-  use precon, only : pc_t, precon_factory, precon_destroy
+  use precon, only : pc_t, precon_factory
   use field_dirichlet, only: field_dirichlet_t, field_dirichlet_update
   use mesh, only : mesh_t, NEKO_MSH_MAX_ZLBLS, NEKO_MSH_MAX_ZLBL_LEN
   use facet_zone, only : facet_zone_t
   use time_scheme_controller, only : time_scheme_controller_t
   use logger, only : neko_log, LOG_SIZE, NEKO_LOG_VERBOSE
-  use field_registry, only : neko_field_registry
+  use registry, only : neko_registry
   use json_utils, only : json_get, json_get_or_default, json_extract_item
   use json_module, only : json_file
   use user_intf, only : user_t, dummy_user_material_properties, &
@@ -148,6 +145,10 @@ module adjoint_scalar_scheme
      type(field_t) :: abx1, abx2
      procedure(user_material_properties_intf), nopass, pointer :: &
           user_material_properties => null()
+     !> Freeze the scheme, i.e. do nothing in step()
+     logical :: freeze = .false.
+     !> Whether to stop the run when a solve does not converge.
+     logical :: strict_convergence = .false.
    contains
      !> Constructor for the base type.
      procedure, pass(this) :: scheme_init => adjoint_scalar_scheme_init
@@ -161,6 +162,9 @@ module adjoint_scalar_scheme
      !> Update variable material properties
      procedure, pass(this) :: update_material_properties => &
           adjoint_scalar_scheme_update_material_properties
+     !> Register this scalar scheme with the checkpoint.
+     procedure, pass(this) :: register_checkpoint => &
+          adjoint_scalar_scheme_register_checkpoint
      !> Constructor.
      procedure(adjoint_scalar_scheme_init_intrf), pass(this), deferred :: init
      !> Destructor.
@@ -224,15 +228,17 @@ module adjoint_scalar_scheme
   !> Abstract interface to compute a time-step
   abstract interface
      subroutine adjoint_scalar_scheme_step_intrf(this, time, ext_bdf, &
-          dt_controller)
+          dt_controller, ksp_results)
        import adjoint_scalar_scheme_t
        import time_state_t
        import time_scheme_controller_t
        import time_step_controller_t
+       import ksp_monitor_t
        class(adjoint_scalar_scheme_t), intent(inout) :: this
        type(time_state_t), intent(in) :: time
        type(time_scheme_controller_t), intent(in) :: ext_bdf
        type(time_step_controller_t), intent(in) :: dt_controller
+       type(ksp_monitor_t), intent(inout) :: ksp_results
      end subroutine adjoint_scalar_scheme_step_intrf
   end interface
 
@@ -268,16 +274,17 @@ contains
     character(len=:), allocatable :: solver_type, solver_precon
     type(json_file) :: precon_params
 
-    this%u => neko_field_registry%get_field('u')
-    this%v => neko_field_registry%get_field('v')
-    this%w => neko_field_registry%get_field('w')
+    this%u => neko_registry%get_field('u')
+    this%v => neko_registry%get_field('v')
+    this%w => neko_registry%get_field('w')
     this%rho => rho
 
     ! get the primal adjoint's name
-    call json_get(params_adjoint, 'primal_name', this%primal_name)
+    call json_get_or_default(params_adjoint, 'primal_name', this%primal_name, &
+         's')
     ! Assign a name
     call json_get_or_default(params_adjoint, 'name', this%name, &
-         'scalar adjoint')
+         this%primal_name // '_adj')
 
     call neko_log%section('Adjoint scalar')
     params_selected => json_key_fallback(params_adjoint, params_primal, &
@@ -310,11 +317,15 @@ contains
          'solver.projection_hold_steps', &
          this%projection_activ_step, 5)
 
+    ! Strict convergence for the adjoint scalar solver
+    params_selected => json_key_fallback(params_adjoint, params_primal, &
+         'strict_convergence')
+    call json_get_or_default(params_selected, 'strict_convergence', &
+         this%strict_convergence, .false.)
 
-    write(log_buf, '(A, A)') 'Type       : ', trim(scheme)
-    call neko_log%message(log_buf)
-    write(log_buf, '(A, A)') 'Name       : ', trim(this%name)
-    call neko_log%message(log_buf)
+
+    call neko_log%message('Type       : ' // trim(scheme))
+    call neko_log%message('Name       : ' // trim(this%name))
     call neko_log%message('Ksp adjoint scalar : ('// trim(solver_type) // &
          ', ' // trim(solver_precon) // ')')
     write(log_buf, '(A,ES13.6)') ' `-abs tol :', solver_abstol
@@ -325,15 +336,15 @@ contains
     this%params => params_adjoint
     this%msh => msh
 
-    if (.not. neko_field_registry%field_exists(this%name)) then
-       call neko_field_registry%add_field(this%dm_Xh, this%name)
+    if (.not. neko_registry%field_exists(this%name)) then
+       call neko_registry%add_field(this%dm_Xh, this%name)
     end if
 
-    this%s_adj => neko_field_registry%get_field(this%name)
+    this%s_adj => neko_registry%get_field(this%name)
 
     call this%s_adj_lag%init(this%s_adj, 2)
 
-    this%s => neko_field_registry%get_field(this%primal_name)
+    this%s => neko_registry%get_field(this%primal_name)
 
     this%gs_Xh => gs_Xh
     this%c_Xh => c_Xh
@@ -381,17 +392,34 @@ contains
     call adjoint_scalar_scheme_solver_factory(this%ksp, this%dm_Xh%size(), &
          solver_type, integer_val, solver_abstol, logical_val)
     call scalar_scheme_precon_factory(this%pc, this%ksp, &
-         this%c_Xh, this%dm_Xh, this%gs_Xh, this%bcs, &
+         this%c_Xh, this%bcs, &
          solver_precon, precon_params)
 
     call neko_log%end_section()
-
+    nullify(params_selected)
   end subroutine adjoint_scalar_scheme_init
 
+  !> Register this scalar scheme with the checkpoint.
+  !! @param this The object.
+  !! @param chkp Checkpoint object to register with.
+  subroutine adjoint_scalar_scheme_register_checkpoint(this, chkp)
+    class(adjoint_scalar_scheme_t), target, intent(inout) :: this
+    type(chkp_t), intent(inout) :: chkp
+    type(checkpoint_payload_t), pointer :: payload
+
+    payload => chkp%add_payload("adjoint_scalars/" // trim(this%name))
+    call payload%add_field(this%s_adj)
+    call payload%add_series(this%s_adj_lag)
+
+  end subroutine adjoint_scalar_scheme_register_checkpoint
 
   !> Deallocate a scalar formulation
   subroutine adjoint_scalar_scheme_free(this)
     class(adjoint_scalar_scheme_t), intent(inout) :: this
+    class(bc_t), pointer :: bc
+    integer :: i
+
+    bc => null()
 
     nullify(this%Xh)
     nullify(this%dm_Xh)
@@ -405,17 +433,33 @@ contains
     end if
 
     if (allocated(this%pc)) then
-       call precon_destroy(this%pc)
+       call this%pc%free()
        deallocate(this%pc)
     end if
 
     call this%source_term%free()
+
+    if (associated(this%f_Xh)) then
+       call this%f_Xh%free()
+       deallocate(this%f_Xh)
+       nullify(this%f_Xh)
+    end if
+
+    do i = 1, this%bcs%size()
+       bc => this%bcs%get(i)
+       if (associated(bc)) then
+          call bc%free()
+          deallocate(bc)
+       end if
+    end do
 
     call this%bcs%free()
 
     call this%cp%free()
     call this%lambda%free()
     call this%s_adj_lag%free()
+
+    nullify(bc)
 
   end subroutine adjoint_scalar_scheme_free
 
@@ -479,30 +523,16 @@ contains
   end subroutine adjoint_scalar_scheme_solver_factory
 
   !> Initialize a Krylov preconditioner
-  subroutine adjoint_scalar_scheme_precon_factory(pc, ksp, coef, dof, gs, &
-       bclst, pctype, pcparams)
+  subroutine adjoint_scalar_scheme_precon_factory(pc, ksp, coef, &
+       bclst, pctype, json)
     class(pc_t), allocatable, target, intent(inout) :: pc
     class(ksp_t), target, intent(inout) :: ksp
     type(coef_t), target, intent(in) :: coef
-    type(dofmap_t), target, intent(in) :: dof
-    type(gs_t), target, intent(inout) :: gs
     type(bc_list_t), target, intent(inout) :: bclst
     character(len=*) :: pctype
-    type(json_file), intent(inout) :: pcparams
+    type(json_file), intent(inout) :: json
 
-    call precon_factory(pc, pctype)
-
-    select type (pcp => pc)
-    type is (jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (sx_jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (device_jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (hsmg_t)
-       call pcp%init(coef, bclst, pcparams)
-    end select
-
+    call precon_factory(pc, pctype, coef, bclst, json)
     call ksp%set_pc(pc)
 
   end subroutine adjoint_scalar_scheme_precon_factory
@@ -525,10 +555,10 @@ contains
     ! factor = rho * cp / pr_turb
     if (this%variable_material_properties .and. &
          len(trim(this%nut_field_name)) > 0) then
-       nut => neko_field_registry%get_field(this%nut_field_name)
+       nut => neko_registry%get_field(this%nut_field_name)
 
        ! lambda = lambda + rho * cp * nut / pr_turb
-       call neko_scratch_registry%request_field(lambda_factor, index)
+       call neko_scratch_registry%request_field(lambda_factor, index, .false.)
 
        call field_col3(lambda_factor, this%cp, this%rho)
        call field_col2(lambda_factor, nut)
@@ -545,6 +575,8 @@ contains
        call device_memcpy(this%cp%x, this%cp%x_d, this%cp%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(nut, lambda_factor)
 
   end subroutine adjoint_scalar_scheme_update_material_properties
 
@@ -634,6 +666,8 @@ contains
        call device_memcpy(this%cp%x, this%cp%x_d, this%cp%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(dummy_mp_ptr)
   end subroutine adjoint_scalar_scheme_set_material_properties
 
 end module adjoint_scalar_scheme

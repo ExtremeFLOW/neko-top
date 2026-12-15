@@ -1,6 +1,8 @@
 # Neko-TOP (Topology Optimization in Neko)
 
-[![Documentation](https://github.com/ExtremeFLOW/neko-top/actions/workflows/documentation.yml/badge.svg?branch=develop&event=push)](https://github.com/ExtremeFLOW/neko-top/actions/workflows/documentation.yml)
+[![Latest Release](https://img.shields.io/github/release/ExtremeFlow/Neko-TOP.svg?style=flat)](https://github.com/ExtremeFlow/Neko-TOP/releases)
+[![DOI](https://zenodo.org/badge/748243004.svg)](https://doi.org/10.5281/zenodo.22961896)
+[![Documentation](https://img.shields.io/badge/Documentation-gray?logo=github)](https://extremeflow.github.io/neko-top/)
 
 The Neko-TOP library is an extension of the Neko library, which is a high-order
 spectral element solver. The Neko-TOP library is designed to solve topology
@@ -14,22 +16,18 @@ https://extremeflow.github.io/neko-top/.
 
 The Neko-TOP library is dependent on the following libraries:
 
+- CMake 3.21 or higher.
 - Fortran 2008  
     We assume gfortran, use `FC` environment variable to override.
-- MPI  
-    We tested with OpenMPI 3.1.
-- [Neko](https://github.com/ExtremeFlow/Neko)  
-    Included as a submodule, build automated in `setup.sh`.
-- [JSON-Fortran](https://github.com/jacobwilliams/json-fortran)  
-    Included as a submodule, build automated in `setup.sh`.
-- [Nek5000](https://github.com/Nek5000/Nek5000)  
-    Included as a submodule, build automated in `setup.sh`.
-- CUDA
-    Optional for GPU acceleration in Neko.
+- MPI: We tested with OpenMPI 3.1.
+- [Neko](https://github.com/ExtremeFlow/Neko).
+- [JSON-Fortran](https://github.com/jacobwilliams/json-fortran).
+- [HDF5](https://www.hdfgroup.org/downloads/hdf5/).
 
-The Neko-TOP library is also dependent on the following libraries for testing:
+Optionally we support the following libraries:
 
-- pFUnit         (Built through CMake if unavailable)
+- pFUnit for unit testing. See the `tests` folder for more information.
+- Device backend for GPU acceleration in Neko-TOP is provided through Neko.
 
 ## Quick-start compilation
 
@@ -39,9 +37,17 @@ the Neko-TOP library. The script will also compile all the advanced examples and
 run the unit tests if desired.
 
 ```sh
-git clone --recursive https://github.com/ExtremeFlow/Neko-TOP.git neko-top
+git clone https://github.com/ExtremeFlow/Neko-TOP.git neko-top
 cd neko-top
 ./setup.sh
+```
+
+For CUDA builds, `CUDA_ARCH` must be set explicitly before running setup, for
+example:
+
+```sh
+export CUDA_ARCH=80
+./setup.sh -d CUDA
 ```
 
 ## Example execution

@@ -1,7 +1,7 @@
 {
     "version": 1.0,
     "case": {
-        "mesh_file": "data_local/brinkman_parameters/meshed_M3.nmsh",
+        "mesh_file": "data_local/brinkman_parameters/meshed_M2.nmsh",
         "output_at_end": false,
         "output_boundary": false,
         "output_checkpoints": false,
@@ -18,7 +18,7 @@
             "scheme": "pnpn",
             "Re": 200.0,
             "initial_condition": {
-                "type": "user",
+                "type": "user"
             },
             "velocity_solver": {
                 "type": "cg",
@@ -41,30 +41,23 @@
             "boundary_conditions": [
                 {
                     "type": "no_slip",
-                    "zone_indices": [ 1 ],
+                    "zone_indices": [ 1 ]
                 },
                 {
                     "type": "velocity_value",
-                    "value": [ 1.0, 0.0, 0.0],
-                    "zone_indices": [ 2 ],
+                    "value": [ 1.0, 0.0, 0.0 ],
+                    "zone_indices": [ 2 ]
                 },
                 {
                     "type": "outflow+dong",
-                    "zone_indices": [ 3 ],
+                    "zone_indices": [ 3 ]
                 },
                 {
                     "type": "normal_outflow",
-                    "value": [ 1.0, 0.0, 0.0],
-                    "zone_indices": [ 4, 5 ],
+                    "value": [ 1.0, 0.0, 0.0 ],
+                    "zone_indices": [ 4, 5 ]
                 }
-            ],
-            "boundary_types": [
-                "w",
-                "v",
-                "o+dong",
-                "on",
-                "on",
-            ],
+            ]
         },
         "point_zones": [
             {
@@ -87,24 +80,28 @@
             {
                 "order": 1,
                 "type": "derivative",
+                "name": "derivative_du_dx",
                 "field": "u",
                 "direction": "x"
             },
             {
                 "order": 2,
                 "type": "derivative",
+                "name": "derivative_du_dy",
                 "field": "u",
                 "direction": "y"
             },
             {
                 "order": 3,
                 "type": "derivative",
+                "name": "derivative_dv_dx",
                 "field": "v",
                 "direction": "x"
             },
             {
                 "order": 4,
                 "type": "derivative",
+                "name": "derivative_dv_dy",
                 "field": "v",
                 "direction": "y"
             },
@@ -114,13 +111,14 @@
                 "compute_control": "tsteps",
                 "compute_value": 5,
                 "output_control": "simulationtime",
-                "output_value": 50,
+                "output_value": 50.0,
                 "start_time": 50.0,
-                "set_of_stats":"basic"
+                "set_of_stats": "basic"
             },
             // one BL (45 degrees)
             {
                 "type": "probes",
+                "name": "probes_BL_45",
                 "fields": [
                     "u",
                     "v",
@@ -129,7 +127,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "BL_45.csv",
                 "compute_control": "simulationtime",
@@ -147,6 +145,7 @@
             // one BL (30 degrees)
             {
                 "type": "probes",
+                "name": "probes_BL_30",
                 "fields": [
                     "u",
                     "v",
@@ -155,7 +154,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "BL_30.csv",
                 "compute_control": "simulationtime",
@@ -173,6 +172,7 @@
             // one BL (60 degrees)
             {
                 "type": "probes",
+                "name": "probes_BL_60",
                 "fields": [
                     "u",
                     "v",
@@ -181,7 +181,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "BL_60.csv",
                 "compute_control": "simulationtime",
@@ -199,6 +199,7 @@
             // circles 0.50
             {
                 "type": "probes",
+                "name": "probes_circ_050",
                 "fields": [
                     "u",
                     "v",
@@ -207,7 +208,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "circ_050.csv",
                 "compute_control": "simulationtime",
@@ -226,6 +227,7 @@
             // circles 0.501
             {
                 "type": "probes",
+                "name": "probes_circ_0501",
                 "fields": [
                     "u",
                     "v",
@@ -234,7 +236,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "circ_0501.csv",
                 "compute_control": "simulationtime",
@@ -253,6 +255,7 @@
             // circles 0.502
             {
                 "type": "probes",
+                "name": "probes_circ_0502",
                 "fields": [
                     "u",
                     "v",
@@ -261,7 +264,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "circ_0502.csv",
                 "compute_control": "simulationtime",
@@ -280,6 +283,7 @@
             // circles 0.505
             {
                 "type": "probes",
+                "name": "probes_circ_0505",
                 "fields": [
                     "u",
                     "v",
@@ -288,7 +292,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "circ_0505.csv",
                 "compute_control": "simulationtime",
@@ -307,6 +311,7 @@
             // circles 0.51
             {
                 "type": "probes",
+                "name": "probes_circ_051",
                 "fields": [
                     "u",
                     "v",
@@ -315,7 +320,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "circ_051.csv",
                 "compute_control": "simulationtime",
@@ -334,6 +339,7 @@
             // circles 0.52
             {
                 "type": "probes",
+                "name": "probes_circ_052",
                 "fields": [
                     "u",
                     "v",
@@ -342,7 +348,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "circ_052.csv",
                 "compute_control": "simulationtime",
@@ -362,6 +368,7 @@
             // circles 0.55
             {
                 "type": "probes",
+                "name": "probes_circ_055",
                 "fields": [
                     "u",
                     "v",
@@ -370,7 +377,7 @@
                     "du_dx",
                     "du_dy",
                     "dv_dx",
-                    "dv_dy",
+                    "dv_dy"
                 ],
                 "output_file": "circ_055.csv",
                 "compute_control": "simulationtime",
@@ -393,14 +400,14 @@
             // But if we end up doing a long 3D cylinder we need to remember
             // to account for the spanwise length.
             {
-              "type": "force_torque",
-              "zone_id": 1,
-              "center": [0.0, 0.0, 0.0],
-              "scale": 1.0,
-              "long_print" : false,
-              "compute_control" : "simulationtime",
-              "compute_value" : 0.01,
-            },
+                "type": "force_torque",
+                "zone_id": 1,
+                "center": [ 0.0, 0.0, 0.0 ],
+                "scale": 1.0,
+                "long_print": false,
+                "compute_control": "simulationtime",
+                "compute_value": 0.01
+            }
         ]
     }
 }

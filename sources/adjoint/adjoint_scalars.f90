@@ -1,34 +1,36 @@
-! Copyright (c) 2022-2025, The Neko Authors
-! All rights reserved.
-!
-! Redistribution and use in source and binary forms, with or without
-! modification, are permitted provided that the following conditions
-! are met:
-!
-!   * Redistributions of source code must retain the above copyright
-!     notice, this list of conditions and the following disclaimer.
-!
-!   * Redistributions in binary form must reproduce the above
-!     copyright notice, this list of conditions and the following
-!     disclaimer in the documentation and/or other materials provided
-!     with the distribution.
-!
-!   * Neither the name of the authors nor the names of its
-!     contributors may be used to endorse or promote products derived
-!     from this software without specific prior written permission.
-!
-! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-! POSSIBILITY OF SUCH DAMAGE.
+!> @file adjoint_scalars.f90
+!! @copyright
+!! Copyright (c) 2025-2026, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
 !
 !> Contains the adjoint_scalars_t type that manages multiple scalar fields.
 
@@ -45,7 +47,9 @@ module adjoint_scalars
   use json_utils, only: json_get, json_get_or_default, json_extract_item
   use field, only: field_t
   use field_series, only: field_series_t
-  use field_registry, only: neko_field_registry
+  use scalar_aux, only : scalar_step_info
+  use krylov, only : ksp_monitor_t
+  use registry, only: neko_registry
   use checkpoint, only: chkp_t
   use krylov, only: ksp_t
   use logger, only: neko_log, LOG_SIZE, NEKO_LOG_VERBOSE
@@ -116,6 +120,7 @@ contains
     integer :: i, j
     character(len=:), allocatable :: field_name
     character(len=256), allocatable :: field_names(:)
+    character(len=12) :: index_str, limit_str
     character(len=:), allocatable :: primal_name, trial_primal_name
     logical :: found_primal
 
@@ -147,17 +152,34 @@ contains
           end if
 
           ! If name is empty or not provided, generate a default one
+          ! Built by concatenation: an internal write into the
+          ! deferred-length field_name would be limited to its current length
           if (len_trim(field_name) == 0) then
-             write(field_name, '(A,I0,A)') 's_', i, '_adj'
+             write(index_str, '(I0)') i
+             field_name = 's_' // trim(index_str) // '_adj'
           end if
 
+          write(limit_str, '(I0)') len(field_names)
+          if (len_trim(field_name) .gt. len(field_names)) then
+             call neko_error("Adjoint scalar name longer than " // &
+                  trim(limit_str) // " characters: " // trim(field_name))
+          end if
           field_names(i) = trim(field_name)
 
           ! If there's a duplicate, append a number until unique
           j = 1
           do while (j < i)
              if (trim(field_names(i)) == trim(field_names(j))) then
-                write(field_name, '(A,I0)') trim(field_names(i))//'_', j
+                write(index_str, '(I0)') j
+                field_name = trim(field_names(i)) // '_' // trim(index_str)
+                ! A name cut back to the same length would never become
+                ! unique, so the loop would not end
+                if (len(field_name) .gt. len(field_names)) then
+                   call neko_error("Adjoint scalar name " // &
+                        trim(field_names(i)) // " is a duplicate, and " // &
+                        "its _" // trim(index_str) // " suffix would " // &
+                        "exceed " // trim(limit_str) // " characters.")
+                end if
                 field_names(i) = trim(field_name)
                 j = 1 ! Start over to check if new name is unique
              else
@@ -181,11 +203,12 @@ contains
        ! its subdict
        ! note: the default primal name is s.
        ! So we search for it if not specified
-       call json_get_or_default(params_adjoint, 'primal_name', primal_name, 's')
+       call json_get_or_default(json_subdict_adjoint, 'primal_name', &
+            primal_name, 's')
 
        found_primal = .false.
        do j = 1, n_primal_scalars
-          ! Extract element i from the "adjoint_scalars" array
+          ! Extract element j from the "scalars" array
           call json_extract_item(params_primal, "", j, json_subdict_primal)
 
           ! Try to get name from JSON
@@ -208,6 +231,7 @@ contains
        call this%adjoint_scalar_fields(i)%init(msh, coef, gs, &
             json_subdict_adjoint, json_subdict_primal, numerics_params, &
             user, chkp, ulag, vlag, wlag, time_scheme, rho)
+       call this%adjoint_scalar_fields(i)%register_checkpoint(chkp)
     end do
   end subroutine adjoint_scalars_init
 
@@ -246,10 +270,6 @@ contains
     ! Allocate a single scalar field
     allocate(adjoint_scalar_pnpn_t::this%adjoint_scalar_fields(1))
 
-    ! The default for primal scalar name will be s, so we force these two
-    call params_adjoint%add('name', 's_adj')
-    call params_adjoint%add('primal_name', 's')
-
     ! TODO, there may be a corner case with multiple primal and a single adjoint
     ! we'll need to catch that before entering this subroutine.
 
@@ -257,6 +277,7 @@ contains
     call this%adjoint_scalar_fields(1)%init(msh, coef, gs, params_adjoint, &
          params_primal, numerics_params, user, chkp, ulag, vlag, wlag, &
          time_scheme, rho)
+    call this%adjoint_scalar_fields(1)%register_checkpoint(chkp)
   end subroutine adjoint_scalars_init_single
 
   !> Perform a time step for all scalar fields
@@ -265,11 +286,27 @@ contains
     type(time_state_t), intent(in) :: time
     type(time_scheme_controller_t), intent(inout) :: ext_bdf
     type(time_step_controller_t), intent(inout) :: dt_controller
+    type(ksp_monitor_t), dimension(size(this%adjoint_scalar_fields)) :: ksp_results
     integer :: i
+    logical :: all_frozen
+
+    all_frozen = .true.
 
     ! Iterate through all scalar fields
     do i = 1, size(this%adjoint_scalar_fields)
-       call this%adjoint_scalar_fields(i)%step(time, ext_bdf, dt_controller)
+       all_frozen = all_frozen .and. this%adjoint_scalar_fields(i)%freeze
+       call this%adjoint_scalar_fields(i)%step(time, ext_bdf, dt_controller, &
+            ksp_results(i))
+    end do
+
+    if (.not. all_frozen) then
+       call ksp_results(1)%print_header()
+    end if
+
+    do i = 1, size(this%adjoint_scalar_fields)
+       if (this%adjoint_scalar_fields(i)%freeze) cycle
+       call scalar_step_info(time, ksp_results(i), &
+            this%adjoint_scalar_fields(i)%strict_convergence)
     end do
   end subroutine adjoint_scalars_step
 

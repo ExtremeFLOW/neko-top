@@ -27,25 +27,21 @@
 name: Check PR for Develop Branch
 on:
   pull_request:
-    branches: [develop]
+    branches:
+      - develop
     types:
       - opened
       - synchronize
       - reopened
       - ready_for_review
   merge_group:
-    types: [checks_requested]
+    types:
+      - checks_requested
 
-# ---------------------------------------------------------------------------- #
-# Define the global environment variables, these control versioning and other
-# useful settings in a unified way. Due to limitations in the GitHub Actions
-# environment, we cannot pass these as inputs to the jobs, so the prepare job
-# will store them in a file that the other jobs can read.
-
-env:
-  PFUNIT_VERSION: v4.12.0
-  JSON_FORTRAN_VERSION: master
-  NEKO_VERSION: neko-top
+  # This allow us to cache parts which can be used by PR checks
+  push:
+    branches:
+      - develop
 
 # ---------------------------------------------------------------------------- #
 # Allow only one concurrent deployment, skipping runs queued between the run
@@ -56,6 +52,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Read-only access by default. Jobs that need more ask for it themselves.
+permissions:
+  contents: read
+
 # ---------------------------------------------------------------------------- #
 # Define the jobs that will be run in this workflow. The jobs are run in a
 # sequence, where the Prepare job is run first. The Linting, Formatting, and
@@ -65,10 +65,12 @@ jobs:
   prepare:
     name: Prepare the environment
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       pfunit-version: ${{ steps.store.outputs.pfunit-version }}
       json-fortran-version: ${{ steps.store.outputs.json-fortran-version }}
       neko-version: ${{ steps.store.outputs.neko-version }}
+      hdf5-version: ${{ steps.store.outputs.hdf5-version }}
 
     steps:
       - name: Check if PR is a draft
@@ -79,11 +81,19 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - name: Store environment variables
         id: store
         run: |
+          source $GITHUB_WORKSPACE/config/dependency-versions.env
+
           echo "pfunit-version=$PFUNIT_VERSION" >> $GITHUB_OUTPUT
           echo "json-fortran-version=$JSON_FORTRAN_VERSION" >> $GITHUB_OUTPUT
+          echo "hdf5-version=$HDF5_VERSION" >> $GITHUB_OUTPUT
           echo "neko-version=$NEKO_VERSION" >> $GITHUB_OUTPUT
 
   # -------------------------------------------------------------------------- #
@@ -115,17 +125,27 @@ jobs:
       neko-version: ${{ needs.prepare.outputs.neko-version }}
       json-fortran-version: ${{ needs.prepare.outputs.json-fortran-version }}
       pfunit-version: ${{ needs.prepare.outputs.pfunit-version }}
+      hdf5-version: ${{ needs.prepare.outputs.hdf5-version }}
 
   check_scripts:
     name: Scripting
-    needs:
-      - prepare
-      - check_compile
+    needs: prepare
     uses: ./.github/workflows/check_scripts.yml
     with:
       json-fortran-version: ${{ needs.prepare.outputs.json-fortran-version }}
       neko-version: ${{ needs.prepare.outputs.neko-version }}
+      hdf5-version: ${{ needs.prepare.outputs.hdf5-version }}
       neko-top-version: ${{ github.head_ref || github.ref_name }}
+
+  check_valgrind:
+    name: Valgrind Regression
+    needs: prepare
+    uses: ./.github/workflows/check_valgrind.yml
+    with:
+      neko-version: ${{ needs.prepare.outputs.neko-version }}
+      json-fortran-version: ${{ needs.prepare.outputs.json-fortran-version }}
+      pfunit-version: ${{ needs.prepare.outputs.pfunit-version }}
+      hdf5-version: ${{ needs.prepare.outputs.hdf5-version }}
 
   # -------------------------------------------------------------------------- #
   # Check if all previous jobs passed. If any of the previous jobs failed, the
@@ -143,8 +163,10 @@ jobs:
       # Neko-TOP library checks
       - check_compile
       - check_scripts
+      - check_valgrind
 
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     env:
       draft_status: ${{ needs.prepare.result }}
       lint_status: ${{ needs.check_lint.result }}
@@ -152,6 +174,7 @@ jobs:
       documentation_status: ${{ needs.check_documentation.result }}
       compile_status: ${{ needs.check_compile.result }}
       scripts_status: ${{ needs.check_scripts.result }}
+      valgrind_status: ${{ needs.check_valgrind.result }}
 
     steps:
       - name: Check status of previous jobs
@@ -195,6 +218,11 @@ jobs:
             success=false
           fi
 
+          if [ "$valgrind_status" != "success" ]; then
+            fail+=("\t- Valgrind regression check: $valgrind_status")
+            success=false
+          fi
+
           # ------------------------------------------------------------------ #
           # If any of the checks failed, print the failed checks and exit with
           # a non-zero status code. If all checks passed, print a success
@@ -208,3 +236,13 @@ jobs:
             exit 1
           fi
           echo "All checks passed"
+
+  # Merge group branches produce caches which are not useable by anyone else.
+  # Therefore we remove all of them after the run have completed.
+  cleanup:
+    if: ${{ github.event_name == 'merge_group' && always() }}
+    name: Cleanup merge group caches
+    needs: check_complete
+    permissions:
+      actions: write # To delete the merge group's caches
+    uses: ./.github/workflows/cleanup.yml

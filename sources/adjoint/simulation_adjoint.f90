@@ -1,56 +1,59 @@
-! Copyright (c) 2020-2021, The Neko Authors
-! All rights reserved.
-!
-! Redistribution and use in source and binary forms, with or without
-! modification, are permitted provided that the following conditions
-! are met:
-!
-!   * Redistributions of source code must retain the above copyright
-!     notice, this list of conditions and the following disclaimer.
-!
-!   * Redistributions in binary form must reproduce the above
-!     copyright notice, this list of conditions and the following
-!     disclaimer in the documentation and/or other materials provided
-!     with the distribution.
-!
-!   * Neither the name of the authors nor the names of its
-!     contributors may be used to endorse or promote products derived
-!     from this software without specific prior written permission.
-!
-! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-! POSSIBILITY OF SUCH DAMAGE.
+!> @file simulation_adjoint.f90
+!! @copyright
+!! Copyright (c) 2024-2026, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
 !
 !> Adjoint simulation driver
 module simulation_adjoint
   use mpi_f08, only: MPI_WTIME
-  use case, only: case_t
+  use neko_config, only: NEKO_BCKND_DEVICE
   use num_types, only: rp, dp
   use time_scheme_controller, only: time_scheme_controller_t
-  use file, only: file_t
   use logger, only: LOG_SIZE, neko_log
-  use jobctrl, only: jobctrl_time_limit
-  use field, only: field_t
-  use profiler, only: profiler_start, profiler_stop, &
-       profiler_start_region, profiler_end_region
+  use profiler, only: profiler_start_region, profiler_end_region
   use json_utils, only: json_get_or_default
   use time_state, only : time_state_t
   use time_step_controller, only: time_step_controller_t
   use adjoint_case, only: adjoint_case_t
+  use neko_ext, only: set_time_scheme_coeffs
+  use scratch_registry, only: neko_scratch_registry
+  use device_math, only: device_glsc3
+  use math, only: glsc3
+  use vector, only: vector_t
   implicit none
   private
 
   public :: simulation_adjoint_init, simulation_adjoint_step, &
-       simulation_adjoint_finalize, simulation_adjoint_restart
+       simulation_adjoint_finalize
 
 contains
 
@@ -76,6 +79,7 @@ contains
     ! Call stats, samplers and user-init before time loop
     call neko_log%section('Postprocessing')
     call C%output_controller%execute(C%time)
+    call simulation_adjoint_norm_output(C, C%time)
 
     call C%case%user%initialize(C%time)
     call neko_log%end_section()
@@ -84,6 +88,7 @@ contains
   end subroutine simulation_adjoint_init
 
   !> Finalize a simulation of a case
+  !! @param C The adjoint case.
   subroutine simulation_adjoint_finalize(C)
     type(adjoint_case_t), intent(inout) :: C
     logical :: output_at_end
@@ -93,10 +98,6 @@ contains
          output_at_end, .true.)
     call C%output_controller%execute(C%time, output_at_end)
 
-    if (.not. (output_at_end) .and. C%time%t .lt. C%time%end_time) then
-       call simulation_adjoint_joblimit_chkp(C, C%time%t)
-    end if
-
     ! Finalize the user modules
     call C%case%user%finalize(C%time)
 
@@ -105,11 +106,21 @@ contains
   end subroutine simulation_adjoint_finalize
 
   !> Compute a single time-step of an adjoint case
-  subroutine simulation_adjoint_step(C, dt_controller, cfl, tstep_loop_start_time)
+  !! @param C The adjoint case.
+  !! @param dt_controller The time-step controller.
+  !! @param cfl The CFL number, recomputed for the step.
+  !! @param tstep_loop_start_time The wall time the time-step loop started.
+  !! @param forward_time The time of the forward run the step is taken at.
+  !! If given, it replaces the adjoint time during the step, so that the
+  !! time windows of the source terms see the forward time.
+  subroutine simulation_adjoint_step(C, dt_controller, cfl, &
+       tstep_loop_start_time, forward_time)
     type(adjoint_case_t), intent(inout) :: C
-    real(kind=rp), intent(inout) :: cfl
+    real(kind=dp), intent(inout) :: cfl
     type(time_step_controller_t), intent(inout) :: dt_controller
     real(kind=dp), intent(in) :: tstep_loop_start_time
+    real(kind=dp), optional, intent(in) :: forward_time
+    real(kind=dp) :: t_bkp
     real(kind=dp) :: start_time, end_time, tstep_start_time
     character(len=LOG_SIZE) :: log_buf
 
@@ -119,9 +130,8 @@ contains
     start_time = MPI_WTIME()
     tstep_start_time = start_time
 
-    ! Compute the next time step
-    ! NOTE. we should be wary here since CFL is based on the convective velocity
-    ! not the adjoint velocity
+    ! Compute the next time step, from the CFL of the convecting primal
+    ! velocity (see adjoint_compute_cfl)
     cfl = C%fluid_adj%compute_cfl(C%time%dt)
     call dt_controller%set_dt(C%time, cfl)
     if (dt_controller%is_variable_dt) cfl = C%fluid_adj%compute_cfl(C%time%dt)
@@ -131,7 +141,13 @@ contains
 
     ! Advance time step from t to t+dt and print the status
     call simulation_settime(C%time, C%fluid_adj%ext_bdf)
+    ! Take the step at the forward time, so the simulation runs backwards
+    if (present(forward_time)) then
+       t_bkp = C%time%t
+       C%time%t = forward_time
+    end if
     call C%time%status()
+
     call neko_log%begin()
 
     write(log_buf, '(A,E15.7,1x,A,E15.7)') 'CFL:', cfl, 'dt:', C%time%dt
@@ -139,11 +155,14 @@ contains
 
     ! Scalar step
     ! (Note that for the adjoint we should the adjoint_scalars first)
+    ! The scalar shares the adjoint fluid's time scheme, which was just set
+    ! from the adjoint's own time-step history. The primal one is frozen at
+    ! the end of the forward run.
     if (allocated(C%adjoint_scalars)) then
        start_time = MPI_WTIME()
        call neko_log%section('Adjoint scalar')
        call C%adjoint_scalars%step(C%time, &
-            C%case%fluid%ext_bdf, dt_controller)
+            C%fluid_adj%ext_bdf, dt_controller)
        end_time = MPI_WTIME()
        write(log_buf, '(A,E15.7)') &
             'Scalar step time:      ', end_time-start_time
@@ -161,8 +180,14 @@ contains
     ! Postprocessing
     call neko_log%section('Postprocessing')
 
+    ! Correct the time so the output fields are the same as the primal
+    if (present(forward_time)) then
+       C%time%t = t_bkp
+    end if
+
     ! Run any IO needed.
     call C%output_controller%execute(C%time)
+    call simulation_adjoint_norm_output(C, C%time)
 
     call neko_log%end_section()
 
@@ -170,7 +195,8 @@ contains
     end_time = MPI_WTIME()
     call neko_log%section('Step summary')
     write(log_buf, '(A,I8,A,E15.7)') &
-         'Total time for step ', C%time%tstep, ' (s): ', end_time-tstep_start_time
+         'Total time for step ', C%time%tstep, ' (s): ', &
+         end_time - tstep_start_time
     call neko_log%message(log_buf)
     write(log_buf, '(A,E15.7)') &
          'Total elapsed time (s):           ', end_time-tstep_loop_start_time
@@ -179,6 +205,7 @@ contains
     call neko_log%end_section()
     call neko_log%end()
     call profiler_end_region
+
 
   end subroutine simulation_adjoint_step
 
@@ -200,86 +227,47 @@ contains
           time%tlag(2) = time%t
        end if
 
-       call ext_bdf%set_coeffs(time%dtlag)
+       call set_time_scheme_coeffs(ext_bdf, time)
     end if
 
     time%t = time%t + time%dt
 
   end subroutine simulation_settime
 
-  !> Restart a case @a C from a given checkpoint
-  subroutine simulation_adjoint_restart(C)
+  subroutine simulation_adjoint_norm_output(C, time_output)
     type(adjoint_case_t), intent(inout) :: C
-    integer :: i
-    type(file_t) :: chkpf, previous_meshf
-    character(len=LOG_SIZE) :: log_buf
-    character(len=:), allocatable :: restart_file
-    character(len=:), allocatable :: restart_mesh_file
-    real(kind=rp) :: tol
-    logical :: found
+    type(time_state_t), intent(in) :: time_output
+    type(vector_t), pointer :: data_line
+    real(kind=rp) :: norm_l2
+    integer :: n, idx
 
-    call C%case%params%get('case.restart_file', restart_file, found)
-    call C%case%params%get('case.restart_mesh_file', restart_mesh_file, found)
+    if (.not. C%norm_output_enabled) return
+    if (.not. C%norm_output_ctrl%check(time_output)) return
 
-    if (found) then
-       call previous_meshf%init(trim(restart_mesh_file))
-       call previous_meshf%read(C%fluid_adj%chkp%previous_mesh)
+    n = C%fluid_adj%c_Xh%dof%size()
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       norm_l2 = device_glsc3(C%fluid_adj%u_adj%x_d, &
+            C%fluid_adj%u_adj%x_d, C%fluid_adj%c_Xh%B_d, n) + &
+            device_glsc3(C%fluid_adj%v_adj%x_d, &
+            C%fluid_adj%v_adj%x_d, C%fluid_adj%c_Xh%B_d, n) + &
+            device_glsc3(C%fluid_adj%w_adj%x_d, &
+            C%fluid_adj%w_adj%x_d, C%fluid_adj%c_Xh%B_d, n)
+    else
+       norm_l2 = glsc3(C%fluid_adj%u_adj%x, C%fluid_adj%u_adj%x, &
+            C%fluid_adj%c_Xh%B, n) + &
+            glsc3(C%fluid_adj%v_adj%x, C%fluid_adj%v_adj%x, &
+            C%fluid_adj%c_Xh%B, n) + &
+            glsc3(C%fluid_adj%w_adj%x, C%fluid_adj%w_adj%x, &
+            C%fluid_adj%c_Xh%B, n)
     end if
 
-    call C%case%params%get('case.mesh2mesh_tolerance', tol, found)
+    norm_l2 = sqrt(norm_l2) / C%fluid_adj%c_Xh%volume
 
-    if (found) C%case%fluid%chkp%mesh2mesh_tol = tol
-
-    call chkpf%init(trim(restart_file))
-    call chkpf%read(C%fluid_adj%chkp)
-    C%time%dtlag = C%fluid_adj%chkp%dtlag
-    C%time%tlag = C%fluid_adj%chkp%tlag
-
-    ! Free the previous mesh, dont need it anymore
-    do i = 1, size(C%time%dtlag)
-       call C%case%fluid%ext_bdf%set_coeffs(C%time%dtlag)
-    end do
-
-    call C%fluid_adj%restart(C%case%chkp)
-    call C%case%fluid%chkp%previous_mesh%free()
-    if (allocated(C%adjoint_scalars)) then
-       call C%adjoint_scalars%restart(C%case%chkp)
-    end if
-
-    C%time%t = real(C%case%fluid%chkp%restart_time(), kind=rp)
-    call neko_log%section('Restarting from checkpoint')
-    write(log_buf, '(A,A)') 'File :   ', trim(restart_file)
-    call neko_log%message(log_buf)
-    write(log_buf, '(A,E15.7)') 'Time : ', C%time%t
-    call neko_log%message(log_buf)
-    call neko_log%end_section()
-
-    call C%output_controller%set_counter(C%time)
-  end subroutine simulation_adjoint_restart
-
-  !> Write a checkpoint at joblimit
-  subroutine simulation_adjoint_joblimit_chkp(C, t)
-    type(adjoint_case_t), intent(inout) :: C
-    real(kind=rp), intent(inout) :: t
-    type(file_t) :: chkpf
-    character(len=:), allocatable :: chkp_format
-    character(len=LOG_SIZE) :: log_buf
-    character(len=10) :: format_str
-    logical :: found
-
-    call C%case%params%get('case.checkpoint_format', chkp_format, found)
-    call C%case%fluid%chkp%sync_host()
-    format_str = '.chkp'
-    if (found) then
-       if (chkp_format .eq. 'hdf5') then
-          format_str = '.h5'
-       end if
-    end if
-    call chkpf%init(C%case%output_directory // 'joblimit' // trim(format_str))
-    call chkpf%write(C%case%fluid%chkp, t)
-    write(log_buf, '(A)') '! saving checkpoint >>>'
-    call neko_log%message(log_buf)
-
-  end subroutine simulation_adjoint_joblimit_chkp
+    call neko_scratch_registry%request(data_line, idx, 1, .false.)
+    data_line%x = [norm_l2]
+    call C%norm_output_file%write(data_line, time_output%t)
+    call neko_scratch_registry%relinquish(idx)
+    call C%norm_output_ctrl%register_execution(time_output)
+  end subroutine simulation_adjoint_norm_output
 
 end module simulation_adjoint

@@ -4,10 +4,9 @@
 # Define the run function
 
 function run {
-    set +e # Do not exit on error
 
     # Find the case file and define the log file
-    casefile=($(find . -name "*.case" -or -name "*.json"))
+    casefile=($(find . -maxdepth 1 -name "*.case" -or -name "*.json"))
     if [[ ${#casefile[@]} -eq 0 ]]; then
         printf >&2 "ERROR: No case file found.\n"
         return 1
@@ -18,20 +17,43 @@ function run {
         logfile=$(basename -- $(dirname $(realpath $0))).log
     fi
 
+    if [[ -f "$logfile" || -s error.log ]] || \
+        [[ -s output.log && "$(head -n 1 output.log)" != "Ready" ]]; then
+
+        # Move old log files to folder with counter padded to 2 digits
+        old_run=run_$(find ./ -maxdepth 1 -type d -name "run_*" | wc -l)
+        old_run=$(printf "%s_%02d" "run" $((10#${old_run#run_} + 1)))
+        mkdir -p ./$old_run
+
+        find ./ -maxdepth 1 -not -empty -type f -name "*.log" \
+            -not -name "output.log" -not -name "error.log" \
+            -exec mv -ft ./$old_run {} \;
+        cp -ft ./$old_run output.log
+        [ -s error.log ] && cp -ft ./$old_run error.log
+
+        # Reset the log files
+        printf "Ready" >./output.log
+    fi
+
     # Run the example
-    printf "Executing Neko.\n"
+    printf "Executing Neko.\n" > ./output.log
     printf "See $logfile for the status output.\n"
     export NEKO_LOG_FILE=$logfile
 
     # ------------------------------------------------------------------------ #
     # Set up the environment and find neko
-    prepare 2>error.log || return 1
-    rm -fr error.log && touch error.log
-    if [ -s ./error.log ]; then
+    prepare 2>error.log
+    prep_status=$?
+    if [ $prep_status -ne 0 ]; then
+        printf "ERROR: Preparation failed with exit status %d.\n" \
+            $prep_status | tee -a error.log
+        return 1
+    elif [ -s ./error.log ]; then
         printf "ERROR: An error occured during preparation.\n"
         printf "See error.log for details.\n"
         return 1
     fi
+    rm -fr error.log && touch error.log
 
     # ------------------------------------------------------------------------ #
     # Execute the example
@@ -45,18 +67,18 @@ function run {
         ./run.sh 2>error.log
 
     elif [[ -n "$SLURM_JOB_NAME" && -n "$CPU_BIND" ]]; then
-        srun --cpu-bind=${CPU_BIND} $neko $casefile 2>error.log
+        srun -u --cpu-bind=${CPU_BIND} $neko $casefile 2>error.log
 
     elif command -v srun 2>&1 1>/dev/null; then
-        srun $neko $casefile 2>error.log
+        srun -u $neko $casefile 2>error.log
 
     elif [ -n "$(which mpirun 2>/dev/null)" ]; then
         # Look for the number of cores to use
-        if [ ! -z "$NPROCS" ]; then
+        if [ -n "$NPROCS" ]; then
             ncores=$NPROCS
-        elif [ ! -z "$CUDA_VISIBLE_DEVICES" ]; then
+        elif [ -n "$CUDA_VISIBLE_DEVICES" ]; then
             ncores=$(echo $CUDA_VISIBLE_DEVICES | tr "," "\n" | wc -l)
-        elif [ ! -z "$LSB_DJOB_NUMPROC" ]; then
+        elif [ -n "$LSB_DJOB_NUMPROC" ]; then
             ncores=$LSB_DJOB_NUMPROC
         else
             nsockets="$(lscpu | grep "Socket(s)" | awk '{print $2}')"
@@ -64,28 +86,35 @@ function run {
             ncores=$((nsockets * ncores))
         fi
 
-        if [ -z "$ncores" ]; then
-            ncores=1
-        fi
-
-        mpirun --tag-output -n $ncores $neko $casefile 2>error.log
-
-        # Remove all lines printed from mpi rank > 0 and remove the mpi tag
-        sed -i '/^\[[0-9]*,[1-9]*\]/d' error.log
-        sed -i 's/\[1,0\]<stderr>://g' error.log
-
+        mpirun -n ${ncores:-1} $neko $casefile 2>error.log
     else
         $neko $casefile 2>error.log
-
     fi
     TIME_END=$(date +%s)
 
     # ------------------------------------------------------------------------ #
     # Check for errors and normal end
 
-    if [ -s ./error.log ]; then
-        printf "ERROR: An error occurred during execution.\n"
-        printf "See error.log for details.\n"
+    # Check for recoverable errors in the error log
+    if [[ -s error.log ]]; then
+        RECOVERABLE_LIST=(
+            "Optimizer stopped due to runtime limit"
+        )
+        for string in "${RECOVERABLE_LIST[@]}"; do
+            grep -qm 1 "$string" error.log && RECOVERABLE=true
+        done
+
+        if [ "$RECOVERABLE" == true ]; then
+            printf "\nRecoverable error found\n"
+            if [[ "$SCHEDULER" == "slurm" ]]; then
+                scontrol requeue "$SLURM_JOB_ID"
+                echo "Job have been requeued: ${SLURM_RESTART_COUNT:-0}"
+            fi
+            exit 37
+        else
+            printf "ERROR: An error occurred during execution.\n"
+            printf "See error.log for details.\n"
+        fi
         return 1
     fi
 
@@ -151,6 +180,7 @@ function prepare {
     # Ensure the environment is set up
 
     source $MAIN_DIR/scripts/dependencies.sh
+    check_system_dependencies
     find_json_fortran
     find_neko
 
@@ -162,11 +192,16 @@ function prepare {
         printf "Running user provided preparation script.\n"
         printf "=%.0s" {1..80} && printf "\n"
 
+        prep_sh=$(realpath ./prepare.sh)
+        if [ -f "./select_gpu" ]; then
+            prep_sh="./select_gpu $prep_sh"
+        fi
+
         if [[ -n "$SLURM_JOB_NAME" && -n "$CPU_BIND" ]]; then
-            srun --ntasks=1 --cpu-bind=${CPU_BIND} ./prepare.sh
+            srun --nodes=1 --ntasks=1 $prep_sh
             sleep 1 # Make sure SLURM have time to clean up.
         else
-            ./prepare.sh
+            $prep_sh
         fi
 
     fi
@@ -186,7 +221,7 @@ function prepare {
         printf "Building user Neko based on the following files\n"
         for f in $(ls *.f90); do printf "\t- %s\n" $f; done
 
-        $NEKO_DIR/bin/makeneko *.f90 || echo "makeneko failed" >&2
+        $NEKO_DIR/bin/makeneko *.f90 2>&1 || echo "makeneko failed" >&2
         neko=$(realpath ./neko)
 
     else
@@ -217,6 +252,11 @@ function cleanup {
     fi
 
     # ------------------------------------------------------------------------ #
+    # Remove links to data files and folders
+
+    find ./ -maxdepth 1 -type l -delete
+
+    # ------------------------------------------------------------------------ #
     # Move the results to the results folder
     results=$RPATH/$example
     printf "=%.0s" {1..80} && printf "\n"
@@ -233,21 +273,14 @@ function cleanup {
     for nek in $(find ./ -name "*.nek5000"); do
         printf "\t- %s\n" ${nek##*/}
 
-        base=$(basename $nek)
-        directory=$(dirname $nek)
+        base=$(basename ${nek%[0-9]*.*})
+        directory=$(dirname ${nek%[0-9]*.*})
         pattern=$directory/${base%.*}
 
         mkdir -p $pattern
-        mv -t $pattern $nek ${nek%[0-9]*.*}[0-9]*.f*
+        mv -t $pattern $nek ${nek%[0-9]*.*}[0-9]*.f* 2>/dev/null || true
     done
     printf "\n"
-
-    # Move all the Checkpoint files to the results folder.
-    printf "Archiving chkp files.\n"
-    if [ -n "$(find ./ -name "*.chkp" -or -name "*.h5" -print)" ]; then
-        mkdir -p checkpoints
-        find ./ -name "*.chkp" -or -name "*.h5" -execdir mv {} checkpoints/ \;
-    fi
 
     if [ -s ./error.log ]; then
         printf >&2 "ERROR: An error occurred during archiving.\n"
@@ -256,15 +289,31 @@ function cleanup {
 
     # Move all files which are not the error or executable files to the log
     # folder
-    rsync -a --no-links --remove-source-files \
+    mkdir -p $results
+
+    # Attempt to move files and directories, but do not fallback to copying.
+    mv -t $results --no-copy $(find ./ -maxdepth 1 -type d) 2>/dev/null || true
+    mv -t $results --no-copy $(find ./ -maxdepth 1 -type f \
+        -not -name "error.log" \
+        -not -name "output.log" \
+        -not -name "*.smod" \
+        -not -name "neko") 2>/dev/null || true
+
+    # Copy files and directories which could not be moved.
+    rsync -arm --remove-source-files \
+        --include "run_*/*" \
         --exclude "output.log" \
         --exclude "error.log" \
         --exclude "neko" \
         --exclude "*.smod" \
         ./ $results
 
+    if [ -s ./error.log ]; then
+        printf >&2 "ERROR: An error occurred during rsync.\n"
+        return 1
+    fi
+
     # Remove all but the log files
-    find ./ -type l -delete
     find ./ -type f -not -name "error.log" -not -name "output.log" -delete
     find ./ -type d -empty -delete
 

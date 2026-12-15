@@ -1,34 +1,36 @@
-! Copyright (c) 2021-2023, The Neko Authors
-! All rights reserved.
-!
-! Redistribution and use in source and binary forms, with or without
-! modification, are permitted provided that the following conditions
-! are met:
-!
-!   * Redistributions of source code must retain the above copyright
-!     notice, this list of conditions and the following disclaimer.
-!
-!   * Redistributions in binary form must reproduce the above
-!     copyright notice, this list of conditions and the following
-!     disclaimer in the documentation and/or other materials provided
-!     with the distribution.
-!
-!   * Neither the name of the authors nor the names of its
-!     contributors may be used to endorse or promote products derived
-!     from this software without specific prior written permission.
-!
-! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-! POSSIBILITY OF SUCH DAMAGE.
+!> @file device_math_ext.f90
+!! @copyright
+!! Copyright (c) 2024-2025, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
 !
 module device_math_ext
   use utils, only: neko_error
@@ -38,17 +40,6 @@ module device_math_ext
 
 #if HAVE_HIP
 
-  interface
-     subroutine hip_copy_mask(a_d, b_d, size, mask_d, mask_size) &
-          bind(c, name = 'hip_copy_mask')
-       import c_rp, c_int, c_ptr
-       type(c_ptr), value :: a_d
-       type(c_ptr), value :: b_d
-       integer(c_int) :: size
-       type(c_ptr), value :: mask_d
-       integer(c_int) :: mask_size
-     end subroutine hip_copy_mask
-  end interface
   interface
      subroutine hip_cadd_mask(a_d, c, size, mask_d, mask_size) &
           bind(c, name = 'hip_cadd_mask')
@@ -108,17 +99,6 @@ module device_math_ext
 
 #elif HAVE_CUDA
 
-  interface
-     subroutine cuda_copy_mask(a_d, b_d, size, mask_d, mask_size) &
-          bind(c, name = 'cuda_copy_mask')
-       import c_rp, c_int, c_ptr
-       type(c_ptr), value :: a_d
-       type(c_ptr), value :: b_d
-       integer(c_int) :: size
-       type(c_ptr), value :: mask_d
-       integer(c_int) :: mask_size
-     end subroutine cuda_copy_mask
-  end interface
   interface
      subroutine cuda_cadd_mask(a_d, c, size, mask_d, mask_size) &
           bind(c, name = 'cuda_cadd_mask')
@@ -181,21 +161,6 @@ module device_math_ext
 #endif
 
 contains
-
-  subroutine device_copy_mask(a_d, b_d, size, mask_d, mask_size)
-    type(c_ptr) :: a_d
-    type(c_ptr) :: b_d
-    integer :: size
-    type(c_ptr) :: mask_d
-    integer :: mask_size
-#if HAVE_HIP
-    call hip_copy_mask(a_d, b_d, size, mask_d, mask_size)
-#elif HAVE_CUDA
-    call cuda_copy_mask(a_d, b_d, size, mask_d, mask_size)
-#else
-    call neko_error('No device backend configured for device_copy_mask')
-#endif
-  end subroutine device_copy_mask
 
   subroutine device_cadd_mask(a_d, c, size, mask_d, mask_size)
     type(c_ptr) :: a_d
