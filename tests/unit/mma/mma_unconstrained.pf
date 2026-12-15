@@ -14,7 +14,8 @@
 !! The parameters of the subsolvers, max_iter, epsimin and bisection, are
 !! not read, checked or logged without constraints: values that are errors
 !! with a constraint are no error then, and the update is the one without
-!! them.
+!! them. An object initialised without constraints after one with keeps
+!! none of them.
 !!
 !! The solve is a separable quadratic with box bounds, whose minimiser is
 !! known in closed form, solved with every design variable on one of the two
@@ -608,6 +609,38 @@ contains
     deallocate(x_set, xmin, xmax)
 
   end subroutine subsolver_parameters_without_constraints
+
+  !> An object initialised without constraints after one with constraints
+  !! keeps none of the parameters of the subsolvers of the first: the
+  !! iteration limit is 0 and the bisection safeguard is off. The control is
+  !! the object with a constraint, which holds the values it was given.
+  @test(npes=[2])
+  subroutine reinit_without_constraints(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    real(kind=rp), allocatable :: xmin(:), xmax(:)
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    allocate(xmin(n), xmax(n))
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+
+    ! The control, with a constraint
+    call this%mma%init(this%x, n, 1, 1.0_rp, [0.0_rp], [1000.0_rp], &
+         [1.0_rp], xmin, xmax, max_iter = 7, bcknd = 'cpu', &
+         subsolver = 'dip', bisection = .true.)
+    @assertEqual(7, this%mma%get_max_iter(), message = "max_iter, m = 1")
+    @assertTrue(this%mma%get_bisection(), message = "bisection, m = 1")
+
+    ! The same object without constraints
+    call this%mma%init(this%x, n, 0, xmin = xmin, xmax = xmax, &
+         bcknd = 'cpu', subsolver = 'dip')
+    @assertEqual(0, this%mma%get_max_iter(), message = "max_iter, m = 0")
+    @assertFalse(this%mma%get_bisection(), message = "bisection, m = 0")
+    deallocate(xmin, xmax)
+
+  end subroutine reinit_without_constraints
 
   ! ========================================================================== !
   ! Helpers
