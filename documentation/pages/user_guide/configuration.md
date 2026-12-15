@@ -10,7 +10,7 @@ information on these settings.
 The overall structure of the case file is the following
 ```json
 {
-    "version": "1.0",
+    "version": 1.0,
     "case": { ... },
     "optimization": { 
         "design": { ... },
@@ -31,7 +31,9 @@ Neko-TOP has two optimizers, selected with `optimization.solver.type`:
   which handles **unconstrained** problems only.
 
 Both read a handful of settings directly from `optimization.solver`, and keep
-their own options in a nested object named after the type.
+their own options in a nested object named after the type. An optimizer of
+your own can be selected the same way without changing `neko-top`, see
+\ref configuration-solver-custom "Custom optimizers".
 
 ### Common solver settings {#configuration-solver-common}
 
@@ -43,6 +45,7 @@ their own options in a nested object named after the type.
 | `stop_design_change` | Stop once the maximum design change drops strictly below this value.                                                                                                                        | Real, `> 0`                     | machine epsilon |
 | `tolerance`          | Stop once the KKT infinity-norm residual (`residumax`) drops strictly below this value. Only consulted by the `mma` optimizer (see \ref configuration-solver-steepest-descent-convergence). | Real, `> 0`                     | `1.0e-3`        |
 | `max_runtime`        | Maximum wall-clock runtime, as a duration string (e.g. `1-12:00:00` for one day and twelve hours). Empty disables the limit.                                                                | String                          | `""` (disabled) |
+| `continuation_iterations` | Default number of iterations between updates of the parameters registered for \ref continuation "continuation".                                                                  | Integer                         | `1`             |
 
 Restart and checkpoint keys (`restart_file`, `checkpoint.*`) are likewise read
 the same way by every optimizer; see
@@ -286,6 +289,82 @@ move limits \f$\delta\f$ are saved to, and restored from, the checkpoint under
 general checkpoint settings). A restart must use the same number of MPI ranks
 as the run that produced the checkpoint.
 
+### Custom optimizers {#configuration-solver-custom}
+
+An optimizer of your own is selected in the case file like a built-in one,
+under an `optimization.solver.type` of your choosing, once its type has been
+registered with `neko-top`. This follows the way Neko injects user-defined
+source terms and simulation components.
+
+#### Writing the type
+
+A custom optimizer extends `optimizer_t` from the `optimizer` module and
+implements its deferred procedures, `init_from_json`, `free`, `initialize`,
+`step`, `validate`, `write`, `save_checkpoint_components` and
+`load_checkpoint_components`;
+\ref optimizer-interface "The optimizer_t interface" describes what each must
+do. The constructor is
+
+- `init_from_json(this, parameters, problem, design, simulation)`,
+
+where `parameters` is the whole case file, so the optimizer reads its
+settings from `optimization.solver`. The simulation is optional: the factory
+passes it on when the driver gives one, as the `topopt` drivers do, and
+leaves it absent otherwise, as in the [1D beam example](@ref beam).
+
+Alongside the type, write an allocator, a subroutine with the interface
+`optimizer_allocate` that allocates its argument to the custom type:
+
+```fortran
+subroutine my_optimizer_allocate(object)
+  class(optimizer_t), allocatable, intent(inout) :: object
+  allocate(my_optimizer_t::object)
+end subroutine my_optimizer_allocate
+```
+
+#### Registering the type
+
+The allocator is registered under the type name used in the case file with
+`register_optimizer`:
+
+```fortran
+use optimizer, only: optimizer_allocate, register_optimizer
+
+procedure(optimizer_allocate), pointer :: allocator
+
+allocator => my_optimizer_allocate
+call register_optimizer("my_optimizer", allocator)
+```
+
+The registration must come before `optimizer_factory` creates the optimizer.
+Where to put it depends on the driver:
+
+- In a driver of your own (`DRIVER_TYPE` `"custom"`, see
+  [Advanced example setups](@ref examples-advanced)), call the registration
+  before `optimizer_factory`.
+- With the `"topopt-user"` driver, call it from `user_setup` in your `user`
+  module. The driver calls `user_setup` before it creates the optimizer.
+
+The `<module>_register_types` routines that Neko's `makeneko` calls are not
+called by the `neko-top` drivers.
+
+A type name must differ from `"mma"` and `"steepest_descent"` and from every
+name registered before it, otherwise the registration stops with an error. An
+unknown `optimization.solver.type` stops with an error listing the built-in
+and the registered types, and an allocator that leaves its argument
+unallocated stops with an error naming the type.
+
+Once registered, the type is used like a built-in one:
+
+```json
+"optimization": {
+    "solver": {
+        "type": "my_optimizer",
+        "max_iterations": 50
+    }
+}
+```
+
 ### Checkpointing and restart {#configuration-checkpointing}
 
 Neko-TOP supports checkpointing and restart of optimization runs. This is
@@ -380,8 +459,9 @@ its own (see \ref configuration-adjoint-dealias-coupling "Scalar coupling term"
 below). Case files which set `case.numerics.dealias` to `true`, or which
 already set the four keys explicitly, are unaffected by this default change.
 A case file that still sets the now-removed
-`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: it
-stops with an error instead of running with its old behaviour.
+`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: the key
+is no longer read, so it has no effect and the term follows
+`case.numerics.dealias` instead of the old setting.
 
 \note The key controlling the augmented Lagrangian sensitivity was previously
 read from the root-level path `adjoint_fluid.dealias_sensitivity`, a sibling of
@@ -398,8 +478,8 @@ over-integrated exactly when that advection is, that is when
 `case.numerics.dealias` is `true`. Any other choice would make the computed
 sensitivity something other than the gradient of the objective. The key
 `case.adjoint_scalar.dealias_coupling_term`, which used to switch this term
-separately, has therefore been removed, and a case file that still sets it is
-rejected with an error. Delete the key from such a case file.
+separately, has therefore been removed. A case file that still sets it is not rejected:
+the key is not read and has no effect. Delete it from such a case file.
 
 ## Adjoint scalar solver settings {#configuration-adjoint-scalar-solver}
 

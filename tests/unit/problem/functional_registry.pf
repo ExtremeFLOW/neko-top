@@ -1,0 +1,445 @@
+!> Unit tests for the registration of user-defined objectives and constraints.
+!!
+!! A type registered with `register_objective` or `register_constraint` must
+!! be created by the factory from its JSON entry, exactly as a built-in type
+!! is. A registration under the name of a built-in type, or of a type already
+!! registered, is an error, as is a type name that is neither built in nor
+!! registered, and so is a registered allocator that allocates nothing.
+!!
+!! The registries are module variables, so a type registered in one test is
+!! still registered in the next. Every test therefore registers the custom
+!! types through `ensure_registered`, which does so once.
+module functional_registry
+  use pfunit
+  use num_types, only: rp
+  use neko, only: neko_init
+  use json_module, only: json_file
+  use json_utils, only: json_get_or_default
+  use utils, only: throw_error, default_throw_error
+  use design, only: design_t
+  use design_3dto1d, only: design_3dto1d_t
+  use objective, only: objective_t, objective_factory, objective_allocator, &
+       objective_allocate, register_objective
+  use constraint, only: constraint_t, constraint_factory, &
+       constraint_allocator, constraint_allocate, register_constraint
+  use viscous_dissipation_objective, only: viscous_dissipation_objective_t
+  use volume_constraint, only: volume_constraint_t
+  implicit none
+
+  @TestCase
+  type, extends(MPITestCase) :: test_functional_registry_case
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_functional_registry_case
+
+  !> A custom objective, initialised from its JSON entry without a
+  !! simulation. Nothing is ever evaluated.
+  type, extends(objective_t) :: custom_objective_t
+   contains
+     procedure, pass(this) :: init_json => custom_objective_init_json
+     procedure, pass(this) :: free => custom_objective_free
+     procedure, pass(this) :: update_value => custom_objective_update_value
+     procedure, pass(this) :: update_sensitivity => &
+          custom_objective_update_sensitivity
+  end type custom_objective_t
+
+  !> A custom constraint, initialised from its JSON entry without a
+  !! simulation. Nothing is ever evaluated.
+  type, extends(constraint_t) :: custom_constraint_t
+   contains
+     procedure, pass(this) :: init_json => custom_constraint_init_json
+     procedure, pass(this) :: free => custom_constraint_free
+     procedure, pass(this) :: update_value => custom_constraint_update_value
+     procedure, pass(this) :: update_sensitivity => &
+          custom_constraint_update_sensitivity
+  end type custom_constraint_t
+
+  !> The type names the custom types are registered under.
+  character(len=*), parameter :: OBJECTIVE_NAME = "custom_test_objective"
+  character(len=*), parameter :: CONSTRAINT_NAME = "custom_test_constraint"
+
+  !> The type names registered with allocators that allocate nothing.
+  character(len=*), parameter :: EMPTY_OBJECTIVE_NAME = &
+       "empty_test_objective"
+  character(len=*), parameter :: EMPTY_CONSTRAINT_NAME = &
+       "empty_test_constraint"
+
+  !> The number of design variables of the test design.
+  integer, parameter :: N_DESIGN = 8
+
+  logical :: initialized = .false.
+  logical :: registered = .false.
+
+  !> The number of errors raised since the counter was last reset.
+  integer :: n_errors = 0
+
+contains
+
+  subroutine setUp(this)
+    class(test_functional_registry_case), intent(inout) :: this
+
+    if (.not. initialized) then
+       initialized = .true.
+       call neko_init()
+    end if
+    call ensure_registered()
+
+  end subroutine setUp
+
+  subroutine tearDown(this)
+    class(test_functional_registry_case), intent(inout) :: this
+
+    throw_error => default_throw_error
+
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! Tests
+
+  !> A registered objective is created by the factory from its JSON entry,
+  !! which reaches the objective's own constructor. Without a simulation the
+  !! factory initialises it without one.
+  @test(npes=[1])
+  subroutine registered_objective_from_json(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    class(objective_t), allocatable :: obj
+    type(design_3dto1d_t) :: des
+    type(json_file) :: json
+
+    call des%init_from_components(N_DESIGN)
+    call json%initialize()
+    call json%load_from_string('{"type": "' // OBJECTIVE_NAME // '", ' // &
+         '"name": "my objective", "weight": 2.5}')
+
+    n_errors = 0
+    throw_error => count_error
+    call objective_factory(obj, json, des)
+    @assertEqual(0, n_errors, message = "errors creating the objective")
+
+    @assertTrue(allocated(obj), message = "objective not allocated")
+    select type (obj)
+    type is (custom_objective_t)
+    class default
+       @assertTrue(.false., message = "objective of the wrong type")
+    end select
+    @assertEqual("my objective", obj%get_name())
+    @assertEqual(2.5_rp, obj%get_weight())
+    @assertEqual(N_DESIGN, obj%sensitivity%size())
+
+    call obj%free()
+    deallocate(obj)
+    call json%destroy()
+    call des%free()
+  end subroutine registered_objective_from_json
+
+  !> A registered constraint is created by the factory from its JSON entry,
+  !! which reaches the constraint's own constructor.
+  @test(npes=[1])
+  subroutine registered_constraint_from_json(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    class(constraint_t), allocatable :: con
+    type(design_3dto1d_t) :: des
+    type(json_file) :: json
+
+    call des%init_from_components(N_DESIGN)
+    call json%initialize()
+    call json%load_from_string('{"type": "' // CONSTRAINT_NAME // '", ' // &
+         '"name": "my constraint"}')
+
+    n_errors = 0
+    throw_error => count_error
+    call constraint_factory(con, json, des)
+    @assertEqual(0, n_errors, message = "errors creating the constraint")
+
+    @assertTrue(allocated(con), message = "constraint not allocated")
+    select type (con)
+    type is (custom_constraint_t)
+    class default
+       @assertTrue(.false., message = "constraint of the wrong type")
+    end select
+    @assertEqual("my constraint", con%get_name())
+    @assertEqual(N_DESIGN, con%sensitivity%size())
+
+    call con%free()
+    deallocate(con)
+    call json%destroy()
+    call des%free()
+  end subroutine registered_constraint_from_json
+
+  !> Registering a name that is already registered is an error, for an
+  !! objective and for a constraint.
+  @test(npes=[1])
+  subroutine duplicate_registration_is_error(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    procedure(objective_allocate), pointer :: obj_allocator
+    procedure(constraint_allocate), pointer :: con_allocator
+
+    obj_allocator => custom_objective_allocate
+    con_allocator => custom_constraint_allocate
+
+    n_errors = 0
+    throw_error => count_error
+    call register_objective(OBJECTIVE_NAME, obj_allocator)
+    @assertEqual(1, n_errors, message = "duplicate objective accepted")
+    call register_constraint(CONSTRAINT_NAME, con_allocator)
+    @assertEqual(2, n_errors, message = "duplicate constraint accepted")
+  end subroutine duplicate_registration_is_error
+
+  !> Registering the name of a built-in type is an error, and the name
+  !! still gives the built-in type afterwards.
+  @test(npes=[1])
+  subroutine builtin_name_clash_is_error(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    procedure(objective_allocate), pointer :: obj_allocator
+    procedure(constraint_allocate), pointer :: con_allocator
+    class(objective_t), allocatable :: obj
+    class(constraint_t), allocatable :: con
+    logical :: is_builtin
+
+    obj_allocator => custom_objective_allocate
+    con_allocator => custom_constraint_allocate
+
+    n_errors = 0
+    throw_error => count_error
+    call register_objective("viscous_dissipation", obj_allocator)
+    @assertEqual(1, n_errors, message = "built-in objective name accepted")
+    call register_constraint("volume", con_allocator)
+    @assertEqual(2, n_errors, message = "built-in constraint name accepted")
+
+    call objective_allocator(obj, "viscous_dissipation")
+    is_builtin = .false.
+    select type (obj)
+    type is (viscous_dissipation_objective_t)
+       is_builtin = .true.
+    end select
+    @assertTrue(is_builtin, message = "built-in objective replaced")
+    deallocate(obj)
+
+    call constraint_allocator(con, "volume")
+    is_builtin = .false.
+    select type (con)
+    type is (volume_constraint_t)
+       is_builtin = .true.
+    end select
+    @assertTrue(is_builtin, message = "built-in constraint replaced")
+    deallocate(con)
+  end subroutine builtin_name_clash_is_error
+
+  !> A type name that is neither built in nor registered is an error, and
+  !! nothing is allocated.
+  @test(npes=[1])
+  subroutine unknown_type_is_error(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    class(objective_t), allocatable :: obj
+    class(constraint_t), allocatable :: con
+
+    n_errors = 0
+    throw_error => count_error
+    call objective_allocator(obj, "no_such_objective")
+    @assertEqual(1, n_errors, message = "unknown objective accepted")
+    @assertFalse(allocated(obj), message = "unknown objective allocated")
+    call constraint_allocator(con, "no_such_constraint")
+    @assertEqual(2, n_errors, message = "unknown constraint accepted")
+    @assertFalse(allocated(con), message = "unknown constraint allocated")
+  end subroutine unknown_type_is_error
+
+  !> A registered allocator that allocates nothing is an error raised by
+  !! the allocator, and nothing is allocated.
+  @test(npes=[1])
+  subroutine unallocated_is_error(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    class(objective_t), allocatable :: obj
+    class(constraint_t), allocatable :: con
+
+    n_errors = 0
+    throw_error => count_error
+    call objective_allocator(obj, EMPTY_OBJECTIVE_NAME)
+    @assertEqual(1, n_errors, message = "errors for an empty objective")
+    @assertFalse(allocated(obj), message = "empty objective allocated")
+    call constraint_allocator(con, EMPTY_CONSTRAINT_NAME)
+    @assertEqual(2, n_errors, message = "errors for an empty constraint")
+    @assertFalse(allocated(con), message = "empty constraint allocated")
+  end subroutine unallocated_is_error
+
+  !> The factories raise one error for an unknown type, and initialise
+  !! nothing, when the error handler does not stop.
+  @test(npes=[1])
+  subroutine factory_unknown_type_is_error(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    class(objective_t), allocatable :: obj
+    class(constraint_t), allocatable :: con
+    type(design_3dto1d_t) :: des
+    type(json_file) :: json
+
+    call des%init_from_components(N_DESIGN)
+    call json%initialize()
+    call json%load_from_string('{"type": "no_such_type"}')
+
+    n_errors = 0
+    throw_error => count_error
+    call objective_factory(obj, json, des)
+    @assertEqual(1, n_errors, message = "errors for an unknown objective")
+    @assertFalse(allocated(obj), message = "unknown objective allocated")
+    call constraint_factory(con, json, des)
+    @assertEqual(2, n_errors, message = "errors for an unknown constraint")
+    @assertFalse(allocated(con), message = "unknown constraint allocated")
+
+    call json%destroy()
+    call des%free()
+  end subroutine factory_unknown_type_is_error
+
+  !> The factories raise one error for a registered allocator that
+  !! allocates nothing, and initialise nothing, when the error handler does
+  !! not stop.
+  @test(npes=[1])
+  subroutine factory_unallocated_is_error(this)
+    class(test_functional_registry_case), intent(inout) :: this
+    class(objective_t), allocatable :: obj
+    class(constraint_t), allocatable :: con
+    type(design_3dto1d_t) :: des
+    type(json_file) :: obj_json, con_json
+
+    call des%init_from_components(N_DESIGN)
+    call obj_json%initialize()
+    call obj_json%load_from_string('{"type": "' // EMPTY_OBJECTIVE_NAME // &
+         '"}')
+    call con_json%initialize()
+    call con_json%load_from_string('{"type": "' // EMPTY_CONSTRAINT_NAME // &
+         '"}')
+
+    n_errors = 0
+    throw_error => count_error
+    call objective_factory(obj, obj_json, des)
+    @assertEqual(1, n_errors, message = "errors for an empty objective")
+    @assertFalse(allocated(obj), message = "empty objective allocated")
+    call constraint_factory(con, con_json, des)
+    @assertEqual(2, n_errors, message = "errors for an empty constraint")
+    @assertFalse(allocated(con), message = "empty constraint allocated")
+
+    call obj_json%destroy()
+    call con_json%destroy()
+    call des%free()
+  end subroutine factory_unallocated_is_error
+
+  ! ========================================================================== !
+  ! Helpers
+
+  !> Register the custom types, once per test run.
+  subroutine ensure_registered()
+    procedure(objective_allocate), pointer :: obj_allocator
+    procedure(constraint_allocate), pointer :: con_allocator
+
+    if (registered) return
+    registered = .true.
+
+    obj_allocator => custom_objective_allocate
+    con_allocator => custom_constraint_allocate
+    call register_objective(OBJECTIVE_NAME, obj_allocator)
+    call register_constraint(CONSTRAINT_NAME, con_allocator)
+
+    obj_allocator => empty_objective_allocate
+    con_allocator => empty_constraint_allocate
+    call register_objective(EMPTY_OBJECTIVE_NAME, obj_allocator)
+    call register_constraint(EMPTY_CONSTRAINT_NAME, con_allocator)
+  end subroutine ensure_registered
+
+  !> Count an error in place of stopping.
+  !! @param filename The file that raised the error.
+  !! @param line_number The line that raised the error.
+  !! @param message The error message, if any.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+  end subroutine count_error
+
+  !> Allocate an objective as a `custom_objective_t`.
+  !! @param object The objective to allocate.
+  subroutine custom_objective_allocate(object)
+    class(objective_t), allocatable, intent(inout) :: object
+    allocate(custom_objective_t::object)
+  end subroutine custom_objective_allocate
+
+  !> Allocate a constraint as a `custom_constraint_t`.
+  !! @param object The constraint to allocate.
+  subroutine custom_constraint_allocate(object)
+    class(constraint_t), allocatable, intent(inout) :: object
+    allocate(custom_constraint_t::object)
+  end subroutine custom_constraint_allocate
+
+  !> Allocate nothing, as a faulty objective allocator might.
+  !! @param object The objective, left unallocated.
+  subroutine empty_objective_allocate(object)
+    class(objective_t), allocatable, intent(inout) :: object
+  end subroutine empty_objective_allocate
+
+  !> Allocate nothing, as a faulty constraint allocator might.
+  !! @param object The constraint, left unallocated.
+  subroutine empty_constraint_allocate(object)
+    class(constraint_t), allocatable, intent(inout) :: object
+  end subroutine empty_constraint_allocate
+
+  ! ========================================================================== !
+  ! The custom objective
+
+  subroutine custom_objective_init_json(this, json, design)
+    class(custom_objective_t), intent(inout) :: this
+    type(json_file), intent(inout) :: json
+    class(design_t), intent(in) :: design
+    character(len=:), allocatable :: name
+    real(kind=rp) :: weight
+
+    call json_get_or_default(json, "name", name, "custom objective")
+    call json_get_or_default(json, "weight", weight, 1.0_rp)
+    call this%init_base(name, design%size(), weight)
+  end subroutine custom_objective_init_json
+
+  subroutine custom_objective_free(this)
+    class(custom_objective_t), intent(inout) :: this
+
+    call this%free_base()
+  end subroutine custom_objective_free
+
+  subroutine custom_objective_update_value(this, design)
+    class(custom_objective_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+  end subroutine custom_objective_update_value
+
+  subroutine custom_objective_update_sensitivity(this, design)
+    class(custom_objective_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+  end subroutine custom_objective_update_sensitivity
+
+  ! ========================================================================== !
+  ! The custom constraint
+
+  subroutine custom_constraint_init_json(this, json, design)
+    class(custom_constraint_t), intent(inout) :: this
+    type(json_file), intent(inout) :: json
+    class(design_t), intent(in) :: design
+    character(len=:), allocatable :: name
+
+    call json_get_or_default(json, "name", name, "custom constraint")
+    call this%init_base(name, design%size())
+  end subroutine custom_constraint_init_json
+
+  subroutine custom_constraint_free(this)
+    class(custom_constraint_t), intent(inout) :: this
+
+    call this%free_base()
+  end subroutine custom_constraint_free
+
+  subroutine custom_constraint_update_value(this, design)
+    class(custom_constraint_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+  end subroutine custom_constraint_update_value
+
+  subroutine custom_constraint_update_sensitivity(this, design)
+    class(custom_constraint_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+  end subroutine custom_constraint_update_sensitivity
+
+end module functional_registry

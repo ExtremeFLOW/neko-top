@@ -26,33 +26,51 @@ The system dependencies are the dependencies that are required to compile the
 Neko library and the Neko-TOP library. The system dependencies are:
 
 1. A Fortran 2008 compliant compiler
-2. CMake
-5. A C compiler
-6. A C++ compiler
-7. A MPI library
-8. A BLAS/LAPACK library
-9. Autotools
-10. PKG-Config
+2. CMake 3.21 or newer
+3. Make and Git
+4. A C compiler
+5. A C++ compiler
+6. An MPI library with the Fortran 2008 module (`mpi_f08`), and an OpenMP
+   capable Fortran compiler
+7. A BLAS/LAPACK library
+8. Autotools (`aclocal`, `autoconf` and `automake`, used to build Neko)
+9. PKG-Config
+10. rsync (used by `run.sh`)
+11. wget (used by `setup.sh` to download ParMETIS)
+12. Python 3 (used by the `prepare.sh` mesh scripts of some examples and
+    tests)
+
+`setup.sh`, `run.sh` and `mesh.sh` check for the tools in items 2, 3, 8 and 9 and
+for the MPI compiler wrappers (`MPIFC`, `MPICC` and `MPICXX`, which default to
+`mpif90` or `mpifort`, `mpicc` and `mpicxx`), and stop with a list of the
+missing ones.
 
 ### External libraries {#installation-external}
 
 The external libraries are required to be present for the compilation of
-Neko-TOP. However, these can be compiled and installed by the `setup.sh` script
-if they are not already present on the system. The external libraries are:
+Neko-TOP. However, most of these can be compiled and installed by the
+`setup.sh` script if they are not already present on the system. They are placed
+in the `external` folder of Neko-TOP unless the variable of the library, see
+\ref installation-setup, points elsewhere. The external libraries are:
 
 1. Neko
-2. JSON-Fortran (Required by Neko)
-3. GSLib (Required by Neko)
-4. Nek5000 (optional)
-5. PFUnit (optional)
-6. CUDA (optional)
+2. JSON-Fortran (Required by Neko and Neko-TOP)
+3. ParMETIS (built for Neko by `setup.sh`)
+4. HDF5 with Fortran bindings and MPI support (Neko-TOP's HDF5 output is
+   disabled if CMake does not find it; `setup.sh` handles it when `HDF5_ROOT`
+   is set, see below)
+5. GSLib (optional, used by Neko; handled when `GSLIB_DIR` is set)
+6. Nek5000 (optional, only used for meshing; handled when `NEK5000_DIR` is set)
+7. PFUnit (optional, only for the tests, handled with `-t`)
+8. CUDA or HIP (optional)
 
 ## Quick-start compilation {#installation-quick}
 
 To compile the library and all external dependencies, the user can run the
-`setup.sh` script. This script will download and compile all dependencies and
-the Neko-TOP library. The script will also compile all the advanced examples and
-run the unit tests if desired.
+`setup.sh` script. This script will download and compile the dependencies it
+handles and the Neko-TOP library. Optionally it also compiles the examples
+(`-e`) and the tests (`-t`); it does not run the tests, see
+\ref installation-options.
 
 ```sh
 git clone https://github.com/ExtremeFlow/Neko-TOP.git neko-top
@@ -60,24 +78,58 @@ cd neko-top
 ./setup.sh
 ```
 
+### Setup script options {#installation-options}
+
+`./setup.sh -h` prints the options of the script:
+
+| Option                | Description                                                                   |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `-t`, `--tests`       | Build the tests and default the build type to `Testing`. Does not run them.   |
+| `--test-neko`         | Run `make check` of Neko after it is built.                                   |
+| `-c`, `--clean`       | Remove Neko-TOP's `build/` directory before compiling.                        |
+| `--clean-neko`        | Also clean, reconfigure and rebuild Neko (implies `--clean`).                 |
+| `-q`, `--quiet`       | Suppress output.                                                              |
+| `-d`, `--device TYPE` | Device backend to build for: `CPU` (default), `CUDA` or `HIP`.                |
+| `-j`, `--jobs N`      | Number of parallel build jobs.                                                |
+| `-e`, `--examples`    | Build the examples.                                                           |
+| `--docs`              | Build the documentation.                                                      |
+
+The tests are run with `ctest --test-dir build` once Neko-TOP is built with `-t`.
+
 ### Setup script {#installation-setup}
 
 The `setup.sh` script is an automated setup of Neko-TOP along with Neko and other
 dependencies. The script relies in a number of environment variables, which can
 be used to modify the behaviour of the system and allow the user to specify
-custom install locations for the given dependencies.
+custom install locations for the given dependencies. A relative path is taken
+relative to the `external` folder of Neko-TOP.
 
-| Variable           | Description                                                          | Default                 |
-| ------------------ | -------------------------------------------------------------------- | ----------------------- |
-| `NEKO_DIR`         | Location of the Neko library.                                        | external/neko           |
-| `JSON_FORTRAN_DIR` | JSON-Fortran library, required dependency of Neko.                   | external/json-fortran   |
-| `NEK5000_DIR`      | Nek5000, primarily used for meshing and for GSLib.                   | external/Nek5000        |
-| `PFUNIT_DIR`       | Unit testing library used in Neko.                                   | -                       |
-| `CUDA_DIR`         | Location of the CUDA library folders, needed for Nvidia GPU support. | -                       |
-| `CUDA_ARCH`        | CUDA architecture for GPU builds (for example `80` for sm_80).       | Required for CUDA       |
-| `CMAKE_BUILD_TYPE` | Neko-TOP's build type: `Debug`, `Testing` or `Release`.              | Release (`-t`: Testing) |
-| `NEKO_FCFLAGS`     | Override Fortran flags `configure` builds Neko with.                 | -                       |
-| `NEKO_CFLAGS`      | Override C flags `configure` builds Neko with.                       | -                       |
+| Variable            | Description                                                              | Default                 |
+| ------------------- | ------------------------------------------------------------------------ | ----------------------- |
+| `NEKO_DIR`          | Location of the Neko library.                                            | external/neko           |
+| `JSON_FORTRAN_DIR`  | JSON-Fortran library, required dependency of Neko.                       | external/json-fortran   |
+| `HDF5_ROOT`         | Install prefix of a parallel HDF5 with Fortran bindings (`HDF5_DIR` is accepted as an older spelling). Neko is configured with HDF5 only if this is set. | -                       |
+| `GSLIB_DIR`         | GSLib, optional dependency of Neko.                                      | -                       |
+| `PARMETIS_DIR`      | ParMETIS, built for Neko if no `libparmetis.a` is found there.           | external/parmetis       |
+| `NEK5000_DIR`       | Nek5000, only used for meshing (`mesh.sh`).                              | - (`mesh.sh`: external/Nek5000) |
+| `PFUNIT_DIR`        | Unit testing library used in Neko. Defaults to `pfunit` with `-t` or `--test-neko`. | -                       |
+| `CUDA_DIR`          | Location of the CUDA library folders, needed for `-d CUDA`.              | -                       |
+| `CUDA_ARCH`         | CUDA architecture for GPU builds (for example `80` for sm_80).           | Required for CUDA       |
+| `NEKO_CUDA_ARCH`    | Complete architecture flag passed to Neko's `configure` as `CUDA_ARCH` (for example `-arch=sm_80`). Takes precedence over `CUDA_ARCH` for Neko, but `setup.sh` still requires `CUDA_ARCH` to be set. | -                       |
+| `HIP_DIR`           | Location of HIP, needed for `-d HIP`.                                    | -                       |
+| `BLAS_DIR`          | BLAS library passed to Neko's `configure`.                               | -                       |
+| `NEKO_CONFIG_FLAGS` | Additional flags passed to Neko's `configure`.                           | -                       |
+| `CMAKE_BUILD_TYPE`  | Neko-TOP's build type: `Debug`, `Testing` or `Release`.                  | Release (`-t`: Testing) |
+| `NEKO_FCFLAGS`      | Override Fortran flags `configure` builds Neko with.                     | -                       |
+| `NEKO_CFLAGS`       | Override C flags `configure` builds Neko with.                           | -                       |
+| `NEKO_HIPCC_FLAGS`  | Override the HIP compiler flags `configure` builds Neko with.            | -                       |
+| `NEKO_CUDA_CFLAGS`  | Override the CUDA flags `configure` builds Neko with.                    | -                       |
+
+`./setup.sh` stops if the device type of an existing Neko installation (the
+`backend` of its `neko.pc`) does not match the one requested with `-d`. When
+`NEKO_DIR` is a Neko source tree, that is it contains `configure.ac`, `setup.sh`
+builds and installs Neko in place, configuring it first if it has no `Makefile`
+(or with `--clean-neko`); see below for already configured trees.
 
 When Neko-TOP is configured with CMake directly rather than through `setup.sh`,
 an installation found under `NEKO_DIR` or `JSON_FORTRAN_DIR`, including their
@@ -93,13 +145,23 @@ empty build directory.
 `Testing`, on GNU); it does not turn compiler warnings into errors. Warnings
 are compiled in for `Debug` and `Testing` but are not fatal unless
 `-DCMAKE_COMPILE_WARNING_AS_ERROR=ON` (CMake 3.24 or newer) is also passed,
-e.g. via `CMAKE_VARIABLES` — see the [contributing guide](@ref contributing).
+e.g. by configuring with `cmake -B build -S . -DCMAKE_COMPILE_WARNING_AS_ERROR=ON`
+directly — see the [contributing guide](@ref contributing). Note that
+`setup.sh` only passes on the options listed above: although its `--help`
+mentions `CMAKE_VARIABLES`, the script overwrites that variable before calling
+CMake (`setup.sh`, the line `CMAKE_VARIABLES=()`), so a value set in the
+environment is ignored.
 
 `NEKO_FCFLAGS`/`NEKO_CFLAGS` only take effect while Neko is actually being
 configured. An already-configured Neko tree (an existing `$NEKO_DIR/Makefile`)
 is reused as-is with its existing flags; pass `--clean-neko` to reconfigure it
 with new ones. Note that `--clean-neko` also wipes Neko-TOP's own `build/`
 directory.
+
+By default every build step of `setup.sh` (Neko-TOP, Neko and any dependency
+it builds) runs with as many parallel jobs as the build tool chooses, which can
+exhaust the memory of a small machine. `-j N` (or `--jobs N`) limits each of
+them to `N` jobs, for example `./setup.sh -t -j 4`.
 
 These can be defined either on the command line by the user or in a
 `prepare.env` file which is loaded by the setup script if it exists in the root
@@ -140,3 +202,13 @@ NVidia guideline to how to correctly use WSL and CUDA together. Link 3 is the
 link to download instructions for CUDA toolkit and drivers to WSL. Remember to
 update NVidia graphics drivers on the windows side as well.
 
+## Installing Neko-TOP {#installation-install}
+
+Once built, Neko-TOP can be installed to a prefix with
+
+```sh
+cmake --install build --prefix <prefix>
+```
+
+A CMake project of your own can then use it with `find_package(Neko-TOP)`,
+which also provides the Neko-TOP drivers, see \subpage external_project.

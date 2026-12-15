@@ -1,10 +1,11 @@
 # Define the type of driver to use.
 # Options are:
-#   - default: Clean neko driver
-#   - user: Neko driver with user defined elements
-#   - topopt: TopOpt driver
-#   - custom: Custom driver
-set(DRIVER_TYPE "default")
+#   - neko:        Clean neko driver
+#   - neko-user:   Neko driver with user defined elements
+#   - topopt:      TopOpt driver
+#   - topopt-user: TopOpt driver with user defined elements
+#   - custom:      Custom driver
+set(DRIVER_TYPE "neko")
 
 # If example require a custom driver, define the source file here, or store it
 # as driver.f90 in the example directory.
