@@ -1,0 +1,169 @@
+# Package configuration of an installed Neko-TOP, read by
+# find_package(Neko-TOP).
+#
+# Provides:
+#   Neko-TOP::neko-top            The Neko-TOP library and its modules.
+#   Neko-TOP::driver_neko         The Neko-TOP drivers, as INTERFACE libraries
+#   Neko-TOP::driver_neko_user    carrying the source of the main program.
+#   Neko-TOP::driver_topopt       Linking one to an executable gives it its
+#   Neko-TOP::driver_topopt_user  main program. The *_user drivers use a
+#                                 module `user`, from the executable's sources.
+#   neko_top_add_executable()     A helper creating an executable with one of
+#                                 the drivers, see NekoTopAddExecutable.cmake.
+#
+# Sets:
+#   Neko-TOP_DEVICE_TYPE  The device backend Neko-TOP was built for.
+#   Neko-TOP_DRIVER_DIR   The directory of the installed driver sources.
+#
+# The dependencies are resolved as in the build of Neko-TOP: Neko and
+# JSON-Fortran through pkg-config, from the directories they were found in
+# then, and the rest with find_package. HDF5 is looked for where the build
+# found it, if that still exists, unless HDF5_ROOT is set; MPI and
+# BLAS/LAPACK are found with the caller's settings, such as
+# MPI_Fortran_COMPILER and BLA_VENDOR.
+
+@PACKAGE_INIT@
+
+if (NOT CMAKE_Fortran_COMPILER_LOADED)
+    set(Neko-TOP_FOUND FALSE)
+    string(CONCAT Neko-TOP_NOT_FOUND_MESSAGE
+        "Neko-TOP needs Fortran: enable it in project() or with "
+        "enable_language(Fortran) before find_package(Neko-TOP).")
+    return()
+endif()
+
+# Fortran module files can only be read by the compiler that wrote them.
+if (NOT CMAKE_Fortran_COMPILER_ID STREQUAL "@CMAKE_Fortran_COMPILER_ID@" OR
+    NOT CMAKE_Fortran_COMPILER_VERSION VERSION_EQUAL
+        "@CMAKE_Fortran_COMPILER_VERSION@")
+    message(WARNING
+        "Neko-TOP was built with @CMAKE_Fortran_COMPILER_ID@ "
+        "@CMAKE_Fortran_COMPILER_VERSION@, but this project uses "
+        "${CMAKE_Fortran_COMPILER_ID} ${CMAKE_Fortran_COMPILER_VERSION}. "
+        "Its Fortran module files may not be readable.")
+endif()
+
+set(Neko-TOP_DEVICE_TYPE "@DEVICE_TYPE@")
+set_and_check(Neko-TOP_DRIVER_DIR "@PACKAGE_NEKO_TOP_DRIVER_INSTALL_DIR@")
+
+# ............................................................................ #
+# Dependencies found with find_package
+
+include(CMakeFindDependencyMacro)
+
+find_dependency(MPI COMPONENTS Fortran)
+find_dependency(OpenMP COMPONENTS Fortran)
+
+if ("@BLAS_FOUND@")
+    find_dependency(BLAS)
+endif()
+if ("@LAPACK_FOUND@")
+    find_dependency(LAPACK)
+endif()
+
+if ("@HAVE_HDF5@")
+    # As in the build: the HDF5 configuration file does not provide the
+    # Fortran interface on every installation. The caller's setting is
+    # restored afterwards.
+    if (DEFINED HDF5_NO_FIND_PACKAGE_CONFIG_FILE)
+        set(_neko_top_hdf5_no_config "${HDF5_NO_FIND_PACKAGE_CONFIG_FILE}")
+    endif()
+    set(HDF5_NO_FIND_PACKAGE_CONFIG_FILE TRUE)
+
+    # Without a location of the caller's, look where the build found HDF5,
+    # if it is still there.
+    set(_neko_top_hdf5_root_set FALSE)
+    if (NOT DEFINED HDF5_ROOT AND NOT DEFINED ENV{HDF5_ROOT} AND
+        IS_DIRECTORY "@NEKO_TOP_HDF5_ROOT@")
+        set(HDF5_ROOT "@NEKO_TOP_HDF5_ROOT@")
+        set(_neko_top_hdf5_root_set TRUE)
+    endif()
+
+    find_dependency(HDF5 COMPONENTS Fortran)
+
+    if (_neko_top_hdf5_root_set)
+        unset(HDF5_ROOT)
+    endif()
+    unset(_neko_top_hdf5_root_set)
+    if (DEFINED _neko_top_hdf5_no_config)
+        set(HDF5_NO_FIND_PACKAGE_CONFIG_FILE "${_neko_top_hdf5_no_config}")
+        unset(_neko_top_hdf5_no_config)
+    else()
+        unset(HDF5_NO_FIND_PACKAGE_CONFIG_FILE)
+    endif()
+endif()
+
+if (Neko-TOP_DEVICE_TYPE STREQUAL "CUDA")
+    find_dependency(CUDAToolkit)
+elseif (Neko-TOP_DEVICE_TYPE STREQUAL "HIP")
+    # The hipblas and hipsolver packages need C.
+    if (NOT CMAKE_C_COMPILER_LOADED)
+        enable_language(C)
+    endif()
+    find_dependency(hipblas)
+    find_dependency(hipsolver)
+endif()
+
+# ............................................................................ #
+# Dependencies found with pkg-config, from the directories of the build. The
+# Neko-TOP modules were compiled against these, so no other copy will do.
+
+find_dependency(PkgConfig)
+
+# pkg_check_modules caches its result, and would keep a Neko or JSON-Fortran
+# found before: by the caller, or for a Neko-TOP installed against others.
+# The cached results are dropped, so that the recorded ones are looked up.
+foreach(_neko_top_pkg IN ITEMS neko json-fortran)
+    unset(__pkg_config_checked_${_neko_top_pkg} CACHE)
+    unset(__pkg_config_arguments_${_neko_top_pkg} CACHE)
+    unset(${_neko_top_pkg}_FOUND CACHE)
+endforeach()
+unset(_neko_top_pkg)
+
+if (DEFINED ENV{PKG_CONFIG_PATH})
+    set(_neko_top_saved_pkg_config_path "$ENV{PKG_CONFIG_PATH}")
+    set(ENV{PKG_CONFIG_PATH}
+        "@NEKO_PC_DIR@:@JSON_FORTRAN_PC_DIR@:$ENV{PKG_CONFIG_PATH}")
+else()
+    unset(_neko_top_saved_pkg_config_path)
+    set(ENV{PKG_CONFIG_PATH} "@NEKO_PC_DIR@:@JSON_FORTRAN_PC_DIR@")
+endif()
+
+pkg_check_modules(json-fortran QUIET IMPORTED_TARGET json-fortran)
+pkg_check_modules(neko QUIET IMPORTED_TARGET neko)
+if (neko_FOUND)
+    pkg_get_variable(_neko_top_neko_backend neko backend)
+endif()
+
+if (DEFINED _neko_top_saved_pkg_config_path)
+    set(ENV{PKG_CONFIG_PATH} "${_neko_top_saved_pkg_config_path}")
+    unset(_neko_top_saved_pkg_config_path)
+else()
+    unset(ENV{PKG_CONFIG_PATH})
+endif()
+
+if (NOT json-fortran_FOUND OR NOT neko_FOUND)
+    set(Neko-TOP_FOUND FALSE)
+    string(CONCAT Neko-TOP_NOT_FOUND_MESSAGE
+        "Neko or JSON-Fortran not found by pkg-config. Neko-TOP was built "
+        "against @NEKO_PC_DIR@/neko.pc and "
+        "@JSON_FORTRAN_PC_DIR@/json-fortran.pc.")
+    return()
+endif()
+
+if (NOT _neko_top_neko_backend STREQUAL Neko-TOP_DEVICE_TYPE)
+    set(Neko-TOP_FOUND FALSE)
+    string(CONCAT Neko-TOP_NOT_FOUND_MESSAGE
+        "Neko-TOP was built for the ${Neko-TOP_DEVICE_TYPE} backend, but the "
+        "Neko found is built for ${_neko_top_neko_backend}.")
+    return()
+endif()
+unset(_neko_top_neko_backend)
+
+# ............................................................................ #
+# Targets and helpers
+
+include("${CMAKE_CURRENT_LIST_DIR}/neko-top-targets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NekoTopAddExecutable.cmake")
+
+check_required_components(Neko-TOP)

@@ -37,14 +37,20 @@ module objective
   use base_functional, only: base_functional_t
   use simulation_m, only: simulation_t
   use design, only: design_t
-  use num_types, only: rp, xp
+  use num_types, only: rp, dp, xp
   use point_zone_registry, only: neko_point_zone_registry
   use json_module, only: json_file
   use time_state, only: time_state_t
+  use source_term, only: source_term_t
+  use source_term_handler, only: source_term_handler_t
+  use utils, only: neko_error
+  use logger, only: neko_log
+  use continuation_scheduler, only: nekotop_continuation
   implicit none
   private
 
   public :: objective_t, objective_factory, objective_wrapper_t
+  public :: objective_allocator, register_objective, objective_allocate
 
   !> The abstract objective type.
   !!
@@ -59,6 +65,11 @@ module objective
      !! pointer. It is one outside an unsteady adjoint run, during which
      !! `update_forcing_scale` sets it before every adjoint step.
      real(kind=rp), pointer :: forcing_scale => null()
+     !> The source terms of the adjoint equation the adjoint forcing was
+     !! added to, see `add_forcing`.
+     class(source_term_handler_t), pointer :: forcing_handler => null()
+     !> The adjoint forcing, as held by `forcing_handler`.
+     class(source_term_t), pointer :: forcing_term => null()
 
    contains
 
@@ -77,6 +88,8 @@ module objective
      !> Reset the adjoint forcing scale to one
      procedure, pass(this) :: reset_forcing_scale => &
           objective_reset_forcing_scale
+     !> Add the adjoint forcing to the adjoint equation it forces
+     procedure, pass(this) :: add_forcing => objective_add_forcing
      !> Get number of log entries for this objective
      procedure, pass(this) :: get_log_size => objective_get_log_size
      !> Get header labels for this objective's log entries
@@ -97,11 +110,14 @@ module objective
   ! Explicit interfaces
 
   !> Factory function
-  !! Allocates and initializes an objective function object
-  !! @param object The objective function object to be created
-  !! @param type The type of the objective function
-  !! @param design The design object
-  !! @param simulation The simulation object
+  !! Allocates and initialises an objective from its JSON entry. The type is
+  !! given by the entry's `type`, either built-in or registered with
+  !! `register_objective`. The objective is initialised with the simulation
+  !! when one is given and without it otherwise.
+  !! @param object The objective to be created.
+  !! @param json The JSON entry of the objective.
+  !! @param design The design.
+  !! @param simulation The simulation. [optional]
   interface objective_factory
      module subroutine objective_factory(object, json, design, simulation)
        class(objective_t), allocatable, intent(inout) :: object
@@ -110,6 +126,44 @@ module objective
        type(simulation_t), target, optional, intent(inout) :: simulation
      end subroutine objective_factory
   end interface objective_factory
+
+  !> Allocator
+  !! Allocates an objective of the type with the given name, looking first
+  !! among the built-in types and then among the registered ones.
+  !! @param object The objective to be allocated.
+  !! @param type_name The name of the type to allocate.
+  interface objective_allocator
+     module subroutine objective_allocator(object, type_name)
+       class(objective_t), allocatable, intent(inout) :: object
+       character(len=*), intent(in) :: type_name
+     end subroutine objective_allocator
+  end interface objective_allocator
+
+  ! -------------------------------------------------------------------------- !
+  ! Machinery for injecting user-defined types
+
+  !> Interface for an objective allocator.
+  !! Implemented in user code, it should allocate `object` to the custom
+  !! objective type.
+  !! @param object The objective to be allocated.
+  abstract interface
+     subroutine objective_allocate(object)
+       import objective_t
+       class(objective_t), allocatable, intent(inout) :: object
+     end subroutine objective_allocate
+  end interface
+
+  !> Register a custom objective type.
+  !! Called in user code, before the problem is initialised, to make a
+  !! custom objective available to the case file under a type name.
+  !! @param type_name The name of the type, as given in the case file.
+  !! @param allocator The allocator for the custom type.
+  interface register_objective
+     module subroutine register_objective(type_name, allocator)
+       character(len=*), intent(in) :: type_name
+       procedure(objective_allocate), pointer, intent(in) :: allocator
+     end subroutine register_objective
+  end interface register_objective
 
 contains
 
@@ -131,8 +185,8 @@ contains
     integer, intent(in) :: design_size
     real(kind=rp), intent(in) :: weight
     character(len=*), intent(in), optional :: mask_name
-    real(kind=rp), intent(in), optional :: start_time
-    real(kind=rp), intent(in), optional :: end_time
+    real(kind=dp), intent(in), optional :: start_time
+    real(kind=dp), intent(in), optional :: end_time
 
     call this%free_base()
 
@@ -154,13 +208,13 @@ contains
     if (present(start_time)) then
        this%start_time = start_time
     else
-       this%start_time = 0.0_rp
+       this%start_time = 0.0_dp
     end if
 
     if (present(end_time)) then
        this%end_time = end_time
     else
-       this%end_time = huge(0.0_rp)
+       this%end_time = huge(0.0_dp)
     end if
 
   end subroutine objective_init_base
@@ -169,15 +223,25 @@ contains
   subroutine objective_free_base(this)
     class(objective_t), target, intent(inout) :: this
 
+    ! Nothing may keep a pointer into a freed objective: neither the adjoint
+    ! to the weight and the forcing scale, through the adjoint forcing, nor
+    ! the continuation scheduler to the weight, deregistered below.
+    if (associated(this%forcing_handler)) then
+       call this%forcing_handler%remove_source_term(this%forcing_term)
+    end if
+    nullify(this%forcing_handler)
+    nullify(this%forcing_term)
+
     if (allocated(this%name)) deallocate(this%name)
+    call nekotop_continuation%deregister(this%weight)
     this%weight = 1.0_rp
     if (associated(this%forcing_scale)) deallocate(this%forcing_scale)
 
     this%value = 0.0_rp
-    this%value_weight = 0.0_rp
-    this%sensitivity_weight = 0.0_rp
-    this%start_time = 0.0_rp
-    this%end_time = huge(0.0_rp)
+    this%value_weight = 0.0_xp
+    this%sensitivity_weight = 0.0_xp
+    this%start_time = 0.0_dp
+    this%end_time = huge(0.0_dp)
     call this%sensitivity%free()
 
     this%has_mask = .false.
@@ -244,10 +308,12 @@ contains
 
   !> Get the time window to give the adjoint forcing source term.
   !!
-  !! A source term compares its window with the adjoint clock, which on the
-  !! unsteady path runs one step behind the primal state the forcing
-  !! consumes. There `update_forcing_scale` gates the forcing instead, and
-  !! the source term gets an open window.
+  !! A source term compares its window with the adjoint clock, not with the
+  !! time of the primal state the forcing consumes, so it always gets an
+  !! open window. On the unsteady path `update_forcing_scale` gates the
+  !! forcing by the objective's window instead. A steady problem evaluates
+  !! its objectives once, on the converged field, and ignores the window, so
+  !! a steady problem with one says so in the log.
   !! @param this The objective.
   !! @param simulation The simulation.
   !! @param start_time Start of the source term's window.
@@ -259,12 +325,15 @@ contains
     real(kind=rp), intent(out) :: start_time
     real(kind=rp), intent(out) :: end_time
 
-    if (simulation%unsteady) then
-       start_time = 0.0_rp
-       end_time = huge(0.0_rp)
-    else
-       start_time = real(this%start_time, kind=rp)
-       end_time = real(this%end_time, kind=rp)
+    start_time = 0.0_rp
+    end_time = huge(0.0_rp)
+
+    ! The objective's window is the open default unless the case set one
+    if (.not. simulation%unsteady .and. &
+         (this%start_time .gt. 0.0_dp .or. this%end_time .lt. huge(0.0_dp)) &
+         ) then
+       call neko_log%message("Note: objective '" // this%get_name() // &
+            "' has a time window, which a steady problem ignores.")
     end if
   end subroutine objective_get_forcing_window
 
@@ -302,6 +371,34 @@ contains
 
     this%forcing_scale = 1.0_rp
   end subroutine objective_reset_forcing_scale
+
+  !> Add the adjoint forcing of the objective to the source terms of the
+  !! adjoint equation it forces. These hold a copy of the forcing, which
+  !! `free_base` removes again, so that re-initialising the objective leaves
+  !! one forcing rather than adding a second. An objective adds one forcing,
+  !! and adding a second is an error.
+  !! @param this The objective.
+  !! @param handler The source terms of the adjoint equation. Must stay
+  !! valid until the objective is freed.
+  !! @param forcing The adjoint forcing.
+  subroutine objective_add_forcing(this, handler, forcing)
+    class(objective_t), intent(inout) :: this
+    class(source_term_handler_t), target, intent(inout) :: handler
+    class(source_term_t), intent(in) :: forcing
+    integer :: n
+
+    if (associated(this%forcing_term)) then
+       call neko_error("Objective " // this%get_name() // &
+            " adds a second adjoint forcing")
+    end if
+
+    call handler%add_source_term(forcing)
+
+    ! The handler appends the copy.
+    n = size(handler%source_terms)
+    this%forcing_handler => handler
+    this%forcing_term => handler%source_terms(n)%source_term
+  end subroutine objective_add_forcing
 
 end module objective
 

@@ -46,7 +46,7 @@ module brinkman_dissipation_objective
   use adjoint_brinkman_dissipation_source_term, only: &
        adjoint_brinkman_dissipation_source_term_t
   use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
-  use num_types, only: rp
+  use num_types, only: rp, dp
   use field, only: field_t
   use scratch_registry, only: neko_scratch_registry, scratch_registry_t
   use neko_config, only: NEKO_BCKND_DEVICE
@@ -141,10 +141,8 @@ contains
     character(len=:), allocatable :: name
     real(kind=rp) :: weight
     logical :: dealias_sensitivity, dealias_forcing, dealias_fallback
-    real(kind=rp) :: start_time, end_time
+    real(kind=dp) :: start_time, end_time
 
-    call nekotop_continuation%json_get_or_register(json, 'weight', &
-         this%weight, weight, 1.0_rp)
     call json_get_or_default(json, "mask_name", mask_name, "")
     call json_get_or_default(json, "name", name, "Brinkman dissipation")
     call json_get(simulation%neko_case%params, 'case.numerics.dealias', &
@@ -153,8 +151,8 @@ contains
          dealias_sensitivity, dealias_fallback)
     call json_get_or_default(json, "dealias_forcing", &
          dealias_forcing, dealias_fallback)
-    call json_get_or_default(json, "start_time", start_time, 0.0_rp)
-    call json_get_or_default(json, "end_time", end_time, huge(0.0_rp))
+    call json_get_or_default(json, "start_time", start_time, 0.0_dp)
+    call json_get_or_default(json, "end_time", end_time, huge(0.0_dp))
 
     ! The two keys select one quadrature. Set differently, the sensitivity
     ! is not the gradient of any value this objective could report.
@@ -163,8 +161,14 @@ contains
             "dealias_forcing must be equal")
     end if
 
-    call this%init_from_attributes(design, simulation, weight, name, &
+    call this%init_from_attributes(design, simulation, 1.0_rp, name, &
          mask_name, dealias_forcing, start_time, end_time)
+
+    ! The weight is registered last, as init_from_attributes frees the
+    ! objective and freeing deregisters the weight.
+    call nekotop_continuation%json_get_or_register(json, 'weight', &
+         this%weight, weight, 1.0_rp)
+    this%weight = weight
   end subroutine brinkman_dissipation_init_json_sim
 
   !> The actual constructor.
@@ -187,8 +191,8 @@ contains
     character(len=*), intent(in) :: name
     character(len=*), intent(in) :: mask_name
     logical, intent(in) :: dealias
-    real(kind=rp), intent(in) :: start_time
-    real(kind=rp), intent(in) :: end_time
+    real(kind=dp), intent(in) :: start_time
+    real(kind=dp), intent(in) :: end_time
 
     type(adjoint_brinkman_dissipation_source_term_t) :: brinkman_dissipation
     real(kind=rp) :: forcing_start, forcing_end
@@ -261,7 +265,7 @@ contains
     ! append adjoint forcing term based on objective function
     select type (f => simulation%adjoint_fluid)
     type is (adjoint_fluid_pnpn_t)
-       call f%source_term%add_source_term(brinkman_dissipation)
+       call this%add_forcing(f%source_term, brinkman_dissipation)
     end select
 
   end subroutine brinkman_dissipation_init_attributes

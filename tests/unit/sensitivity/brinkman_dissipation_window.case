@@ -7,10 +7,7 @@
         "output_boundary": true,
         "time": {
             "end_time": 0.1,
-            "variable_timestep": true,
-            "target_cfl": 0.1,
-            "timestep": 8.0e-3,
-            "max_timestep": 8.0e-3
+            "timestep": 5.0e-3
         },
         "numerics": {
             "time_order": 3,
@@ -32,9 +29,10 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 0.1,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
-                "value": [ 1.0e-6, 0.0, 0.0 ]
+                "value": [ 0.0, 0.0, 0.0 ]
             },
             "velocity_solver": {
                 "type": "cg",
@@ -87,6 +85,7 @@
         ]
     },
     "optimization": {
+        "fd_test_tolerance": 1.0e-2,
         "domain": {
             "type": "point_zone",
             "zone_name": "optimization_domain"
@@ -127,8 +126,9 @@
         },
         "objectives": [
             {
-                "type": "viscous_dissipation",
-                "weight": 1.0
+                "type": "brinkman_dissipation",
+                "weight": 1.0,
+                "start_time": 1.0
             }
         ]
     }

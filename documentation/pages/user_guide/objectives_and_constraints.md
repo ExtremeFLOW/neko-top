@@ -41,7 +41,10 @@ and constraints
 
 1. [Volume constraint](@ref constraint_volume)
 
-have currently been implemented in `neko-top`·
+have currently been implemented in `neko-top`.
+Objectives and constraints of your own can be added to this list without
+changing `neko-top`, see
+[Custom objectives and constraints](@ref objectives_custom).
 
 ## Objectives {#objectives}
 
@@ -66,6 +69,10 @@ the length of the run, so **a windowed objective does not change when the run
 is made longer**: an objective windowed to \f$[2.5, 6.0]\f$ reports the same
 value whether the simulation stops at \f$t = 6\f$ or continues to \f$t = 20\f$.
 
+The sample after the \f$n\f$-th timestep is taken at \f$t_0 + n \Delta t\f$,
+counted from the time \f$t_0\f$ the run starts from, rather than at a time
+summed step by step, whose round-off grows with the length of the run.
+
 A window that never overlaps the simulated interval accumulates nothing. The
 objective then reports zero and a warning is written to the log.
 
@@ -80,17 +87,15 @@ objective are larger by the same factor.
 
 The window only applies to unsteady problems. A steady problem evaluates its
 objectives once, on the converged field, so `start_time` and `end_time` have no
-effect there.
+effect there, and a note in the log says so when either is set.
 
 The two paths agree wherever they are asking the same question. Once a problem
 has reached a steady state, an unsteady objective averaged over a window inside
 the converged part of the run reports what the steady path reports for the same
 problem: the field no longer changes, so its average over the window is its
-converged value. `tests/unit/objectives/steady_unsteady_converged` is exactly
-this check, and it holds to the iterative solvers' own round-off. Note that
-`steady_simcomp` freezes the fluid on convergence but not the scalar, so set
-`scalar_coupled` when a scalar objective is involved, or the objective may be
-evaluated on a scalar that has not settled.
+converged value. The `steady` simulation component, which drives a steady
+problem to convergence and freezes the fluid there, belongs to the steady path
+alone: an unsteady problem that declares it stops with an error at setup.
 
 They also agree trivially at the end of any run, converged or not: an unsteady
 objective windowed to the final timestep alone reports exactly what the steady
@@ -116,6 +121,7 @@ For example,
 ```json
 {
     "type": "scalar_mixing",
+    "phi_ref": 0.5,
     "weight": 1.0,
     "start_time": 2.5,
     "end_time": 6.0
@@ -128,6 +134,16 @@ accumulates the scalar-mixing objective only over the interval
 For the underlying adjoint formulation and how objective functions generate
 adjoint forcing terms, please refer to
 [Adjoint sensitivity analysis](@ref adjoint).
+
+### Weights {#objectives_weight}
+
+The `weight` of every objective is either a real number or an array of real
+numbers. An array registers the weight for continuation: the first entry is
+the initial value and the weight steps through the entries, with an optional
+`weight_iterations` key giving the number of iterations spent on each value
+(by default `optimization.solver.continuation_iterations`, which itself
+defaults to 1).
+See [Continuation](@ref continuation).
 
 ### Viscous dissipation {#objective_dissipation}
 
@@ -147,13 +163,13 @@ The objective can be selected by prescribing `"type": "viscous_dissipation"`
 and has the following input parameters:
 
 
-| Name | Description  | Admissible values | Default value |
-|------|--------------|-------------------|---------------|
-| `weight`| The weight used in the objective. | Real | `1.0` |
-| `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String | `""`|
-| `name`| The name that will appear in `objective_data.csv` | String | `Dissipation`|
-| `start_time` | Start of the active time window for unsteady accumulation. | Real | `0.0` |
-| `end_time` | End of the active time window for unsteady accumulation. | Real | `+\infty` |
+| Name         | Description                                                      | Admissible values | Default value |
+| ------------ | ---------------------------------------------------------------- | ----------------- | ------------- |
+| `weight`     | The weight used in the objective, see [Weights](@ref objectives_weight). | Real or real array | `1.0`         |
+| `mask_name`  | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String            | `""`          |
+| `name`       | The name that will appear in `optimization_data.csv`                | String            | `Viscous dissipation` |
+| `start_time` | Start of the active time window for unsteady accumulation.       | Real              | `0.0`         |
+| `end_time`   | End of the active time window for unsteady accumulation.         | Real              | `+\infty`     |
 
 ### Brinkman dissipation {#objective_velocity_penalty}
 In the works of [A. Gersborg-Hansen et al. (2005)](https://link.springer.com/article/10.1007/s00158-004-0508-7)
@@ -193,15 +209,15 @@ and has the following input parameters:
 based on lubrication theory written by Gersborg-Hansen et al.
 
 
-| Name | Description  | Admissible values | Default value |
-|------|--------------|-------------------|---------------|
-| `weight`| The weight used in the objective. | Real | `1.0` |
-| `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String | `""`|
-| `name`| The name that will appear in `objective_data.csv` | String | `Out of plane stresses`|
-| `dealias_forcing`| If the objective is integrated on the over-integration (Gauss-Legendre) points rather than the GLL points. Must equal `dealias_sensitivity`. See [Adjoint over-integration](@ref configuration-adjoint-dealias) | logical | `case.numerics.dealias`|
-| `dealias_sensitivity`| Must equal `dealias_forcing`. See [Adjoint over-integration](@ref configuration-adjoint-dealias) | logical | `case.numerics.dealias`|
-| `start_time` | Start of the active time window for unsteady accumulation. | Real | `0.0` |
-| `end_time` | End of the active time window for unsteady accumulation. | Real | `+\infty` |
+| Name                  | Description                                                                                                                                                                                                     | Admissible values | Default value           |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----------------------- |
+| `weight`              | The weight used in the objective, see [Weights](@ref objectives_weight).                                                                                                                                         | Real or real array | `1.0`                   |
+| `mask_name`           | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$.                                                                                                                                                | String            | `""`                    |
+| `name`                | The name that will appear in `optimization_data.csv`                                                                                                                                                               | String            | `Brinkman dissipation` |
+| `dealias_forcing`     | If the objective is integrated on the over-integration (Gauss-Legendre) points rather than the GLL points. Must equal `dealias_sensitivity`. See [Adjoint over-integration](@ref configuration-adjoint-dealias) | logical           | `case.numerics.dealias` |
+| `dealias_sensitivity` | Must equal `dealias_forcing`. See [Adjoint over-integration](@ref configuration-adjoint-dealias)                                                                                                                | logical           | `case.numerics.dealias` |
+| `start_time`          | Start of the active time window for unsteady accumulation.                                                                                                                                                      | Real              | `0.0`                   |
+| `end_time`            | End of the active time window for unsteady accumulation.                                                                                                                                                        | Real              | `+\infty`               |
 
 `dealias_forcing` and `dealias_sensitivity` select a single quadrature for
 the objective's value, its adjoint forcing and its sensitivity. The
@@ -231,14 +247,15 @@ The objective can be selected by prescribing `"type": "scalar_mixing"`
 and has the following input parameters:
 
 
-| Name | Description  | Admissible values | Default value |
-|------|--------------|-------------------|---------------|
-| `weight`| The weight used in the objective. | Real | `1.0` |
-| `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String | `""`|
-| `target_concentration` | \f$\phi_\text{ref}\f$ in the above equation. | Real | `0.5`|
-| `name`| The name that will appear in `objective_data.csv` | String | `Scalar Mixing`|
-| `start_time` | Start of the active time window for unsteady accumulation. | Real | `0.0` |
-| `end_time` | End of the active time window for unsteady accumulation. | Real | `+\infty` |
+| Name         | Description                                                      | Admissible values | Default value   |
+| ------------ | ---------------------------------------------------------------- | ----------------- | --------------- |
+| `weight`     | The weight used in the objective, see [Weights](@ref objectives_weight). | Real or real array | `1.0`           |
+| `mask_name`  | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String            | `""`            |
+| `phi_ref`    | \f$\phi_\text{ref}\f$ in the above equation.                     | Real              | -               |
+| `scalar_name` | The name of the passive scalar the objective acts on.            | String            | `s`             |
+| `name`       | The name that will appear in `optimization_data.csv`                | String            | `Scalar Mixing` |
+| `start_time` | Start of the active time window for unsteady accumulation.       | Real              | `0.0`           |
+| `end_time`   | End of the active time window for unsteady accumulation.         | Real              | `+\infty`       |
 
 ## Constraints {#constraints}
 
@@ -266,10 +283,91 @@ The constraint can be selected by prescribing `"type": "volume"`
 and has the following input parameters:
 
 
-| Name | Description  | Admissible values | Default value |
-|------|--------------|-------------------|---------------|
-| `limit` | \f$ \mathcal{C}_\text{min} \f$ or \f$ \mathcal{C}_\text{max} \f$  in the above equation | Real | - |
-| `is_max` | Indicate whether a minimum or maximum volume constraint should be applied. | `.true.` or `.false.` | `.false.` |
-| `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String | `""`|
-| `name`| The name that will appear in `objective_data.csv` | String | `Volume constraint`|
-| `mapping`| A potential to, for instance, compute the volume based on a filtered design. For more information please refer to @ref mixer_mapping| Json | `""`|
+| Name        | Description                                                                                                                          | Admissible values     | Default value       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------- | ------------------- |
+| `limit`     | \f$ \mathcal{C}_\text{min} \f$ or \f$ \mathcal{C}_\text{max} \f$  in the above equation                                              | Real                  | -                   |
+| `is_max`    | Indicate whether a minimum or maximum volume constraint should be applied.                                                           | `true` or `false`     | `false`             |
+| `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$.                                                                     | String                | `""`                |
+| `name`      | The name that will appear in `optimization_data.csv`                                                                                    | String                | `Volume constraint` |
+| `mapping`   | A potential to, for instance, compute the volume based on a filtered design. For more information please refer to @ref mixer_mapping | Json                  | `""`                |
+
+## Custom objectives and constraints {#objectives_custom}
+
+An objective or constraint of your own is listed in the case file like a
+built-in one, under a `type` name of your choosing, once its type has been
+registered with `neko-top`. This follows the way Neko injects user-defined
+source terms and simulation components.
+
+### Writing the type
+
+A custom objective extends `objective_t` from the `objective` module, and a
+custom constraint extends `constraint_t` from the `constraint` module. Both
+types must implement `free`, `update_value` and `update_sensitivity`, and a
+constructor taking the JSON entry of the case file:
+
+- `init_json(this, json, design)` when the problem is set up without a
+  simulation, as in the [1D beam example](@ref beam);
+- `init_json_sim(this, json, design, simulation)` when it is set up with one,
+  as by the `topopt` drivers.
+
+The factory calls the first when the problem was given no simulation and the
+second otherwise. The constructor reads its parameters from `json`, which
+holds the entry of this objective or constraint alone, and calls `init_base`.
+
+Alongside the type, write an allocator, a subroutine with the interface
+`objective_allocate` or `constraint_allocate` that allocates its argument to
+the custom type. For the stress constraint of the 1D beam example:
+
+```fortran
+subroutine stress_con_allocate(object)
+  class(constraint_t), allocatable, intent(inout) :: object
+  allocate(stress_con::object)
+end subroutine stress_con_allocate
+```
+
+### Registering the type
+
+The allocator is registered under the type name used in the case file with
+`register_objective` or `register_constraint`:
+
+```fortran
+use constraint, only: constraint_allocate, register_constraint
+
+procedure(constraint_allocate), pointer :: allocator
+
+allocator => stress_con_allocate
+call register_constraint("beam_stress", allocator)
+```
+
+The problem creates its objectives and constraints when it is initialised, so
+the registration must come before `problem_t%init`. Where to put it depends
+on the driver:
+
+- In a driver of your own (`DRIVER_TYPE` `"custom"`, see
+  [Advanced example setups](@ref examples-advanced)), call the registration
+  before `problem_t%init`, as the [1D beam](@ref beam) and [MMA](@ref mma)
+  examples do.
+- With the `"topopt-user"` driver, call it from `user_setup` in your `user`
+  module. The driver calls `user_setup` before it initialises the problem.
+
+The `<module>_register_types` routines that Neko's `makeneko` calls are not
+called by the `neko-top` drivers.
+
+A type name must differ from the names of the built-in types and from every
+name registered before it, otherwise the registration stops with an error.
+An unknown `type` in the case file stops with an error listing the built-in
+and the registered types, and an allocator that leaves its argument
+unallocated stops with an error naming the type.
+
+Once registered, the type is used like a built-in one:
+
+```json
+"constraints": [
+    {
+        "type": "beam_stress",
+        "name": "stress_con_1",
+        "global_index": 1,
+        "sigma_max": 250e6
+    }
+]
+```

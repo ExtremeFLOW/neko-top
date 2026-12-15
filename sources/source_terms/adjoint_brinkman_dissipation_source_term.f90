@@ -76,8 +76,9 @@ module adjoint_brinkman_dissipation_source_term
      type(field_t), pointer :: w => null()
      !> \f$\chi\f$ the Brinkman amplitude
      type(field_t), pointer :: chi => null()
-     !> a scale for this term
-     real(kind=rp) :: K
+     !> a scale for this term, the weight of the objective. Pointed to, so
+     !! that continuation updates of the weight reach the forcing.
+     real(kind=rp), pointer :: K => null()
      !> Scale of the forcing, owned by the objective. Zero switches the
      !! forcing off.
      real(kind=rp), pointer :: scale => null()
@@ -103,7 +104,7 @@ module adjoint_brinkman_dissipation_source_term
      integer :: gdim
 
    contains
-     !> The common constructor using a JSON object.
+     !> The constructor from JSON, which stops with an error.
      procedure, pass(this) :: init => &
           adjoint_brinkman_dissipation_source_term_init_from_json
      !> The constructor from type components.
@@ -125,7 +126,8 @@ contains
     allocate(adjoint_brinkman_dissipation_source_term_t::obj)
   end subroutine adjoint_brinkman_dissipation_source_term_allocate
 
-  !> The common constructor using a JSON object.
+  !> The constructor from JSON, which stops with an error: the term is only
+  !! built by the brinkman_dissipation objective, from components.
   !! @param this The source term.
   !! @param json The JSON object for the source.
   !! @param fields A list of fields for adding the source values.
@@ -138,13 +140,10 @@ contains
     type(field_list_t), intent(in), target :: fields
     type(coef_t), intent(in), target :: coef
     character(len=*), intent(in) :: variable_name
-    ! real(kind=rp), allocatable :: values(:)
-    ! real(kind=rp) :: start_time, end_time
 
-
-    ! we shouldn't be initializing this from JSON
-    ! maybe throw an error?
-
+    call neko_error("The adjoint_brinkman_dissipation source term can " // &
+         "only be built by the brinkman_dissipation objective, not from " // &
+         "JSON.")
 
   end subroutine adjoint_brinkman_dissipation_source_term_init_from_json
 
@@ -152,7 +151,8 @@ contains
   !! @param this The source term.
   !! @param f_x, f_y, f_z the RHS of the adjoint
   !! @param design the design
-  !! @param K a scale
+  !! @param K a scale, the weight of the objective. Must stay valid while
+  !! the term is computed.
   !! @param u, v, w the velocity fields of the primal
   !! @param mask the mask for the source term
   !! @param if_mask whether to use the mask
@@ -172,7 +172,7 @@ contains
     class(adjoint_brinkman_dissipation_source_term_t), intent(inout) :: this
     type(field_t), pointer, intent(in) :: f_x, f_y, f_z
     class(design_t), intent(in), target :: design
-    real(kind=rp), intent(in) :: K
+    real(kind=rp), intent(in), target :: K
     type(field_t), intent(in), target :: u, v, w
     class(point_zone_t), intent(in), pointer :: mask
     logical, intent(in) :: if_mask
@@ -221,7 +221,7 @@ contains
        call neko_error('Unknown design type')
     end select
 
-    this%K = K
+    this%K => K
     this%scale => scale
     this%if_mask = if_mask
     if (this%if_mask) then
@@ -244,6 +244,7 @@ contains
     nullify(this%GLL_to_GL)
     nullify(this%mask)
     nullify(this%scratch_GL)
+    nullify(this%K)
     nullify(this%scale)
 
   end subroutine adjoint_brinkman_dissipation_source_term_free
@@ -350,6 +351,8 @@ contains
     end if
 
     call neko_scratch_registry%relinquish_field(temp_indices)
+
+    nullify(fu, fv, fw, work, accumulate, fld_GL, chi_GL)
 
   end subroutine adjoint_brinkman_dissipation_source_term_compute
 

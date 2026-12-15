@@ -1,6 +1,6 @@
 !> @file adjoint_scalar_scheme.f90
 !! @copyright
-!! Copyright (c) 2025, The Neko-TOP Authors
+!! Copyright (c) 2025-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -147,6 +147,8 @@ module adjoint_scalar_scheme
           user_material_properties => null()
      !> Freeze the scheme, i.e. do nothing in step()
      logical :: freeze = .false.
+     !> Whether to stop the run when a solve does not converge.
+     logical :: strict_convergence = .false.
    contains
      !> Constructor for the base type.
      procedure, pass(this) :: scheme_init => adjoint_scalar_scheme_init
@@ -315,11 +317,15 @@ contains
          'solver.projection_hold_steps', &
          this%projection_activ_step, 5)
 
+    ! Strict convergence for the adjoint scalar solver
+    params_selected => json_key_fallback(params_adjoint, params_primal, &
+         'strict_convergence')
+    call json_get_or_default(params_selected, 'strict_convergence', &
+         this%strict_convergence, .false.)
 
-    write(log_buf, '(A, A)') 'Type       : ', trim(scheme)
-    call neko_log%message(log_buf)
-    write(log_buf, '(A, A)') 'Name       : ', trim(this%name)
-    call neko_log%message(log_buf)
+
+    call neko_log%message('Type       : ' // trim(scheme))
+    call neko_log%message('Name       : ' // trim(this%name))
     call neko_log%message('Ksp adjoint scalar : ('// trim(solver_type) // &
          ', ' // trim(solver_precon) // ')')
     write(log_buf, '(A,ES13.6)') ' `-abs tol :', solver_abstol
@@ -390,7 +396,7 @@ contains
          solver_precon, precon_params)
 
     call neko_log%end_section()
-
+    nullify(params_selected)
   end subroutine adjoint_scalar_scheme_init
 
   !> Register this scalar scheme with the checkpoint.
@@ -570,6 +576,8 @@ contains
             DEVICE_TO_HOST, sync=.false.)
     end if
 
+    nullify(nut, lambda_factor)
+
   end subroutine adjoint_scalar_scheme_update_material_properties
 
   !> Set lamdba and cp.
@@ -658,6 +666,8 @@ contains
        call device_memcpy(this%cp%x, this%cp%x_d, this%cp%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(dummy_mp_ptr)
   end subroutine adjoint_scalar_scheme_set_material_properties
 
 end module adjoint_scalar_scheme
