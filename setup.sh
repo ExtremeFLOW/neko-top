@@ -6,11 +6,18 @@ function help() {
     echo -e "Usage: $0 [options]"
     echo -e "Options:"
     echo -e "\t-h, --help        Show this help message and exit"
-    echo -e "\t-t, --tests       Run the tests after the installation"
+    echo -e "\t-t, --tests       Build with tests enabled and default the build"
+    echo -e "\t                  type to Testing; it does not itself run the"
+    echo -e "\t                  suite (see 'ctest --test-dir build')"
     echo -e "\t    --test-neko   Run the Neko tests after the installation"
     echo -e "\t-c, --clean       Clean the build directory before compiling"
+    echo -e "\t    --clean-neko  Also clean, reconfigure and rebuild Neko"
+    echo -e "\t                  (implies --clean)"
     echo -e "\t-q, --quiet       Suppress output"
-    echo -e "\t-d, --device      Device type to compile for (off, CUDA, HIP)"
+    echo -e "\t-d, --device      Device type to compile for: CPU (default),"
+    echo -e "\t                  CUDA or HIP"
+    echo -e "\t-j, --jobs N      Number of parallel build jobs (default: no"
+    echo -e "\t                  limit)"
     echo -e "\t-e, --examples    Build the examples"
     echo -e "\t    --docs        Build the documentation"
     echo -e ""
@@ -29,6 +36,10 @@ function help() {
     echo -e "\tBLAS_DIR          The directory where BLAS is installed"
     echo -e "\tCMAKE_VARIABLES   Additional variables to pass to CMake"
     echo -e "\tNEKO_CONFIG_FLAGS Additional features to pass to neko configure"
+    echo -e "\tCMAKE_BUILD_TYPE  Neko-TOP build type: Debug, Testing or"
+    echo -e "\t                  Release (default Release, Testing with -t)"
+    echo -e "\tNEKO_FCFLAGS      Override Fortran flags for Neko's own configure"
+    echo -e "\tNEKO_CFLAGS       Override C flags for Neko's own configure"
 }
 
 # ============================================================================ #
@@ -44,11 +55,13 @@ export EXTERNAL_DIR="$MAIN_DIR/external"
 # Assign default values to the options
 DEVICE_TYPE="CPU"
 CLEAN=false
-CLEAN_NEKO=false
 QUIET=false
 TEST=OFF
 DOCS=OFF
 EXAMPLES=OFF
+BUILD_JOBS=""
+
+NEKO_CLEAN=false
 NEKO_TEST=OFF
 
 # Load the environment files.
@@ -56,8 +69,8 @@ source $MAIN_DIR/config/dependency-versions.env
 [ -f $MAIN_DIR/prepare.env ] && source $MAIN_DIR/prepare.env
 
 # List possible options
-OPTIONS=help,tests,clean,clean-neko,test-neko,quiet,device:,docs,examples
-OPT=h,t,c,q,d:,e
+OPTIONS=help,tests,clean,clean-neko,test-neko,quiet,device:,docs,examples,jobs:
+OPT=h,t,c,q,d:,e,j:
 
 # Parse the inputs for options
 PARSED=$(getopt --options=$OPT --longoptions=$OPTIONS --name "$0" -- "$@")
@@ -72,10 +85,11 @@ while true; do
     "-q" | "--quiet") QUIET=true && shift ;;          # Suppress output
     "-d" | "--device") DEVICE_TYPE="$2" && shift 2 ;; # Device type
     "-e" | "--examples") EXAMPLES="ON" && shift ;;    # Build the examples
+    "-j" | "--jobs") BUILD_JOBS="$2" && shift 2 ;;    # Number of build jobs
 
     # Purely long settings
     "--docs") DOCS="ON" && shift ;;             # Build the documentation
-    "--clean-neko") CLEAN_NEKO=true && shift ;; # Clean Neko
+    "--clean-neko") NEKO_CLEAN=true && shift ;; # Clean Neko
     "--test-neko") NEKO_TEST="true" && shift ;; # Test Neko
 
     # End of options
@@ -84,14 +98,19 @@ while true; do
 done
 
 # Set Dependent Variables
-[ "$CLEAN_NEKO" == true ] && CLEAN=true
+[ "$NEKO_CLEAN" == true ] && CLEAN=true
 
-export TEST CLEAN CLEAN_NEKO QUIET DEVICE_TYPE NEKO_TEST
+export TEST CLEAN NEKO_CLEAN QUIET DEVICE_TYPE NEKO_TEST BUILD_JOBS
 
 # Check for valid settings
 
-if [[ "$TEST" == "ON" || "$NEKO_TEST" == "true" ]] && [ -z "$PFUNIT_DIR" ]; then
-    export PFUNIT_DIR="$EXTERNAL_DIR/pfunit"
+if [[ -n "$BUILD_JOBS" && ! "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo >&2 "Invalid number of jobs: $BUILD_JOBS"
+    exit 1
+fi
+
+if [[ "$TEST" == "ON" || "$NEKO_TEST" == "true" ]]; then
+    export PFUNIT_DIR=${PFUNIT_DIR:-"pfunit"}
 fi
 
 # ============================================================================ #
@@ -125,11 +144,11 @@ fi
 printf "=%.0s" {1..80} && printf "\n"
 printf "Setting up external dependencies\n"
 
-check_system_dependencies           # Check for system dependencies.
-find_json_fortran $JSON_FORTRAN_DIR # Re-defines the JSON_FORTRAN_DIR variable.
-find_hdf5 $HDF5_DIR                 # Re-defines the HDF5_DIR variable.
-find_neko $NEKO_DIR                 # Re-defines the NEKO_DIR variable.
-find_pfunit $PFUNIT_DIR             # Re-defines the PFUNIT_DIR variable.
+check_system_dependencies          # Check for system dependencies.
+find_json_fortran                  # Re-defines the JSON_FORTRAN_DIR variable.
+find_hdf5                          # Re-defines the HDF5_DIR variable.
+find_neko --build                  # Re-defines the NEKO_DIR variable.
+[ "$TEST" == "ON" ] && find_pfunit # Re-defines the PFUNIT_DIR variable.
 
 # Done setting up external dependencies
 # ============================================================================ #
@@ -141,23 +160,24 @@ printf "Compiling the example codes and Neko-TOP\n"
 # Clean the build directory if the clean flag is set
 [ "$CLEAN" == true ] && rm -fr $MAIN_DIR/build
 
-# If CMAKE_VARIABLES is a string, convert it to an array
-if [ -n "$CMAKE_VARIABLES" ]; then
-    CMAKE_VARIABLES=($CMAKE_VARIABLES)
-else
-    CMAKE_VARIABLES=()
-fi
-
 # Enable desired features
+CMAKE_VARIABLES=()
 CMAKE_VARIABLES+=("-DBUILD_DOCS=$DOCS")
 CMAKE_VARIABLES+=("-DBUILD_TESTING=$TEST")
 CMAKE_VARIABLES+=("-DBUILD_EXAMPLES=$EXAMPLES")
+
+# Enable conditional cmake settings
+if [ -n "$CMAKE_BUILD_TYPE" ]; then
+    CMAKE_VARIABLES+=("-DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE")
+elif [ "$TEST" == "ON" ]; then
+    CMAKE_VARIABLES+=("-DCMAKE_BUILD_TYPE=Testing")
+fi
 
 # Run the cmake command to configure the build
 cmake -B $MAIN_DIR/build -S $MAIN_DIR "${CMAKE_VARIABLES[@]}"
 
 # Clean the build directory if the clean flag is set
-cmake --build $MAIN_DIR/build --parallel
+cmake --build $MAIN_DIR/build --parallel $BUILD_JOBS
 
 # ============================================================================ #
 # Print the status of the build

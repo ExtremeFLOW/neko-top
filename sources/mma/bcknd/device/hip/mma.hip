@@ -1,7 +1,7 @@
 /**
  * @file mma.hip
  * @copyright
- * Copyright (c) 2025, The Neko-TOP Authors
+ * Copyright (c) 2025-2026, The Neko-TOP Authors
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -45,11 +45,56 @@
 // Neko includes
 #include <neko/device/device_config.h>
 #include <neko/device/hip/check.h>
+#include <neko/math/bcknd/device/device_mpi_reduce.h>
 #include <neko/math/bcknd/device/device_mpi_op.h>
+
+// LU factorisation of the n x n matrix A, and the solve with it for the
+// right-hand side b, in the working precision: the overloads for float call
+// the S routines of hipSOLVER and those for double the D routines.
+inline hipsolverStatus_t mma_getrf_bufferSize(hipsolverDnHandle_t handle,
+    int n, float* A, int* lwork) {
+  return hipsolverDnSgetrf_bufferSize(handle, n, n, A, n, lwork);
+}
+
+inline hipsolverStatus_t mma_getrf_bufferSize(hipsolverDnHandle_t handle,
+    int n, double* A, int* lwork) {
+  return hipsolverDnDgetrf_bufferSize(handle, n, n, A, n, lwork);
+}
+
+inline hipsolverStatus_t mma_getrf(hipsolverDnHandle_t handle, int n,
+    float* A, float* work, int* ipiv, int* info) {
+  return hipsolverDnSgetrf(handle, n, n, A, n, work, ipiv, info);
+}
+
+inline hipsolverStatus_t mma_getrf(hipsolverDnHandle_t handle, int n,
+    double* A, double* work, int* ipiv, int* info) {
+  return hipsolverDnDgetrf(handle, n, n, A, n, work, ipiv, info);
+}
+
+inline hipsolverStatus_t mma_getrs(hipsolverDnHandle_t handle, int n,
+    float* A, int* ipiv, float* b, int* info) {
+  return hipsolverDnSgetrs(handle, HIPSOLVER_OP_N, n, 1, A, n, ipiv, b, n,
+                           info);
+}
+
+inline hipsolverStatus_t mma_getrs(hipsolverDnHandle_t handle, int n,
+    double* A, int* ipiv, double* b, int* info) {
+  return hipsolverDnDgetrs(handle, HIPSOLVER_OP_N, n, 1, A, n, ipiv, b, n,
+                           info);
+}
 
 // Local includes
 #include "mma_kernel.h"
 
+/*
+ * A rank without design variables calls the wrappers below with n = 0, and a
+ * grid of zero blocks is an invalid launch. The wrappers over n entries
+ * therefore launch nothing for n < 1: the elementwise ones and the reductions
+ * into an output array return at once, and the reductions to a scalar return
+ * 0, the value their reduction starts from. The callers zero the output
+ * arrays of those reductions first, so that such a rank adds zero to their
+ * sums over the ranks.
+ */
 extern "C" {
 
 int mma_red_s = 0;
@@ -70,44 +115,107 @@ void mma_update_hessian_z_hip(void* Hess, void* a, int m) {
     HIP_CHECK(hipGetLastError());
 }
 
+// The hipSOLVER handle and the device buffers of hipSOLVER_wrapper. They are
+// kept between solves, since creating a handle, which on AMD also creates a
+// rocBLAS handle, costs far more than solving the small systems of the MMA
+// subsolvers. The handle is created by the first solve, a buffer is only
+// reallocated when a solve needs a larger one, and hipSOLVER_wrapper_free,
+// called when an MMA is freed, releases them all. The next solve then
+// creates them again.
+static hipsolverDnHandle_t mma_solver_handle = NULL;
+static real *mma_solver_work = NULL;
+static int mma_solver_lwork = 0;
+static int *mma_solver_ipiv = NULL;
+static int mma_solver_n = 0;
+static int *mma_solver_info = NULL;
+
 void hipSOLVER_wrapper(void* A, void* b, int n, int* jj) {
-    hipsolverDnHandle_t handle;
     hipsolverStatus_t status;
-    hipsolverDnCreate(&handle);
+    const hipStream_t stream = (hipStream_t)glb_cmd_queue;
+    if (mma_solver_handle == NULL &&
+        hipsolverDnCreate(&mma_solver_handle) != HIPSOLVER_STATUS_SUCCESS) {
+        mma_solver_handle = NULL;
+        *jj = -1;
+        return;
+    }
+
+    // Solve on Neko's stream, ordered after the kernels assembling A and b.
+    // It is set on every solve, as the device layer may have replaced it
+    // since the handle was created. The stream is non-blocking, so the info
+    // values are also copied on it. A failure is returned through jj, which
+    // the caller reports.
+    status = hipsolverDnSetStream(mma_solver_handle, stream);
+    if (status != HIPSOLVER_STATUS_SUCCESS) {
+        *jj = -1;
+        return;
+    }
 
     int lwork;
-    double *workspace;
-    int *ipiv;
-    int *info;  // Device pointer for hipSOLVER info
     int host_info = 0;  // Host variable to store the info
 
     // Workspace query
-    status = hipsolverDnDgetrf_bufferSize(handle, n, n, (double*)A, n, &lwork);
-    hipMalloc(&workspace, lwork * sizeof(double));
-    hipMalloc(&ipiv, n * sizeof(int));
-    hipMalloc(&info, sizeof(int));
+    status = mma_getrf_bufferSize(mma_solver_handle, n, (real*)A, &lwork);
+    if (status != HIPSOLVER_STATUS_SUCCESS) {
+        *jj = -1;
+        return;
+    }
+    if (lwork > mma_solver_lwork) {
+        if (mma_solver_work != NULL) HIP_CHECK(hipFree(mma_solver_work));
+        HIP_CHECK(hipMalloc(&mma_solver_work, lwork * sizeof(real)));
+        mma_solver_lwork = lwork;
+    }
+    if (n > mma_solver_n) {
+        if (mma_solver_ipiv != NULL) HIP_CHECK(hipFree(mma_solver_ipiv));
+        HIP_CHECK(hipMalloc(&mma_solver_ipiv, n * sizeof(int)));
+        mma_solver_n = n;
+    }
+    if (mma_solver_info == NULL) {
+        HIP_CHECK(hipMalloc(&mma_solver_info, sizeof(int)));
+    }
 
     // LU factorization and solve
-    hipsolverDnDgetrf(handle, n, n, (double*)A, n, workspace, ipiv, info);
+    status = mma_getrf(mma_solver_handle, n, (real*)A, mma_solver_work,
+                       mma_solver_ipiv, mma_solver_info);
 
-    // Copy info from device to host to check if factorization succeeded
-    hipMemcpy(&host_info, info, sizeof(int), hipMemcpyDeviceToHost);
+    // Copy info from device to host to check if factorization succeeded.
+    // A failed call may leave info unwritten, so it is reported as -1.
+    HIP_CHECK(hipMemcpyAsync(&host_info, mma_solver_info, sizeof(int),
+                             hipMemcpyDeviceToHost, stream));
+    HIP_CHECK(hipStreamSynchronize(stream));
+    if (status != HIPSOLVER_STATUS_SUCCESS) {
+        host_info = -1;
+    }
 
     if (host_info == 0) {
         // Only solve if factorization was successful
-        hipsolverDnDgetrs(handle, HIPSOLVER_OP_N, n, 1, (double*)A, n, ipiv, (double*)b, n, info);
+        status = mma_getrs(mma_solver_handle, n, (real*)A, mma_solver_ipiv,
+                           (real*)b, mma_solver_info);
         // Copy the final info value
-        hipMemcpy(&host_info, info, sizeof(int), hipMemcpyDeviceToHost);
+        HIP_CHECK(hipMemcpyAsync(&host_info, mma_solver_info, sizeof(int),
+                                 hipMemcpyDeviceToHost, stream));
+        HIP_CHECK(hipStreamSynchronize(stream));
+        if (status != HIPSOLVER_STATUS_SUCCESS) {
+            host_info = -1;
+        }
     }
 
     // Return the actual info value through jj
     *jj = host_info;
+}
 
-    // Cleanup
-    hipFree(workspace);
-    hipFree(ipiv);
-    hipFree(info);
-    hipsolverDnDestroy(handle);
+// Release the handle and the buffers that hipSOLVER_wrapper keeps between
+// solves.
+void hipSOLVER_wrapper_free() {
+    if (mma_solver_work != NULL) HIP_CHECK(hipFree(mma_solver_work));
+    if (mma_solver_ipiv != NULL) HIP_CHECK(hipFree(mma_solver_ipiv));
+    if (mma_solver_info != NULL) HIP_CHECK(hipFree(mma_solver_info));
+    if (mma_solver_handle != NULL) hipsolverDnDestroy(mma_solver_handle);
+    mma_solver_handle = NULL;
+    mma_solver_work = NULL;
+    mma_solver_lwork = 0;
+    mma_solver_ipiv = NULL;
+    mma_solver_n = 0;
+    mma_solver_info = NULL;
 }
 
 void mma_prepare_aa_matrix_hip(void* AA, void* s, void* lambda,
@@ -207,6 +315,8 @@ extern "C" void hip_custom_solver(void* A, void* b, int n, int* info) {
 
 void delta_1dbeam_hip(void* Delta, real* L_total, real* Le,
                        int* offset, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     hipLaunchKernelGGL(delta_1dbeam_kernel<real>,
@@ -220,7 +330,8 @@ void hip_Hess(void* Hess, void* hijx, void* Ljjxinv, int *n, int *m) {
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     const int nb = ((*n) + 1024 - 1) / 1024;
     const hipStream_t stream = (hipStream_t) glb_cmd_queue;
-    hipStreamSynchronize(stream);
+    if (*n < 1) return;
+    HIP_CHECK(hipStreamSynchronize(stream));
 
     if (nb > mma_red_s) {
         mma_red_s = nb;
@@ -246,13 +357,15 @@ void hip_Hess(void* Hess, void* hijx, void* Ljjxinv, int *n, int *m) {
                 (real*)Hess, mma_bufred_d, 1, i + j * (*m));
             HIP_CHECK(hipGetLastError());
 
-            hipStreamSynchronize(stream);
+            HIP_CHECK(hipStreamSynchronize(stream));
         }
     }
 }
 
 void mma_Ljjxinv_hip(void* Ljjxinv, void* pjlambda, void* qjlambda, void* x,
     void* low, void* upp, void* alpha, void* beta, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     hipLaunchKernelGGL(mma_Ljjxinv_kernel<real>, nblcks, nthrds, 0,
@@ -263,6 +376,8 @@ void mma_Ljjxinv_hip(void* Ljjxinv, void* pjlambda, void* qjlambda, void* x,
 
 void mma_dipsolvesub1_hip(void* x, void* pjlambda, void* qjlambda, void* low,
     void* upp, void* alpha, void* beta, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     hipLaunchKernelGGL(mma_dipsolvesub1_kernel<real>, nblcks, nthrds, 0,
@@ -272,6 +387,8 @@ void mma_dipsolvesub1_hip(void* x, void* pjlambda, void* qjlambda, void* low,
 }
 
 void mattrans_v_mul_hip(void* output, void* pij, void* lambda, int* m, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     hipLaunchKernelGGL(mattrans_v_mul_kernel<real>, nblcks, nthrds, 0,
@@ -291,11 +408,13 @@ void mma_gensub4_hip(const void* x, const void* low, const void* upp,
   const int nb = (N + 1023) / 1024;
   const hipStream_t stream = (hipStream_t)glb_cmd_queue;
 
+  if (N < 1) return;
+
   if (nb > mma_red_s) {
     mma_red_s = nb;
 
     if (mma_bufred != nullptr) {
-      HIP_CHECK(hipFreeHost(mma_bufred));
+      HIP_CHECK(hipHostFree(mma_bufred));
       HIP_CHECK(hipFree(mma_bufred_d));
     }
 
@@ -314,6 +433,7 @@ void mma_gensub4_hip(const void* x, const void* low, const void* upp,
                      static_cast<const real*>(pij),
                      static_cast<const real*>(qij),
                      temp, N, M);
+  HIP_CHECK(hipGetLastError());
 
   for (int i = 0; i < M; ++i) {
     hipLaunchKernelGGL(mmasum_kernel<real>, nblcks, nthrds, 0, stream,
@@ -339,6 +459,8 @@ void mma_gensub3_hip(void* x, void* df0dx, void* dfdx, void* low,
                      void* upp, void* xmin, void* xmax, void* alpha,
                      void* beta, void* p0j, void* q0j, void* pij,
                      void* qij, int* n, int* m) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -352,9 +474,30 @@ void mma_gensub3_hip(void* x, void* df0dx, void* dfdx, void* low,
     HIP_CHECK(hipGetLastError());
 }
 
+void mma_gensub3_dip_hip(void* x, void* df0dx, void* dfdx, void* low,
+                         void* upp, void* xmin, void* xmax, void* alpha,
+                         void* beta, void* p0j, void* q0j, void* pij,
+                         void* qij, int* n, int* m) {
+    if (*n < 1) return;
+
+    const dim3 nthrds(1024, 1, 1);
+    const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
+
+    hipLaunchKernelGGL(mma_sub3_dip_kernel<real>, nblcks, nthrds, 0,
+        (hipStream_t)glb_cmd_queue,
+        (real*)x, (real*)df0dx, (real*)dfdx, (real*)low,
+        (real*)upp, (real*)xmin, (real*)xmax, (real*)alpha,
+        (real*)beta, (real*)p0j, (real*)q0j, (real*)pij,
+        (real*)qij, *n, *m);
+
+    HIP_CHECK(hipGetLastError());
+}
+
 void mma_gensub2_hip(void* low, void* upp, void* x, void* xold1,
                      void* xold2, void* xdiff, real* asydecr,
                      real* asyincr, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -368,6 +511,8 @@ void mma_gensub2_hip(void* low, void* upp, void* x, void* xold1,
 
 void mma_gensub1_hip(void* low, void* upp, void* x, void* xmin, void* xmax,
                      real* asyinit, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -380,6 +525,8 @@ void mma_gensub1_hip(void* low, void* upp, void* x, void* xmin, void* xmax,
 }
 
 void hip_mma_max(void* xsi, void* x, void* alpha, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -397,6 +544,8 @@ void hip_relambda(void* relambda, void* x, void* xupp, void* xlow,
     const int nb = nblcks.x;
     const hipStream_t stream = (hipStream_t)glb_cmd_queue;
 
+    if (*n < 1) return;
+
     if (nb > mma_red_s) {
         mma_red_s = nb;
         if (mma_bufred != NULL) {
@@ -408,11 +557,12 @@ void hip_relambda(void* relambda, void* x, void* xupp, void* xlow,
     }
 
     real* temp;
-    hipMalloc(&temp, (*n) * (*m) * sizeof(real));
+    HIP_CHECK(hipMalloc(&temp, (*n) * (*m) * sizeof(real)));
 
     hipLaunchKernelGGL(relambda_kernel<real>, nblcks, nthrds, 0, stream,
         temp, (real*)x, (real*)xupp, (real*)xlow,
         (real*)pij, (real*)qij, *n, *m);
+    HIP_CHECK(hipGetLastError());
 
     for (int i = 0; i < (*m); i++) {
         hipLaunchKernelGGL(mmasum_kernel<real>, nblcks, nthrds, 0, stream,
@@ -427,13 +577,15 @@ void hip_relambda(void* relambda, void* x, void* xupp, void* xlow,
             (real*)relambda, mma_bufred_d, 1, i);
         HIP_CHECK(hipGetLastError());
 
-        hipStreamSynchronize(stream);
+        HIP_CHECK(hipStreamSynchronize(stream));
     }
 
-    hipFree(temp);
+    HIP_CHECK(hipFree(temp));
 }
 
 void hip_sub2cons2(void* a, void* b, void* c, void* d, real* e, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -445,6 +597,8 @@ void hip_sub2cons2(void* a, void* b, void* c, void* d, real* e, int* n) {
 }
 
 real hip_maxval(void* a, int* n) {
+    if (*n < 1) return 0.0;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     const int nb = nblcks.x;
@@ -470,7 +624,7 @@ real hip_maxval(void* a, int* n) {
 
     HIP_CHECK(hipMemcpyAsync(mma_bufred, mma_bufred_d, sizeof(real),
                              hipMemcpyDeviceToHost, stream));
-    hipStreamSynchronize(stream);
+    HIP_CHECK(hipStreamSynchronize(stream));
 
     return mma_bufred[0];
 }
@@ -479,6 +633,8 @@ real hip_maxval(void* a, int* n) {
 void hip_delx(void* delx, void* x, void* xlow, void* xupp, void* pij,
        void* qij, void* p0j, void* q0j, void* alpha, void* beta, void* lambda,
        real* epsi, int* n, int* m) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -492,6 +648,8 @@ void hip_delx(void* delx, void* x, void* xlow, void* xupp, void* pij,
 
 void hip_GG(void* GG, void* x, void* xlow, void* xupp,
        void* pij, void* qij, int* n, int* m) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -505,6 +663,8 @@ void hip_GG(void* GG, void* x, void* xlow, void* xupp,
 void hip_diagx(void* diagx, void* x, void* xsi, void* xlow, void* xupp,
        void* p0j, void* q0j, void* pij, void* qij, void* alpha, void* beta,
        void* eta, void* lambda, int *n, int *m) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -522,7 +682,9 @@ void hip_bb(void* bb, void* GG, void* delx, void* diagx, int *n, int *m) {
     const int nb = ((*n) + 1024 - 1)/ 1024;
     const hipStream_t stream = (hipStream_t)glb_cmd_queue;
 
-    hipStreamSynchronize(stream);
+    if (*n < 1) return;
+
+    HIP_CHECK(hipStreamSynchronize(stream));
 
     if (nb > mma_red_s) {
         mma_red_s = nb;
@@ -547,7 +709,7 @@ void hip_bb(void* bb, void* GG, void* delx, void* diagx, int *n, int *m) {
             mma_bufred_d, 1, i);
         HIP_CHECK(hipGetLastError());
 
-        hipStreamSynchronize(stream);
+        HIP_CHECK(hipStreamSynchronize(stream));
     }
 }
 
@@ -557,7 +719,9 @@ void hip_AA(void* AA, void* GG, void* diagx, int *n, int *m) {
     const int nb = ((*n) + 1024 - 1)/ 1024;
     const hipStream_t stream = (hipStream_t)glb_cmd_queue;
 
-    hipStreamSynchronize(stream);
+    if (*n < 1) return;
+
+    HIP_CHECK(hipStreamSynchronize(stream));
 
     if (nb > mma_red_s) {
         mma_red_s = nb;
@@ -583,13 +747,15 @@ void hip_AA(void* AA, void* GG, void* diagx, int *n, int *m) {
                 (real*)AA, mma_bufred_d, 1, i + j * (*m + 1));
             HIP_CHECK(hipGetLastError());
 
-            hipStreamSynchronize(stream);
+            HIP_CHECK(hipStreamSynchronize(stream));
         }
     }
 }
 
 void hip_dx(void* dx, void* delx, void* diagx, void* GG, void* dlambda,
        int* n, int* m) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -601,6 +767,8 @@ void hip_dx(void* dx, void* delx, void* diagx, void* GG, void* dlambda,
 
 void hip_dxsi(void* dxsi, void* xsi, void* dx, void* x,
     void* alpha, real* epsi, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -612,6 +780,8 @@ void hip_dxsi(void* dxsi, void* xsi, void* dx, void* x,
 
 void hip_deta(void* deta, void* eta, void* dx, void* x,
        void* beta, real* epsi, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -624,6 +794,8 @@ void hip_deta(void* deta, void* eta, void* dx, void* x,
 void hip_rex(void* rex, void* x, void* xlow, void* xupp, void* pij,
        void* p0j, void* qij, void* q0j, void* lambda, void* xsi, void* eta,
        int* n, int* m) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -635,6 +807,8 @@ void hip_rex(void* rex, void* x, void* xlow, void* xupp, void* pij,
 }
 
 void hip_rey(void* rey, void* c, void* d, void* y, void* lambda, void* mu, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
 
@@ -647,6 +821,8 @@ void hip_rey(void* rey, void* c, void* d, void* y, void* lambda, void* mu, int* 
 
  // a_d = b_d * c_d - d
 void hip_sub2cons(void *a, void *b, void *c, real *d, int *n) {
+  if (*n < 1) return;
+
   const dim3 nthrds(1024, 1, 1);
   const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
   hipLaunchKernelGGL(sub2cons_kernel<real>, nblcks, nthrds, 0,
@@ -658,6 +834,8 @@ void hip_sub2cons(void *a, void *b, void *c, real *d, int *n) {
 
 // sum(a^2)
 real hip_norm(void* a, int* n) {
+  if (*n < 1) return 0.0;
+
   const dim3 nthrds(1024, 1, 1);
   const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
   const int nb = ((*n) + 1024 - 1) / 1024;
@@ -666,7 +844,7 @@ real hip_norm(void* a, int* n) {
   if (nb > mma_red_s) {
     mma_red_s = nb;
     if (mma_bufred != NULL) {
-      HIP_CHECK(hipFreeHost(mma_bufred));
+      HIP_CHECK(hipHostFree(mma_bufred));
       HIP_CHECK(hipFree(mma_bufred_d));
     }
     HIP_CHECK(hipHostMalloc(&mma_bufred, nb * sizeof(real)));
@@ -684,7 +862,7 @@ real hip_norm(void* a, int* n) {
   HIP_CHECK(hipMemcpyAsync(mma_bufred, mma_bufred_d, sizeof(real),
        hipMemcpyDeviceToHost, stream));
 
-  hipStreamSynchronize(stream);
+  HIP_CHECK(hipStreamSynchronize(stream));
 
   return mma_bufred[0];
 }
@@ -692,6 +870,8 @@ real hip_norm(void* a, int* n) {
 
 void hip_dely(void* dely, void* c, void* d, void* y, void* lambda,
        real* epsi, int* n) {
+  if (*n < 1) return;
+
   const dim3 nthrds(1024, 1, 1);
   const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
   hipLaunchKernelGGL(dely_kernel<real>, nblcks, nthrds, 0,
@@ -702,6 +882,8 @@ void hip_dely(void* dely, void* c, void* d, void* y, void* lambda,
 
 
 real hip_maxval2(void* a, void* b, real* cons, int* n) {
+  if (*n < 1) return 0.0;
+
   const dim3 nthrds(1024, 1, 1);
   const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
   const int nb = ((*n) + 1024 - 1) / 1024;
@@ -710,7 +892,7 @@ real hip_maxval2(void* a, void* b, real* cons, int* n) {
   if (nb > mma_red_s) {
     mma_red_s = nb;
     if (mma_bufred != NULL) {
-      HIP_CHECK(hipFreeHost(mma_bufred));
+      HIP_CHECK(hipHostFree(mma_bufred));
       HIP_CHECK(hipFree(mma_bufred_d));
     }
     HIP_CHECK(hipHostMalloc(&mma_bufred, nb * sizeof(real)));
@@ -728,13 +910,15 @@ real hip_maxval2(void* a, void* b, real* cons, int* n) {
   HIP_CHECK(hipMemcpyAsync(mma_bufred, mma_bufred_d, sizeof(real),
        hipMemcpyDeviceToHost, stream));
 
-  hipStreamSynchronize(stream);
+  HIP_CHECK(hipStreamSynchronize(stream));
 
   return mma_bufred[0];
 }
 
 
 real hip_maxval3(void* a, void* b, void* c, real* cons, int* n) {
+  if (*n < 1) return 0.0;
+
   const dim3 nthrds(1024, 1, 1);
   const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
   const int nb = ((*n) + 1024 - 1) / 1024;
@@ -743,7 +927,7 @@ real hip_maxval3(void* a, void* b, void* c, real* cons, int* n) {
   if (nb > mma_red_s) {
     mma_red_s = nb;
     if (mma_bufred != NULL) {
-      HIP_CHECK(hipFreeHost(mma_bufred));
+      HIP_CHECK(hipHostFree(mma_bufred));
       HIP_CHECK(hipFree(mma_bufred_d));
     }
     HIP_CHECK(hipHostMalloc(&mma_bufred, nb * sizeof(real)));
@@ -752,6 +936,7 @@ real hip_maxval3(void* a, void* b, void* c, real* cons, int* n) {
 
   hipLaunchKernelGGL(maxval3_kernel<real>, nblcks, nthrds, 0, stream,
        (real*)a, (real*)b, (real*)c, mma_bufred_d, *cons, *n);
+  HIP_CHECK(hipGetLastError());
   hipLaunchKernelGGL(max_reduce_kernel<real>, dim3(1), dim3(1024), 0, stream,
        mma_bufred_d, nb);
   HIP_CHECK(hipGetLastError());
@@ -759,7 +944,7 @@ real hip_maxval3(void* a, void* b, void* c, real* cons, int* n) {
   HIP_CHECK(hipMemcpyAsync(mma_bufred, mma_bufred_d, sizeof(real),
        hipMemcpyDeviceToHost, stream));
 
-  hipStreamSynchronize(stream);
+  HIP_CHECK(hipStreamSynchronize(stream));
 
   return mma_bufred[0];
 }
@@ -767,6 +952,8 @@ real hip_maxval3(void* a, void* b, void* c, real* cons, int* n) {
 
 void hip_kkt_rex(void* rex, void* df0dx, void* dfdx, void* xsi,
        void* eta, void* lambda, int* n, int* m) {
+  if (*n < 1) return;
+
   const dim3 nthrds(1024, 1, 1);
   const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
   hipLaunchKernelGGL(kkt_rex_kernel<real>, nblcks, nthrds, 0,
@@ -776,9 +963,24 @@ void hip_kkt_rex(void* rex, void* df0dx, void* dfdx, void* xsi,
   HIP_CHECK(hipGetLastError());
 }
 
+void mma_dip_kkt_hip(void* res, void* x, void* df0dx, void* dfdx,
+       void* xmin, void* xmax, void* lambda, int* n, int* m) {
+  if (*n < 1) return;
+
+  const dim3 nthrds(1024, 1, 1);
+  const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
+  hipLaunchKernelGGL(mma_dip_kkt_kernel<real>, nblcks, nthrds, 0,
+       (hipStream_t)glb_cmd_queue,
+       (real*)res, (real*)x, (real*)df0dx, (real*)dfdx, (real*)xmin,
+       (real*)xmax, (real*)lambda, *n, *m);
+  HIP_CHECK(hipGetLastError());
+}
+
 
 // a_d = max(b, c * d_d)
 void hip_maxcons(void* a, real* b, real* c, void* d, int* n) {
+  if (*n < 1) return;
+
   const dim3 nthrds(1024, 1, 1);
   const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
   hipLaunchKernelGGL(maxcons_kernel<real>, nblcks, nthrds, 0,
@@ -789,6 +991,8 @@ void hip_maxcons(void* a, real* b, real* c, void* d, int* n) {
 
 
 real hip_lcsc2(void *a, void*b, int *n) {
+  if (*n < 1) return 0.0;
+
   const dim3 nthrds(1024, 1, 1);
   const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
   const int nb = ((*n) + 1024 - 1) / 1024;
@@ -797,7 +1001,7 @@ real hip_lcsc2(void *a, void*b, int *n) {
   if (nb > mma_red_s) {
     mma_red_s = nb;
     if (mma_bufred != NULL) {
-      HIP_CHECK(hipFreeHost(mma_bufred));
+      HIP_CHECK(hipHostFree(mma_bufred));
       HIP_CHECK(hipFree(mma_bufred_d));
     }
     HIP_CHECK(hipHostMalloc(&mma_bufred, nb * sizeof(real)));
@@ -815,7 +1019,7 @@ real hip_lcsc2(void *a, void*b, int *n) {
   HIP_CHECK(hipMemcpyAsync(mma_bufred, mma_bufred_d, sizeof(real),
        hipMemcpyDeviceToHost, stream));
 
-  hipStreamSynchronize(stream);
+  HIP_CHECK(hipStreamSynchronize(stream));
 
   return mma_bufred[0];
 }
@@ -824,13 +1028,16 @@ real hip_lcsc2(void *a, void*b, int *n) {
 void hip_mpisum(void *a, int *n) {
 #ifdef HAVE_DEVICE_MPI
   real* temp = (real*)a;
-  hipStreamSynchronize(stream);
+  const hipStream_t stream = (hipStream_t)glb_cmd_queue;
+  HIP_CHECK(hipStreamSynchronize(stream));
   device_mpi_allreduce_inplace(temp, *n, sizeof(real), DEVICE_MPI_SUM);
 #endif
 }
 
 
 void hip_add2inv2(void* a, void* b, real* c, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     const hipStream_t stream = (hipStream_t)glb_cmd_queue;
@@ -841,6 +1048,8 @@ void hip_add2inv2(void* a, void* b, real* c, int* n) {
 }
 
 void hip_max2(void* a, real* b, void* c, real* d, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     const hipStream_t stream = (hipStream_t)glb_cmd_queue;
@@ -878,6 +1087,8 @@ void hip_updateAA(void* AA, void* globaltmp_mm, void* s, void* lambda,
 
 void hip_dy(void* dy, void* dely, void* dlambda, void* d,
             void* mu, void* y, int* n) {
+    if (*n < 1) return;
+
     const dim3 nthrds(1024, 1, 1);
     const dim3 nblcks(((*n) + 1024 - 1) / 1024, 1, 1);
     const hipStream_t stream = (hipStream_t)glb_cmd_queue;

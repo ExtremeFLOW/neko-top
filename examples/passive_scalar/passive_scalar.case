@@ -17,6 +17,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 2.0,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
@@ -56,6 +57,7 @@
         "scalar": {
             "enabled": true,
             "Pe": 500.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {
@@ -188,5 +190,8 @@
                 "is_max": false
             }
         ]
+    },
+    "ci": {
+        "iterations": 10
     }
 }

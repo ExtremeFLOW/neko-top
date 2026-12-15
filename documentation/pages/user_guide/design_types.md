@@ -21,6 +21,9 @@ Currently supported design types are:
 - `"brinkman"`
 - `"simple"`
 
+Designs of your own can be added to this list without changing `neko-top`,
+see [Custom designs](@ref design_types-custom).
+
 ## Brinkman Design {#design_types-brinkman}
 
 `"type": "brinkman"` is the main design used with the mapping cascade and
@@ -34,16 +37,22 @@ Brinkman source-term coupling.
 | `name` | string | No | `"Brinkman Design"` | Design name |
 | `domain.type` | string | No | `"full"` | `"full"` or `"point_zone"` |
 | `domain.zone_name` | string | Cond. | - | Required when `domain.type = "point_zone"` |
-| `dealias` | bool | No | `true` | Controls dealiasing for Brinkman source terms |
+| `dealias` | bool | No | `case.numerics.dealias` | Controls dealiasing for Brinkman source terms, see [Adjoint over-integration](@ref configuration-adjoint-dealias) |
 | `verbose_design` | bool | No | `false` | Write all forward mapping stages |
 | `verbose_sensitivity` | bool | No | `false` | Write all backward sensitivity stages |
 | `output_precision` | string | No | `"sp"` | `"sp"` or `"dp"` for design/sensitivity field output |
 | `output_format` | string | No | `"fld"` | Field-output format, e.g. `"fld"`, `"vtkhdf"`, or `"adios2"` |
-| `mapping` | array | No | omitted | Mapping cascade definition, see [Mapping cascade](@ref mapping_cascade) |
+| `mapping` | array | No | empty cascade | Mapping cascade definition, see [Mapping cascade](@ref mapping_cascade) |
 | `initial_distribution` | object | No | omitted | Initial design field setup (details below) |
 
 The `verbose_*`, `output_precision`, and `output_format` options control the
 intermediate forward and backward fields written by the mapping cascade.
+
+Without `mapping` the cascade is empty: the Brinkman amplitude is the design
+made continuous, by averaging the values that neighbouring elements share,
+and the sensitivity is averaged the same way on its way back. For a
+continuous design, such as a uniform initial distribution, this is the
+identity.
 
 ### `initial_distribution` options {#design_types-brinkman-initial}
 
@@ -136,3 +145,83 @@ Example:
   }
 }
 ```
+
+## Custom designs {#design_types-custom}
+
+A design of your own is given in the case file like a built-in one, under a
+`type` name of your choosing, once its type has been registered with
+`neko-top`. This follows the way Neko injects user-defined source terms and
+simulation components.
+
+### Writing the type {#design_types-custom-type}
+
+A custom design extends `design_t` from the `design` module. It must
+implement `free`, `get_values`, `update_design`, `map_forward`,
+`map_backward` and `write`, and a constructor taking the `design` entry of
+the case file:
+
+- `init_from_json(this, parameters)` when the design is created without a
+  simulation;
+- `init_from_json_sim(this, parameters, simulation)` when it is created with
+  one, as by the `topopt` and `topopt-user` drivers.
+
+`design_factory` calls the second when it is given a simulation and the first
+otherwise; a design that does not override the one called stops with an
+error. The constructor reads its parameters from `parameters`, which holds the
+`optimization.design` entry alone, and calls `init_base` with the name of the
+design and its number of design variables on this rank.
+
+Alongside the type, write an allocator, a subroutine with the interface
+`design_allocate` that allocates its argument to the custom type:
+
+```fortran
+subroutine my_design_allocate(object)
+  class(design_t), allocatable, intent(inout) :: object
+  allocate(my_design_t::object)
+end subroutine my_design_allocate
+```
+
+### Registering the type {#design_types-custom-register}
+
+The allocator is registered under the type name used in the case file with
+`register_design`:
+
+```fortran
+use design, only: design_allocate, register_design
+
+procedure(design_allocate), pointer :: allocator
+
+allocator => my_design_allocate
+call register_design("my_design", allocator)
+```
+
+The design is created by `design_factory`, so the registration must come
+before it. Where to put it depends on the driver:
+
+- In a driver of your own (`DRIVER_TYPE` `"custom"`, see
+  [Advanced example setups](@ref examples-advanced)), call the registration
+  before `design_factory`.
+- With the `"topopt-user"` driver, call it from `user_setup` in your `user`
+  module. The driver calls `user_setup` before it creates the design.
+
+The `<module>_register_types` routines that Neko's `makeneko` calls are not
+called by the `neko-top` drivers.
+
+A type name must differ from the names of the built-in types and from every
+name registered before it, otherwise the registration stops with an error.
+An unknown `type` in the case file stops with an error listing the built-in
+and the registered types, and an allocator that leaves its argument
+unallocated stops with an error naming the type.
+
+Once registered, the type is used like a built-in one:
+
+```json
+"optimization": {
+  "design": {
+    "type": "my_design"
+  }
+}
+```
+
+A design of a named type, built-in or registered, can also be allocated
+without being initialised, with `design_allocator(object, type_name)`.

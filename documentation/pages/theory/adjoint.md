@@ -132,6 +132,45 @@ adjoint the opposite occurs as the equation for \f$\mathbf{u}^\dagger\f$ depends
 on \f$\phi^\dagger\f$, hence in `neko-top` we first solve for the adjoint scalar
 and then solve for the adjoint velocity.
 
+The underlined coupling term is the transpose of the linearised advection term
+of the primal scalar, so it is dealiased exactly when that advection is: it is
+integrated on the over-integration (Gauss-Legendre) points when
+`case.numerics.dealias` is `true`, and on the GLL points otherwise. Any other
+choice would make the computed sensitivity something other than the gradient of
+the objective, so there is no separate switch for this term: the key
+`case.adjoint_scalar.dealias_coupling_term`, which used to provide one, has been
+removed, and a case file that still sets it has no effect: the key is not
+read. With
+dealiasing on, the coupling term uses the adjoint fluid's own over-integration
+points, \f$\lfloor 3(N+2)/2 \rfloor\f$ per direction for polynomial order
+\f$N\f$, and ignores `case.numerics.dealiased_polynomial_order`; it is the
+exact transpose only where both quadratures are exact, for example on affine
+elements with `dealiased_polynomial_order` at its default.
+
+### Time levels in the unsteady adjoint {#adjoint-scalar-time-levels}
+
+Restoring primal step \f$i\f$ does not give the adjoint step everything at
+level \f$i\f$: the forward solver advects the scalar of step \f$i-1\f$ with the
+velocity of step \f$i\f$, and advects the scalar of step \f$i\f$ with the
+velocity of step \f$i+1\f$, at every advection time order. Transposing both,
+the adjoint step after restoring step \f$i\f$ advects the adjoint scalar with
+the velocity of step \f$i+1\f$ (kept from before the restore, not the velocity
+just restored), and the underlined coupling term above reads the scalar of step
+\f$i-1\f$, which the checkpoint keeps as the scalar's first time lag for
+exactly this reason (see \ref unsteady_simulation "Unsteady simulations"). The
+adjoint fluid extrapolates the coupling term over adjoint steps the same way
+the forward solver extrapolates the advection over forward steps, rather than
+shifting its level, so the lag is correct at every time order and the term is
+the exact transpose of the forward one at a constant time step; Neko-TOP
+rejects a variable time step on the unsteady path. The rest of the
+accumulated sensitivity is exact under the same condition because of the
+\f$n = 0\f$ term of the discrete sensitivity formula in
+\ref adjoint-time-integration "Time integration" -- the sample pairing
+the run's initial velocity with the adjoint velocity of the first adjoint
+step, \f$\mathbf{u}_1^{\dagger}\f$, which is added once the backward loop
+ends. The steady adjoint has no state recovery and reads the scalar field
+itself rather than a lag.
+
 ### Multiple scalars
 In the case of using multiple scalar transport equations involving multiple
 scalar fields \f$\phi_i(\mathbf{x},t)\f$, the assumption is made that
@@ -188,7 +227,7 @@ of the theory guide. This will tie together all aspects from the mapping, to
 how these terms arise etc. For now we are simply documenting the equations
 being solved.
 
-## Time integration
+## Time integration {#adjoint-time-integration}
 This section summarizes the discrete adjoint for the pressure-correction
 time integration used in `Neko-TOP`. We start from a right-handed Riemann sum
 for the objective,
@@ -256,16 +295,79 @@ With these adjoint variables, the discrete gradient contribution associated
 with an explicit linear operator \f$\chi\f$ is
 \f[
   \mathrm{d}F(\chi,\delta \chi)
-  = -\sum_{n=1}^{N} \int_\Omega \delta \chi\,
-  \mathbf{u}_{n+1}^{\dagger} \mathbf{u}_n \, \mathrm{d}\Omega.
+  = -\sum_{n=0}^{N} \int_\Omega \delta \chi\,
+  \mathbf{u}_{n+1}^{\dagger} \mathbf{u}_n \, \mathrm{d}\Omega,
 \f]
-The order above matches the implementation: solve the implicit adjoint step,
-then the adjoint pressure correction, then form the projection to obtain the
-adjoint velocity used in the sensitivity accumulation.
+where \f$\mathbf{u}_0\f$ is the velocity the forward run started from and
+\f$\mathbf{u}_{N+1}^{\dagger} = \mathbf{0}\f$ is the adjoint's zero terminal
+condition, so the \f$n = N\f$ term is always zero.
 
-\warning The curl--curl contribution in the pressure equation is implemented
-as the boundary integral
-\f$-\int_{\partial\Omega}\big(\mathbf{n}\times\nabla p_{n+1}^{\dagger}\big)\cdot
-\big(\nabla\times \mathbf{w}\big)\,\mathrm{d}S\f$, where \f$\mathbf{w}\f$
-is the test function of adjoint velocity equation, however
-it has not yet been tested extensively.
+The backward loop that solves the implicit adjoint step, then the adjoint
+pressure correction, then forms the projection to recover
+\f$\mathbf{u}_n^{\dagger}\f$, runs for \f$n = N, \ldots, 1\f$ and samples
+the \f$n\f$ term there, pairing the velocity it has just restored,
+\f$\mathbf{u}_n\f$, with the adjoint velocity left over from the previous
+iteration, \f$\mathbf{u}_{n+1}^{\dagger}\f$ (the zero terminal condition on
+the loop's first iteration). That accounts for \f$n = 1, \ldots, N\f$. The
+\f$n = 0\f$ term is sampled once the loop ends, pairing the velocity the
+forward run started from, \f$\mathbf{u}_0\f$, with the adjoint velocity the
+loop has just produced, \f$\mathbf{u}_1^{\dagger}\f$.
+
+### The curl--curl term {#adjoint-curl-curl}
+The forward pressure equation above contains the curl--curl term
+\f$-\int_\Omega \nabla q_n \cdot \nabla \times (\nabla \times
+\mathbf{u}_{n-1})\,\mathrm{d}\Omega\f$, which `Neko` evaluates on the
+extrapolated velocity \f$\mathbf{u}_e\f$ (the same extrapolation as for the
+explicit terms). Its adjoint therefore enters the adjoint velocity equation as
+an explicit load in the adjoint pressure. In the continuous setting,
+\f$\nabla \times \nabla p^\dagger = 0\f$ reduces this load to a boundary
+integral. The discrete operators do not satisfy that identity, so a
+boundary-only form is not the transpose of what the forward solver computes
+and biases the gradient. The implementation
+([`adjoint_curl_curl`](@ref adjoint_curl_curl)) instead uses the exact
+transpose of the discrete term, which acts on the whole volume.
+
+Before gather-scatter, the forward solver adds to the pressure residual
+\f[
+  r_{cc}(\mathbf{u}_e) = -\frac{\mu}{\rho}\, G^T M \mathbf{W}, \qquad
+  \mathbf{W} = M D_c M D_c\, \mathbf{u}_e,
+\f]
+where \f$D_c\f$ is the element-local, pointwise curl,
+\f$M\mathbf{y} = \bar{B}^{-1}\,\mathrm{gs}(B\mathbf{y})\f$ is the
+mass-weighted average applied by `Neko`'s `curl` (with \f$B\f$ the
+element-local diagonal mass matrix, \f$\mathrm{gs}\f$ the gather-scatter sum
+and \f$\bar{B} = \mathrm{gs}(B)\f$ the assembled mass matrix), and \f$G\f$ is
+the weak gradient, \f$G_i p = B D_i p\f$. Because \f$\mathrm{gs}\f$ replaces
+every degree of freedom in a shared group by the sum over that group,
+\f$M\mathbf{y}\f$ already carries the same value on every copy of a shared
+degree of freedom; a second application of \f$M\f$ multiplies that
+group-uniform value by the local \f$B\f$, sums it back to \f$\bar{B}\f$ times
+the value, then divides by \f$\bar{B}\f$ again, so it returns the input
+unchanged. \f$M\f$ is therefore a projection, \f$M^2 = M\f$, and the
+\f$M^2\f$ that would otherwise appear where the leading \f$M\f$ of
+\f$r_{cc}\f$ meets the leading \f$M\f$ of \f$\mathbf{W}\f$ collapses to a
+single \f$M\f$. Since \f$r_{cc}\f$ is linear in \f$\mathbf{u}_e\f$, the
+adjoint load is
+\f[
+  \mathbf{L} = -\Big(\frac{\partial r_{cc}}{\partial \mathbf{u}_e}\Big)^T
+  p^\dagger
+  = \frac{\mu}{\rho}\, D_c^T M^T D_c^T M^T G\, p^\dagger, \qquad
+  M^T\mathbf{y} = B\,\mathrm{gs}(\bar{B}^{-1}\mathbf{y}),
+\f]
+carrying two \f$M^T\f$ factors rather than the three a term-by-term
+transpose of \f$\mathbf{W}\f$ would suggest. It is added to the adjoint
+forcing before the explicit extrapolation. That step scales the forcing by
+\f$\rho\f$ and weights the lagged values, so the adjoint velocity right-hand
+side receives \f$\mu\, D_c^T M^T D_c^T M^T G\, p^\dagger\f$, weighted over
+the adjoint pressures of the later forward steps exactly as the forward
+extrapolation weights \f$\mathbf{u}_e\f$.
+
+\warning A mesh that is not three-dimensional is rejected before the
+adjoint fluid is initialised: the curl--curl transpose is exact in three
+dimensions only. The forward solver also applies the curl--curl term
+through the symmetry-surface term of the pressure residual and through the
+rotations at cyclic boundaries; neither transpose is implemented, so a
+`symmetry` velocity boundary condition in either
+`case.fluid.boundary_conditions` or `case.adjoint_fluid.boundary_conditions`,
+and `case.fluid.cyclic` set to `true`, are rejected when the adjoint is set
+up.

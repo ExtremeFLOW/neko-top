@@ -43,14 +43,17 @@ submodule (mma) mma_hdf5_io
        MPI_IN_PLACE
   use math, only: abscmp
   use comm, only: pe_size
+  use hdf5_session, only: hdf5_session_init, hdf5_session_finalize
+  implicit none
 
 contains
 
   !> Write the MMA object to an HDF5 file (parallel-aware).
-  !! This routine will first ensure device-host synchronization for all
-  !! vectors and matrices, then perform the write. Currently the low-level
-  !! HDF5 write is delegated to the project's I/O layer. If no I/O layer is
-  !! available at link time a runtime error will be raised.
+  !! For the device backend this routine first copies all vectors and
+  !! matrices from the device to the host, then performs the write; the cpu
+  !! backend keeps its state on the host (see mma_copy_from). Currently the
+  !! low-level HDF5 write is delegated to the project's I/O layer. If no I/O
+  !! layer is available at link time a runtime error will be raised.
   !! @param object The MMA object to save.
   !! @param filename The HDF5 file to write to.
   !! @param overwrite Logical flag to allow overwriting existing files.
@@ -69,7 +72,8 @@ contains
     overwrite_flag = .false.
     if (present(overwrite)) overwrite_flag = overwrite
 
-    ! Ensure device state is on host
+    ! For the device backend, copy the state to the host; the cpu backend
+    ! keeps its state on the host (see mma_copy_from)
     call object%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     ! Gather the per-rank n values
@@ -81,7 +85,7 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Prepare the HDF5 file, settings for MPIO access and groups
 
-    call h5open_f(ierr)
+    call hdf5_session_init()
     call h5pcreate_f(H5P_FILE_ACCESS_F, fapl_id, ierr)
     info = MPI_INFO_NULL%mpi_val
     call h5pset_fapl_mpio_f(fapl_id, NEKO_COMM%mpi_val, info, ierr)
@@ -275,47 +279,19 @@ contains
     call h5sselect_hyperslab_f(filespace, H5S_SELECT_SET_F, doffset, dcount, &
          ierr)
 
-    ! Write xmin
-    call h5dcreate_f(grp_id, 'xmin', H5T_NEKO_REAL, &
-         filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%xmin%x, ddim, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    ! Write xmax
-    call h5dcreate_f(grp_id, 'xmax', H5T_NEKO_REAL, &
-         filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%xmax%x, ddim, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    ! Write xold1
-    call h5dcreate_f(grp_id, 'xold1', H5T_NEKO_REAL, &
-         filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%xold1%x, ddim, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    ! Write xold2
-    call h5dcreate_f(grp_id, 'xold2', H5T_NEKO_REAL, &
-         filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%xold2%x, ddim, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    ! Write low
-    call h5dcreate_f(grp_id, 'low', H5T_NEKO_REAL, &
-         filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%low%x, ddim, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    ! Write upp
-    call h5dcreate_f(grp_id, 'upp', H5T_NEKO_REAL, &
-         filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%upp%x, ddim, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
+    ! Write the bounds, the previous designs and the asymptotes
+    call mma_write_dist(grp_id, 'xmin', object%xmin, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_write_dist(grp_id, 'xmax', object%xmax, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_write_dist(grp_id, 'xold1', object%xold1, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_write_dist(grp_id, 'xold2', object%xold2, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_write_dist(grp_id, 'low', object%low, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_write_dist(grp_id, 'upp', object%upp, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
 
     ! Close the spaces used
     call h5sclose_f(filespace, ierr)
@@ -328,32 +304,37 @@ contains
     call h5gclose_f(grp_id, ierr)
     call h5fclose_f(file_id, ierr)
     call h5pclose_f(fapl_id, ierr)
-    call h5close_f(ierr)
+
+    call hdf5_session_finalize()
 
   end subroutine mma_save_checkpoint_hdf5
 
   !> Read the MMA object from an HDF5 file (parallel-aware).
-  !! This routine will perform the read and then ensure device-host
-  !! synchronization for all vectors and matrices.
+  !! This routine performs the read and then, for the device backend, copies
+  !! all vectors and matrices from the host to the device; the cpu backend
+  !! keeps its state on the host (see mma_copy_from).
   !! @param object The MMA object to load data into.
   !! @param filename The HDF5 file to read from.
   module subroutine mma_load_checkpoint_hdf5(object, filename)
     class(mma_t), intent(inout) :: object
     character(len=*), intent(in) :: filename
     integer(hid_t) :: fapl_id, file_id, dset_id, attr_id, grp_id
-    integer(hid_t) :: str_type, filespace, memspace, xf_id
+    integer(hid_t) :: str_type, filespace, memspace, xf_id, space_id
     integer(hid_t) :: H5T_NEKO_REAL
     integer(hsize_t), dimension(1) :: ddim, dcount, doffset
-    integer :: ierr, info, mpi_comm
+    integer(hsize_t) :: n_stored
+    integer :: ierr, info, mpi_comm, mismatch
     integer :: n, n_global, m, max_iter, n_accum, n_array(pe_size)
     real(kind=rp) :: asyinit, asyincr, asydecr, epsimin, move_limit
     logical :: move_limit_exists
 
     character(len=*), parameter :: h5_group = '/MMA/checkpoint'
     character(len=12) :: bcknd, subsolver
+    character(len=128) :: msg
 
     ! Initialize reader values
     n = -1
+    n_global = -1
     m = -1
     max_iter = -1
     asyinit = -1.0_rp
@@ -370,7 +351,7 @@ contains
     mpi_comm = NEKO_COMM%mpi_val
 
     ! Open file and prepare reading
-    call h5open_f(ierr)
+    call hdf5_session_init()
     call h5pcreate_f(H5P_FILE_ACCESS_F, fapl_id, ierr)
     call h5pset_fapl_mpio_f(fapl_id, mpi_comm, info, ierr)
     call h5fopen_f(trim(filename), H5F_ACC_RDONLY_F, file_id, ierr, &
@@ -446,22 +427,43 @@ contains
     call h5tclose_f(str_type, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    ! Read array attribute n
-    ddim(1) = pe_size
-    n_array = -1
-
+    ! Read array attribute n. The read fills the stored extent, one entry per
+    ! rank of the run that wrote the checkpoint, so it must match the rank
+    ! count. The extent is the same on every rank, so all of them stop here.
     call h5aopen_f(grp_id, 'n', attr_id, ierr)
+    if (ierr .ne. 0) then
+       call neko_error('mma: checkpoint has no attribute n')
+    end if
+    call h5aget_space_f(attr_id, space_id, ierr)
+    call h5sget_simple_extent_npoints_f(space_id, n_stored, ierr)
+    call h5sclose_f(space_id, ierr)
+    if (n_stored .ne. int(pe_size, hsize_t)) then
+       write(msg, '(A,I0,A,I0,A)') 'mma: checkpoint was written with a ' // &
+            'different number of ranks (', n_stored, ', this run has ', &
+            pe_size, ')'
+       call neko_error(trim(msg))
+    end if
+
+    n_array = -1
+    ddim(1) = int(pe_size, hsize_t)
     call h5aread_f(attr_id, H5T_NATIVE_INTEGER, n_array, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
     ! ------------------------------------------------------------------------ !
     ! Ensure the MMA object is allocated with the same configuration as the file
 
-    if (n_array(pe_rank + 1) .ne. object%n) then
-       call neko_error('mma: mismatch in n during HDF5 read')
-    end if
     if (n_global .ne. object%n_global) then
        call neko_error('mma: mismatch in n_global during HDF5 read')
+    end if
+
+    ! The local sizes differ per rank, so agree on the outcome before the
+    ! collective reads
+    mismatch = 0
+    if (n_array(pe_rank + 1) .ne. object%n) mismatch = 1
+    call MPI_Allreduce(MPI_IN_PLACE, mismatch, 1, MPI_INTEGER, MPI_MAX, &
+         NEKO_COMM, ierr)
+    if (mismatch .ne. 0) then
+       call neko_error('mma: mismatch in n during HDF5 read')
     end if
     if (m .ne. object%m) then
        call neko_error('mma: mismatch in m during HDF5 read')
@@ -539,35 +541,18 @@ contains
     call h5sselect_hyperslab_f(filespace, H5S_SELECT_SET_F, doffset, dcount, &
          ierr)
 
-    call h5dopen_f(grp_id, 'xmin', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%xmin%x, dcount, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    call h5dopen_f(grp_id, 'xmax', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%xmax%x, dcount, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    call h5dopen_f(grp_id, 'xold1', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%xold1%x, dcount, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    call h5dopen_f(grp_id, 'xold2', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%xold2%x, dcount, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    call h5dopen_f(grp_id, 'low', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%low%x, dcount, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
-
-    call h5dopen_f(grp_id, 'upp', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%upp%x, dcount, ierr, &
-         file_space_id = filespace, mem_space_id = memspace, xfer_prp = xf_id)
-    call h5dclose_f(dset_id, ierr)
+    call mma_read_dist(grp_id, 'xmin', object%xmin, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_read_dist(grp_id, 'xmax', object%xmax, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_read_dist(grp_id, 'xold1', object%xold1, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_read_dist(grp_id, 'xold2', object%xold2, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_read_dist(grp_id, 'low', object%low, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
+    call mma_read_dist(grp_id, 'upp', object%upp, H5T_NEKO_REAL, &
+         filespace, memspace, xf_id)
 
     ! Close transfer property list and dataspaces
     call h5pclose_f(xf_id, ierr)
@@ -580,11 +565,93 @@ contains
     call h5gclose_f(grp_id, ierr)
     call h5fclose_f(file_id, ierr)
     call h5pclose_f(fapl_id, ierr)
-    call h5close_f(ierr)
 
-    ! Ensure device state is updated
+    call hdf5_session_finalize()
+
+    ! For the device backend, copy the state to the device; the cpu backend
+    ! keeps its state on the host (see mma_copy_from)
     call object%copy_from(HOST_TO_DEVICE, sync = .true.)
 
   end subroutine mma_load_checkpoint_hdf5
+
+  ! -------------------------------------------------------------------------- !
+  ! Private helpers
+
+  !> Write this rank's part of a distributed vector to a new dataset,
+  !! collectively.
+  !! @details A rank without design variables still takes part in the
+  !! collective write, with an empty selection and a placeholder buffer, since
+  !! the host array of an empty vector may be unallocated.
+  !! @param grp_id The group to create the dataset in.
+  !! @param name The name of the dataset.
+  !! @param vec The local part of the vector.
+  !! @param h5t_real The HDF5 type of the values.
+  !! @param filespace The file space, with this rank's part selected.
+  !! @param memspace The memory space of this rank's part.
+  !! @param xf_id The dataset transfer property list.
+  subroutine mma_write_dist(grp_id, name, vec, h5t_real, filespace, memspace, &
+       xf_id)
+    integer(hid_t), intent(in) :: grp_id, h5t_real, filespace, memspace, xf_id
+    character(len=*), intent(in) :: name
+    type(vector_t), intent(in) :: vec
+    integer(hid_t) :: dset_id
+    integer(hsize_t) :: dcount(1)
+    real(kind=rp) :: empty(1)
+    integer :: ierr
+
+    empty = 0.0_rp
+    dcount(1) = int(vec%size(), hsize_t)
+
+    call h5dcreate_f(grp_id, name, h5t_real, filespace, dset_id, ierr)
+    if (vec%size() .gt. 0) then
+       call h5dwrite_f(dset_id, h5t_real, vec%x, dcount, ierr, &
+            file_space_id = filespace, mem_space_id = memspace, &
+            xfer_prp = xf_id)
+    else
+       call h5dwrite_f(dset_id, h5t_real, empty, dcount, ierr, &
+            file_space_id = filespace, mem_space_id = memspace, &
+            xfer_prp = xf_id)
+    end if
+    call h5dclose_f(dset_id, ierr)
+
+  end subroutine mma_write_dist
+
+  !> Read this rank's part of a distributed vector from a dataset,
+  !! collectively.
+  !! @details A rank without design variables still takes part in the
+  !! collective read, with an empty selection and a placeholder buffer, since
+  !! the host array of an empty vector may be unallocated.
+  !! @param grp_id The group holding the dataset.
+  !! @param name The name of the dataset.
+  !! @param vec The local part of the vector, read into its host array.
+  !! @param h5t_real The HDF5 type of the values.
+  !! @param filespace The file space, with this rank's part selected.
+  !! @param memspace The memory space of this rank's part.
+  !! @param xf_id The dataset transfer property list.
+  subroutine mma_read_dist(grp_id, name, vec, h5t_real, filespace, memspace, &
+       xf_id)
+    integer(hid_t), intent(in) :: grp_id, h5t_real, filespace, memspace, xf_id
+    character(len=*), intent(in) :: name
+    type(vector_t), intent(inout) :: vec
+    integer(hid_t) :: dset_id
+    integer(hsize_t) :: dcount(1)
+    real(kind=rp) :: empty(1)
+    integer :: ierr
+
+    dcount(1) = int(vec%size(), hsize_t)
+
+    call h5dopen_f(grp_id, name, dset_id, ierr)
+    if (vec%size() .gt. 0) then
+       call h5dread_f(dset_id, h5t_real, vec%x, dcount, ierr, &
+            file_space_id = filespace, mem_space_id = memspace, &
+            xfer_prp = xf_id)
+    else
+       call h5dread_f(dset_id, h5t_real, empty, dcount, ierr, &
+            file_space_id = filespace, mem_space_id = memspace, &
+            xfer_prp = xf_id)
+    end if
+    call h5dclose_f(dset_id, ierr)
+
+  end subroutine mma_read_dist
 
 end submodule mma_hdf5_io

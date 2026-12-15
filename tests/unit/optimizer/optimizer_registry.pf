@@ -1,0 +1,414 @@
+!> Unit tests for the registration of user-defined optimizers.
+!!
+!! A type registered with `register_optimizer` must be created by
+!! `optimizer_factory` from the case file, exactly as a built-in type is. A
+!! registration under the name of a built-in type, or of a type already
+!! registered, is an error, as is a type name that is neither built in nor
+!! registered, and so is a registered allocator that allocates nothing.
+!!
+!! The registry is a module variable, so a type registered in one test is
+!! still registered in the next. Every test therefore registers the custom
+!! type through `ensure_registered`, which does so once.
+module optimizer_registry
+  use pfunit
+  use num_types, only: rp
+  use neko, only: neko_init
+  use json_module, only: json_file
+  use json_utils, only: json_get
+  use utils, only: throw_error, default_throw_error
+  use simulation_m, only: simulation_t
+  use problem, only: problem_t
+  use design, only: design_t
+  use design_3dto1d, only: design_3dto1d_t
+  use optimizer, only: optimizer_t, optimizer_factory, optimizer_allocator, &
+       optimizer_allocate, register_optimizer
+  implicit none
+
+  @TestCase
+  type, extends(MPITestCase) :: test_optimizer_registry_case
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_optimizer_registry_case
+
+  !> A custom optimizer, initialised from the case file. It records what
+  !! its constructor was given, and never runs.
+  type, extends(optimizer_t) :: custom_optimizer_t
+     !> The step length read from `optimization.solver.step`.
+     real(kind=rp) :: step_length = 0.0_rp
+     !> Whether the constructor was given a simulation.
+     logical :: had_simulation = .false.
+   contains
+     procedure, pass(this) :: init_from_json => custom_optimizer_init_from_json
+     procedure, pass(this) :: free => custom_optimizer_free
+     procedure, pass(this) :: initialize => custom_optimizer_initialize
+     procedure, pass(this) :: step => custom_optimizer_step
+     procedure, pass(this) :: validate => custom_optimizer_validate
+     procedure, pass(this) :: write => custom_optimizer_write
+     procedure, pass(this) :: save_checkpoint_components => &
+          custom_optimizer_save_checkpoint_components
+     procedure, pass(this) :: load_checkpoint_components => &
+          custom_optimizer_load_checkpoint_components
+  end type custom_optimizer_t
+
+  !> The type name the custom type is registered under.
+  character(len=*), parameter :: OPTIMIZER_NAME = "custom_test_optimizer"
+
+  !> The type name registered with an allocator that allocates nothing.
+  character(len=*), parameter :: EMPTY_OPTIMIZER_NAME = &
+       "empty_test_optimizer"
+
+  !> The number of design variables of the test design.
+  integer, parameter :: N_DESIGN = 8
+
+  logical :: initialized = .false.
+  logical :: registered = .false.
+
+  !> The number of errors raised since the counter was last reset.
+  integer :: n_errors = 0
+
+contains
+
+  subroutine setUp(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+
+    if (.not. initialized) then
+       initialized = .true.
+       call neko_init()
+    end if
+    call ensure_registered()
+
+  end subroutine setUp
+
+  subroutine tearDown(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+
+    throw_error => default_throw_error
+
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! Tests
+
+  !> A registered optimizer is created by the factory from the case file,
+  !! which reaches the optimizer's own constructor. Without a simulation the
+  !! factory initialises it without one.
+  @test(npes=[1])
+  subroutine registered_optimizer_from_json(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    class(optimizer_t), allocatable :: opt
+    type(problem_t) :: prob
+    type(design_3dto1d_t) :: des
+    type(json_file) :: json
+
+    call des%init_from_components(N_DESIGN)
+    call json%initialize()
+    call json%load_from_string('{"optimization": {"solver": ' // &
+         '{"type": "' // OPTIMIZER_NAME // '", "step": 0.25}}}')
+
+    n_errors = 0
+    throw_error => count_error
+    call optimizer_factory(opt, json, prob, des)
+    @assertEqual(0, n_errors, message = "errors creating the optimizer")
+
+    @assertTrue(allocated(opt), message = "optimizer not allocated")
+    select type (opt)
+    type is (custom_optimizer_t)
+       @assertEqual(0.25_rp, opt%step_length, message = "setting not read")
+       @assertFalse(opt%had_simulation, message = "absent simulation passed")
+    class default
+       @assertTrue(.false., message = "optimizer of the wrong type")
+    end select
+
+    call opt%free()
+    deallocate(opt)
+    call json%destroy()
+    call des%free()
+  end subroutine registered_optimizer_from_json
+
+  !> Given a simulation, the factory passes it on to the constructor of a
+  !! registered optimizer.
+  @test(npes=[1])
+  subroutine registered_optimizer_with_simulation(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    class(optimizer_t), allocatable :: opt
+    type(problem_t) :: prob
+    type(design_3dto1d_t) :: des
+    type(simulation_t) :: sim
+    type(json_file) :: json
+
+    call des%init_from_components(N_DESIGN)
+    call json%initialize()
+    call json%load_from_string('{"optimization": {"solver": ' // &
+         '{"type": "' // OPTIMIZER_NAME // '", "step": 0.5}}}')
+
+    n_errors = 0
+    throw_error => count_error
+    call optimizer_factory(opt, json, prob, des, sim)
+    @assertEqual(0, n_errors, message = "errors creating the optimizer")
+
+    @assertTrue(allocated(opt), message = "optimizer not allocated")
+    select type (opt)
+    type is (custom_optimizer_t)
+       @assertTrue(opt%had_simulation, message = "simulation not passed on")
+    class default
+       @assertTrue(.false., message = "optimizer of the wrong type")
+    end select
+
+    call opt%free()
+    deallocate(opt)
+    call json%destroy()
+    call des%free()
+  end subroutine registered_optimizer_with_simulation
+
+  !> Registering a name that is already registered is an error.
+  @test(npes=[1])
+  subroutine duplicate_registration_is_error(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    procedure(optimizer_allocate), pointer :: allocator
+
+    allocator => custom_optimizer_allocate
+
+    n_errors = 0
+    throw_error => count_error
+    call register_optimizer(OPTIMIZER_NAME, allocator)
+    @assertEqual(1, n_errors, message = "duplicate optimizer accepted")
+  end subroutine duplicate_registration_is_error
+
+  !> Registering the name of a built-in type is an error.
+  @test(npes=[1])
+  subroutine builtin_name_clash_is_error(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    procedure(optimizer_allocate), pointer :: allocator
+
+    allocator => custom_optimizer_allocate
+
+    n_errors = 0
+    throw_error => count_error
+    call register_optimizer("mma", allocator)
+    @assertEqual(1, n_errors, message = "built-in name mma accepted")
+    call register_optimizer("steepest_descent", allocator)
+    @assertEqual(2, n_errors, &
+         message = "built-in name steepest_descent accepted")
+  end subroutine builtin_name_clash_is_error
+
+  !> A type name that is neither built in nor registered is an error, and
+  !! nothing is allocated.
+  @test(npes=[1])
+  subroutine unknown_type_is_error(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    class(optimizer_t), allocatable :: opt
+
+    n_errors = 0
+    throw_error => count_error
+    call optimizer_allocator(opt, "no_such_optimizer")
+    @assertEqual(1, n_errors, message = "unknown optimizer accepted")
+    @assertFalse(allocated(opt), message = "unknown optimizer allocated")
+  end subroutine unknown_type_is_error
+
+  !> A registered allocator that allocates nothing is an error raised by
+  !! the allocator, and nothing is allocated.
+  @test(npes=[1])
+  subroutine unallocated_is_error(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    class(optimizer_t), allocatable :: opt
+
+    n_errors = 0
+    throw_error => count_error
+    call optimizer_allocator(opt, EMPTY_OPTIMIZER_NAME)
+    @assertEqual(1, n_errors, message = "errors for an empty optimizer")
+    @assertFalse(allocated(opt), message = "empty optimizer allocated")
+  end subroutine unallocated_is_error
+
+  !> The factory raises one error for an unknown type, and initialises
+  !! nothing, when the error handler does not stop.
+  @test(npes=[1])
+  subroutine factory_unknown_type_is_error(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    class(optimizer_t), allocatable :: opt
+    type(problem_t) :: prob
+    type(design_3dto1d_t) :: des
+    type(json_file) :: json
+
+    call des%init_from_components(N_DESIGN)
+    call json%initialize()
+    call json%load_from_string( &
+         '{"optimization": {"solver": {"type": "no_such_optimizer"}}}')
+
+    n_errors = 0
+    throw_error => count_error
+    call optimizer_factory(opt, json, prob, des)
+    @assertEqual(1, n_errors, message = "errors for an unknown optimizer")
+    @assertFalse(allocated(opt), message = "unknown optimizer allocated")
+
+    call json%destroy()
+    call des%free()
+  end subroutine factory_unknown_type_is_error
+
+  !> The factory raises one error for a registered allocator that allocates
+  !! nothing, and initialises nothing, when the error handler does not stop.
+  @test(npes=[1])
+  subroutine factory_unallocated_is_error(this)
+    class(test_optimizer_registry_case), intent(inout) :: this
+    class(optimizer_t), allocatable :: opt
+    type(problem_t) :: prob
+    type(design_3dto1d_t) :: des
+    type(json_file) :: json
+
+    call des%init_from_components(N_DESIGN)
+    call json%initialize()
+    call json%load_from_string('{"optimization": {"solver": ' // &
+         '{"type": "' // EMPTY_OPTIMIZER_NAME // '"}}}')
+
+    n_errors = 0
+    throw_error => count_error
+    call optimizer_factory(opt, json, prob, des)
+    @assertEqual(1, n_errors, message = "errors for an empty optimizer")
+    @assertFalse(allocated(opt), message = "empty optimizer allocated")
+
+    call json%destroy()
+    call des%free()
+  end subroutine factory_unallocated_is_error
+
+  ! ========================================================================== !
+  ! Helpers
+
+  !> Register the custom type, once per test run.
+  subroutine ensure_registered()
+    procedure(optimizer_allocate), pointer :: allocator
+
+    if (registered) return
+    registered = .true.
+
+    allocator => custom_optimizer_allocate
+    call register_optimizer(OPTIMIZER_NAME, allocator)
+
+    allocator => empty_optimizer_allocate
+    call register_optimizer(EMPTY_OPTIMIZER_NAME, allocator)
+  end subroutine ensure_registered
+
+  !> Count an error in place of stopping.
+  !! @param filename The file that raised the error.
+  !! @param line_number The line that raised the error.
+  !! @param message The error message, if any.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+  end subroutine count_error
+
+  !> Allocate an optimizer as a `custom_optimizer_t`.
+  !! @param object The optimizer to allocate.
+  subroutine custom_optimizer_allocate(object)
+    class(optimizer_t), allocatable, intent(inout) :: object
+    allocate(custom_optimizer_t::object)
+  end subroutine custom_optimizer_allocate
+
+  !> Allocate nothing, as a faulty optimizer allocator might.
+  !! @param object The optimizer, left unallocated.
+  subroutine empty_optimizer_allocate(object)
+    class(optimizer_t), allocatable, intent(inout) :: object
+  end subroutine empty_optimizer_allocate
+
+  ! ========================================================================== !
+  ! The custom optimizer
+
+  !> Read the step length and record whether a simulation was given.
+  !! @param this The optimizer.
+  !! @param parameters The case file.
+  !! @param problem The problem, unused.
+  !! @param design The design, unused.
+  !! @param simulation The simulation, only checked for presence.
+  subroutine custom_optimizer_init_from_json(this, parameters, problem, &
+       design, simulation)
+    class(custom_optimizer_t), intent(inout) :: this
+    type(json_file), intent(inout) :: parameters
+    class(problem_t), intent(inout) :: problem
+    class(design_t), intent(in) :: design
+    type(simulation_t), optional, intent(in) :: simulation
+
+    call json_get(parameters, "optimization.solver.step", this%step_length)
+    this%had_simulation = present(simulation)
+  end subroutine custom_optimizer_init_from_json
+
+  !> Reset the optimizer.
+  !! @param this The optimizer.
+  subroutine custom_optimizer_free(this)
+    class(custom_optimizer_t), intent(inout) :: this
+
+    this%step_length = 0.0_rp
+    this%had_simulation = .false.
+    call this%free_base()
+  end subroutine custom_optimizer_free
+
+  !> Do nothing; the optimizer never runs.
+  !! @param this The optimizer.
+  !! @param problem The problem, unused.
+  !! @param design The design, unused.
+  !! @param simulation The simulation, unused.
+  subroutine custom_optimizer_initialize(this, problem, design, simulation)
+    class(custom_optimizer_t), intent(inout) :: this
+    class(problem_t), intent(inout) :: problem
+    class(design_t), intent(inout) :: design
+    type(simulation_t), optional, intent(inout) :: simulation
+  end subroutine custom_optimizer_initialize
+
+  !> Report convergence at once; the optimizer never runs.
+  !! @param this The optimizer.
+  !! @param iter The iteration, unused.
+  !! @param problem The problem, unused.
+  !! @param design The design, unused.
+  !! @param simulation The simulation, unused.
+  logical function custom_optimizer_step(this, iter, problem, design, &
+       simulation) result(converged)
+    class(custom_optimizer_t), intent(inout) :: this
+    integer, intent(in) :: iter
+    class(problem_t), intent(inout) :: problem
+    class(design_t), intent(inout) :: design
+    type(simulation_t), optional, intent(inout) :: simulation
+
+    converged = .true.
+  end function custom_optimizer_step
+
+  !> Do nothing; the optimizer never runs.
+  !! @param this The optimizer.
+  !! @param problem The problem, unused.
+  !! @param design The design, unused.
+  subroutine custom_optimizer_validate(this, problem, design)
+    class(custom_optimizer_t), intent(inout) :: this
+    class(problem_t), intent(in) :: problem
+    class(design_t), intent(in) :: design
+  end subroutine custom_optimizer_validate
+
+  !> Do nothing; the optimizer never runs.
+  !! @param this The optimizer.
+  !! @param iter The iteration, unused.
+  !! @param problem The problem, unused.
+  subroutine custom_optimizer_write(this, iter, problem)
+    class(custom_optimizer_t), intent(inout) :: this
+    integer, intent(in) :: iter
+    class(problem_t), intent(inout) :: problem
+  end subroutine custom_optimizer_write
+
+  !> Do nothing; the optimizer has no state to save.
+  !! @param this The optimizer.
+  !! @param filename The checkpoint file, unused.
+  !! @param overwrite Whether to overwrite the file, unused.
+  subroutine custom_optimizer_save_checkpoint_components(this, filename, &
+       overwrite)
+    class(custom_optimizer_t), intent(inout) :: this
+    character(len=*), intent(in) :: filename
+    logical, intent(in), optional :: overwrite
+  end subroutine custom_optimizer_save_checkpoint_components
+
+  !> Do nothing; the optimizer has no state to load.
+  !! @param this The optimizer.
+  !! @param filename The checkpoint file, unused.
+  subroutine custom_optimizer_load_checkpoint_components(this, filename)
+    class(custom_optimizer_t), intent(inout) :: this
+    character(len=*), intent(in) :: filename
+  end subroutine custom_optimizer_load_checkpoint_components
+
+end module optimizer_registry

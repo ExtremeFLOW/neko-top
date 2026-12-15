@@ -1,0 +1,75 @@
+!> Unit tests for the constraint check on the final design of the MMA
+!! optimizer.
+!!
+!! A constraint g <= 0 holds when its value is not positive, and the check is
+!! exact: a value above zero is rejected however small it is, and so is a NaN.
+module mma_optimizer_feasibility
+  use pfunit
+  use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+  use, intrinsic :: ieee_exceptions, only: ieee_invalid, ieee_status_type, &
+       ieee_get_status, ieee_set_status, ieee_support_halting, &
+       ieee_set_halting_mode
+  use num_types, only: rp
+  use mma_optimizer, only: mma_optimizer_feasible
+
+  implicit none
+
+contains
+
+  !> Constraint values that are not positive are accepted.
+  @test
+  subroutine satisfied_is_accepted()
+    real(kind=rp) :: values(2)
+
+    values = [-1.0_rp, -0.04_rp]
+    @assertTrue(mma_optimizer_feasible(values), 'negative values')
+
+    values = [-1.0_rp, 0.0_rp]
+    @assertTrue(mma_optimizer_feasible(values), 'a zero value')
+
+  end subroutine satisfied_is_accepted
+
+  !> A constraint value above zero is rejected, however small, in any
+  !! constraint.
+  @test
+  subroutine positive_is_rejected()
+    real(kind=rp) :: values(3)
+
+    ! The final tip deflection with which the 1d_beam example once failed,
+    ! next to stress constraints that hold
+    values = [2.224e-7_rp, -0.04_rp, -0.04_rp]
+    @assertFalse(mma_optimizer_feasible(values), 'the 1d_beam tip')
+
+    ! The smallest positive normal number
+    values = [-0.04_rp, tiny(1.0_rp), -0.04_rp]
+    @assertFalse(mma_optimizer_feasible(values), 'just above zero')
+
+    values = [-0.04_rp, -0.04_rp, 0.25_rp]
+    @assertFalse(mma_optimizer_feasible(values), 'last constraint')
+
+  end subroutine positive_is_rejected
+
+  !> A NaN constraint value is rejected. It exceeds nothing, so a check for
+  !! values above zero alone would accept it.
+  @test
+  subroutine nan_is_rejected()
+    real(kind=rp) :: values(2)
+    type(ieee_status_type) :: fp_status
+    logical :: feasible
+
+    values = [-0.04_rp, ieee_value(1.0_rp, ieee_quiet_nan)]
+
+    ! Comparisons with the NaN raise IEEE_INVALID, which halts a build with
+    ! -ffpe-trap=invalid, so halting is off for this call only
+    call ieee_get_status(fp_status)
+    if (ieee_support_halting(ieee_invalid)) then
+       call ieee_set_halting_mode(ieee_invalid, .false.)
+    end if
+    feasible = mma_optimizer_feasible(values)
+    call ieee_set_status(fp_status)
+
+    @assertFalse(feasible, 'a NaN value')
+
+  end subroutine nan_is_rejected
+
+end module mma_optimizer_feasibility
