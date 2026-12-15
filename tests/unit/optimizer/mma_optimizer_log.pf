@@ -1,9 +1,9 @@
-! The log of the MMA optimizer, optimization_data.csv, has the columns of
-! the KKT residuals, and the column of the scaling factor of the constraints
-! only when there are any. Without constraints the factor scales nothing, so
-! that the column is not written. The optimizer is initialised from JSON on a
-! stub design, without objectives or constraints, writes the row of
-! iteration 0, and the header and the row are read back.
+!> The log of the MMA optimizer, optimization_data.csv, has the columns of
+!! the KKT residuals, and the column of the scaling factor of the constraints
+!! only when there are any. Without constraints the factor scales nothing, so
+!! that the column is not written. The optimizer is initialised from JSON on
+!! a stub design, without objectives or constraints, writes the row of
+!! iteration 0, and the header and the row are read back.
 module mma_optimizer_log
   use pfunit
   use num_types, only: rp
@@ -116,6 +116,9 @@ contains
   ! ========================================================================== !
   ! stub_design_t
 
+  !> Initialise the stub design with its values.
+  !! @param this The stub design.
+  !! @param x0 The values of the design.
   subroutine stub_design_init(this, x0)
     class(stub_design_t), intent(inout) :: this
     real(kind=rp), intent(in) :: x0(:)
@@ -124,6 +127,8 @@ contains
     this%values = x0
   end subroutine stub_design_init
 
+  !> Free the stub design.
+  !! @param this The stub design.
   subroutine stub_design_free(this)
     class(stub_design_t), intent(inout) :: this
 
@@ -131,6 +136,9 @@ contains
     call this%free_base()
   end subroutine stub_design_free
 
+  !> Copy the values of the stub design.
+  !! @param this The stub design.
+  !! @param values The vector to copy the values to, of the design's size.
   subroutine stub_design_get_values(this, values)
     class(stub_design_t), intent(in) :: this
     type(vector_t), intent(inout) :: values
@@ -139,20 +147,31 @@ contains
     call values%copy_from(HOST_TO_DEVICE, .true.)
   end subroutine stub_design_get_values
 
+  !> Keep the values of the stub design, which the test does not update.
+  !! @param this The stub design.
+  !! @param values The new values, ignored.
   subroutine stub_design_update_design(this, values)
     class(stub_design_t), intent(inout) :: this
     type(vector_t), intent(inout) :: values
   end subroutine stub_design_update_design
 
+  !> The stub design has no mapping, so that this does nothing.
+  !! @param this The stub design.
   subroutine stub_design_map_forward(this)
     class(stub_design_t), intent(inout) :: this
   end subroutine stub_design_map_forward
 
+  !> The stub design has no mapping, so that this does nothing.
+  !! @param this The stub design.
+  !! @param sensitivity The sensitivity, ignored.
   subroutine stub_design_map_backward(this, sensitivity)
     class(stub_design_t), intent(inout) :: this
     type(vector_t), intent(in) :: sensitivity
   end subroutine stub_design_map_backward
 
+  !> The stub design writes no output.
+  !! @param this The stub design.
+  !! @param idx The index of the output, ignored.
   subroutine stub_design_write(this, idx)
     class(stub_design_t), intent(inout) :: this
     integer, intent(in) :: idx

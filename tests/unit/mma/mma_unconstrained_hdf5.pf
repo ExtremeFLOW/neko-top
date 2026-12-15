@@ -184,10 +184,12 @@ contains
 
   !> Every other mismatch in m is one error, and a matching m none: that of
   !! a checkpoint with m = 1 written by this version, with its format
-  !! attribute, and that of an earlier version with m = 2. A
-  !! mismatch in epsimin is still one error with constraints, as only that of
-  !! the dummy constraint is not compared. The objects other than the dummy
-  !! constraint get the same epsimin, whose default depends on m.
+  !! attribute, that of an earlier version with m = 2, and that of a
+  !! checkpoint without constraints of this version, which holds neither
+  !! max_iter nor epsimin, loaded into an object with a constraint. epsimin
+  !! is only compared when both the object and the checkpoint have
+  !! constraints, and a mismatch in it is then one error. The objects get
+  !! the same epsimin, whose default depends on m.
   @test(npes=[2])
   subroutine other_m_mismatch(this)
     class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
@@ -228,6 +230,13 @@ contains
     call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
     call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
     @assertEqual(1, n_errors, message = "errors, m = 1 into m = 0")
+
+    ! m = 0 of this version into m = 1
+    call init_mma_m(this%saved, this%x, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call save_fresh(this%saved, 'mma_unconstrained_m0.h5')
+    call init_mma_m(this%loaded, this%x_other, n, offset, 1, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m0.h5')
+    @assertEqual(1, n_errors, message = "errors, m = 0 into m = 1")
 
     ! m = 1 into m = 1, the control
     call init_mma_m(this%loaded, this%x_other, n, offset, 1, 'cpu', 1.0e-9_rp)

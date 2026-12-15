@@ -92,12 +92,12 @@ module mma
   type, public :: mma_t
      private
      integer :: n, m, n_global
-     !> Iteration limit of the subsolvers, only set when m > 0
+     !> Iteration limit of the subsolvers, 0 when m = 0
      integer :: max_iter
      real(kind=rp) :: asyinit, asyincr, asydecr, residumax, residunorm
-     !> Smallest barrier parameter of the subsolvers, only set when m > 0
+     !> Smallest barrier parameter of the subsolvers, 0 when m = 0
      real(kind=rp) :: epsimin
-     !> Coefficient of z in the subproblem, only set when m > 0
+     !> Coefficient of z in the subproblem, 0 when m = 0
      real(kind=rp) :: a0
      real(kind=rp) :: move_limit = 0.2_rp
      type(vector_t) :: xold1, xold2, low, upp, alpha, beta, xmax, xmin
@@ -110,8 +110,8 @@ module mma
      logical :: unconstrained_problem = .false.
      type(scratch_registry_t) :: scratch
      character(len=:), allocatable :: subsolver, bcknd
-     !> Bracket and bisection safeguard in the dip subsolver (m = 1), only
-     !! set when m > 0
+     !> Bracket and bisection safeguard in the dip subsolver (m = 1), false
+     !! when m = 0
      logical :: bisection = .false.
 
      ! Internal dummy variables for MMA
@@ -121,7 +121,7 @@ module mma
      type(vector_t) :: bi
 
      !---nesessary for KKT check after updating df0dx, fval, dfdx --------
-     !> The variable z of the subproblem and its dual, only set when m > 0
+     !> The variable z of the subproblem and its dual, 0 when m = 0
      real(kind=rp) :: z, zeta
      ! Duals of the subproblem, only initialised when m > 0
      type(vector_t) :: y, lambda, s, mu
@@ -138,6 +138,7 @@ module mma
      procedure, public, pass(this) :: get_residumax => mma_get_residumax
      procedure, public, pass(this) :: get_residunorm => mma_get_residunorm
      procedure, public, pass(this) :: get_max_iter => mma_get_max_iter
+     procedure, public, pass(this) :: get_bisection => mma_get_bisection
      procedure, public, pass(this) :: get_backend_and_subsolver => &
           mma_get_backend_and_subsolver
 
@@ -442,6 +443,15 @@ contains
     ! Release the solver handle and the buffers that the device linear solver
     ! keeps between solves
     if (NEKO_BCKND_DEVICE .eq. 1) call device_solve_linear_system_free()
+
+    ! The parameters that only exist with constraints, so that none survives
+    ! into an object without constraints initialised after one with
+    this%max_iter = 0
+    this%epsimin = 0.0_rp
+    this%bisection = .false.
+    this%z = 0.0_rp
+    this%zeta = 0.0_rp
+    this%a0 = 0.0_rp
 
     this%is_initialized = .false.
     this%is_updated = .false.
@@ -981,13 +991,21 @@ contains
   end function mma_get_residunorm
 
   !> Get the maximum number of iterations for the mma_subsolve inner loop.
-  !! It is only set when m > 0, as the subproblem without constraints is
-  !! solved in closed form.
+  !! It is 0 without constraints, as the subproblem is then solved in closed
+  !! form.
   pure function mma_get_max_iter(this) result(max_iter_value)
     class(mma_t), intent(in) :: this
     integer :: max_iter_value
     max_iter_value = this%max_iter
   end function mma_get_max_iter
+
+  !> Get whether the dip subsolver safeguards its dual iteration by a
+  !! bracket and bisection. It is false without constraints.
+  pure function mma_get_bisection(this) result(bisection)
+    class(mma_t), intent(in) :: this
+    logical :: bisection
+    bisection = this%bisection
+  end function mma_get_bisection
 
   !> Get the maximum number of iterations for the mma_subsolve inner loop
   pure function mma_get_backend_and_subsolver(this) result(backend_subsolver)

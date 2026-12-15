@@ -212,10 +212,11 @@ endif()
 # must round-trip, hold no datasets of a0, a, c and d nor the attributes
 # max_iter and epsimin, ignore those attributes where an earlier version
 # wrote them, and resume to the same design bit for bit, with the design
-# variables spread over both ranks and on either one. A checkpoint with the one dummy constraint that earlier
-# versions gave a problem without constraints must load into one without,
-# and continue as with the dummy constraint; any other mismatch in m must
-# remain an error. It needs HDF5 and two ranks on every backend, as above.
+# variables spread over both ranks and on either one. A checkpoint with the
+# one dummy constraint that earlier versions gave a problem without
+# constraints must load into one without, and continue as with the dummy
+# constraint; any other mismatch in m must remain an error. It needs HDF5
+# and two ranks on every backend, as above.
 if (HAVE_HDF5)
     add_pfunit_ctest(mma_unconstrained_hdf5
         TEST_SOURCES mma_unconstrained_hdf5.pf

@@ -132,7 +132,10 @@ artificial variable \f$z\f$, and `scale` and `auto_scale` scale the
 constraints only. They are not read, logged or written to the checkpoint
 without constraints, `optimization_data.csv` then has no `scaling factor`
 column, and the schema rejects each of them, whatever its value (`false`
-included), when `optimization.constraints` is absent or empty. The
+included), when `optimization.constraints` is absent or empty. A restart
+of such a problem whose log was written by an earlier version, with that
+column, writes the rest of its log to a new file, see
+\ref configuration-checkpointing "Checkpointing and restart". The
 parameters `subsolver`, `asyinit`, `asyincr`, `asydecr`, `move_limit`,
 `xmin`, `xmax` and `backend` apply with and without constraints: without
 constraints, `subsolver` selects the regularisation of the objective's
@@ -479,6 +482,16 @@ gradient matches the one from the original run. The optimization log and the
 optimizer's design, sensitivity, forward and adjoint output of the
 checkpointed iteration are not written again, since the run that produced the
 checkpoint already wrote them: the output continues with the next iteration.
+
+A restart appends its rows to `optimization_data.csv` when the first line of
+that file is the header of the restarted run, compared without whitespace and
+line endings. A log with another header, such as one written by an earlier
+version with other columns, is left as it is: the restart writes the rest of
+its log to `optimization_data_1.csv` instead, with its own header, and says so
+in a warning in the log. If that file exists with another header too,
+`optimization_data_2.csv` is tried, and so on, while an existing file with the
+header of the run is appended to. A log of another name is numbered the same
+way.
 
 Parameters related to checkpointing can be set under the `optimization.solver`
 section of the case file.
