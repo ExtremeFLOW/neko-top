@@ -983,6 +983,7 @@ contains
   !> Get the maximum number of iterations for the mma_subsolve inner loop.
   !! It is 0 without constraints, as the subproblem is then solved in closed
   !! form.
+  !! @param this The MMA object.
   pure function mma_get_max_iter(this) result(max_iter_value)
     class(mma_t), intent(in) :: this
     integer :: max_iter_value
@@ -991,6 +992,7 @@ contains
 
   !> Get whether the dip subsolver safeguards its dual iteration by a
   !! bracket and bisection. It is false without constraints.
+  !! @param this The MMA object.
   pure function mma_get_bisection(this) result(bisection)
     class(mma_t), intent(in) :: this
     logical :: bisection
