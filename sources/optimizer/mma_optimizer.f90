@@ -270,15 +270,17 @@ contains
     call problem%get_constraint_values(constraint_value)
     call problem%get_constraint_sensitivities(constraint_sensitivities)
 
+    ! A Brinkman design holds the objective sensitivity mapped back through
+    ! its mapping cascade
     select type (des => design)
     type is (brinkman_design_t)
        call des%get_sensitivity(objective_sensitivities)
-       ! Convert gradient to directional derivative
-       call des%project_sensitivity(objective_sensitivities)
-       call des%project_sensitivity(constraint_sensitivities)
     class default
        call problem%get_objective_sensitivities(objective_sensitivities)
     end select
+    ! Convert gradient to directional derivative
+    call design%project_sensitivity(objective_sensitivities)
+    call design%project_sensitivity(constraint_sensitivities)
 
     ! Check the KKT conditions and check for convergence
     call this%mma%KKT(x, objective_sensitivities, &
@@ -322,15 +324,17 @@ contains
     call problem%get_constraint_values(constraint_value)
     call problem%get_constraint_sensitivities(constraint_sensitivities)
 
+    ! A Brinkman design holds the objective sensitivity mapped back through
+    ! its mapping cascade
     select type (des => design)
     type is (brinkman_design_t)
        call des%get_sensitivity(objective_sensitivities)
-       ! Convert gradient to directional derivative
-       call des%project_sensitivity(objective_sensitivities)
-       call des%project_sensitivity(constraint_sensitivities)
     class default
        call problem%get_objective_sensitivities(objective_sensitivities)
     end select
+    ! Convert gradient to directional derivative
+    call design%project_sensitivity(objective_sensitivities)
+    call design%project_sensitivity(constraint_sensitivities)
 
     ! Execute the scaling
     if (this%auto_scale) then
@@ -363,15 +367,17 @@ contains
     call problem%get_constraint_values(constraint_value)
     call problem%get_constraint_sensitivities(constraint_sensitivities)
 
+    ! A Brinkman design holds the objective sensitivity mapped back through
+    ! its mapping cascade
     select type (des => design)
     type is (brinkman_design_t)
        call des%get_sensitivity(objective_sensitivities)
-       ! Convert gradient to directional derivative
-       call des%project_sensitivity(objective_sensitivities)
-       call des%project_sensitivity(constraint_sensitivities)
     class default
        call problem%get_objective_sensitivities(objective_sensitivities)
     end select
+    ! Convert gradient to directional derivative
+    call design%project_sensitivity(objective_sensitivities)
+    call design%project_sensitivity(constraint_sensitivities)
 
     ! Scale the constraints with the factor used in the update, such that they
     ! are consistent with the multipliers of the scaled subproblem

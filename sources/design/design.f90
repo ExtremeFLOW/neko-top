@@ -38,6 +38,7 @@ module design
   use simulation_m, only: simulation_t
   use num_types, only: rp
   use vector, only: vector_t
+  use matrix, only: matrix_t
   use vector_math, only: vector_glsc2
   use utils, only: neko_error, filename_suffix
   use comm, only: neko_comm
@@ -136,6 +137,15 @@ module design
      !> Retrieve the mass matrix of the design.
      procedure, public, pass(this) :: get_mass_matrix => &
           design_get_mass_matrix
+     !> Project a vector sensitivity before optimization.
+     procedure, public, pass(this) :: project_sensitivity_vector => &
+          design_project_sensitivity_vector
+     !> Project a matrix sensitivity before optimization.
+     procedure, public, pass(this) :: project_sensitivity_matrix => &
+          design_project_sensitivity_matrix
+     !> Project a sensitivity in place before optimization.
+     generic, public :: project_sensitivity => &
+          project_sensitivity_vector, project_sensitivity_matrix
 
      !> Getter of x vector
      procedure, pass(this) :: design_get_x
@@ -474,6 +484,36 @@ contains
 
     call neko_error('Design "' // this%name // '" has no mass matrix')
   end subroutine design_get_mass_matrix
+
+  !> Project a sensitivity, in place, before the optimizer uses it.
+  !! @details The optimizers pass every objective and constraint
+  !! sensitivity through this, without knowing the type of the design, and
+  !! treat the result as the partial derivatives with respect to the design
+  !! values. A sensitivity is the gradient in the inner product weighted
+  !! with the mass matrix of the design, so without a mass matrix it is the
+  !! partial derivative already, and by default nothing is done. A design
+  !! that declares a mass matrix overrides this, together with
+  !! `project_sensitivity_matrix`: multiplying by its mass matrix gives the
+  !! partial derivatives, and `brinkman_design_t` multiplies by the mean of
+  !! its mass matrix instead.
+  !! @param this The design object.
+  !! @param sensitivity The sensitivity, of the size of the design.
+  subroutine design_project_sensitivity_vector(this, sensitivity)
+    class(design_t), intent(inout) :: this
+    type(vector_t), intent(inout) :: sensitivity
+  end subroutine design_project_sensitivity_vector
+
+  !> Project the sensitivities of several functionals, in place, before the
+  !! optimizer uses them.
+  !! @details As `project_sensitivity_vector`, for one sensitivity per row,
+  !! a matrix of the number of functionals by the size of the design. By
+  !! default nothing is done.
+  !! @param this The design object.
+  !! @param sensitivity The sensitivities, one per row.
+  subroutine design_project_sensitivity_matrix(this, sensitivity)
+    class(design_t), intent(inout) :: this
+    type(matrix_t), intent(inout) :: sensitivity
+  end subroutine design_project_sensitivity_matrix
 
   subroutine design_get_x(this, x)
     class(design_t), intent(in) :: this

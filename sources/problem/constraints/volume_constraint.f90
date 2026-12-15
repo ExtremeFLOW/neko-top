@@ -262,10 +262,11 @@ contains
     ! The sensitivity is the gradient in the inner product weighted with the
     ! mass matrix of the design, so the weights drop out of it: the partial
     ! derivative of the value with respect to value i is the weight of i
-    ! times the sensitivity. The optimizers do not apply these weights:
-    ! `project_sensitivity` multiplies the sensitivity by the scalar `avg_B`,
-    ! and the optimizers call it only for a `brinkman_design_t`. With unit
-    ! weights the sensitivity is the partial derivative itself.
+    ! times the sensitivity. The optimizers pass the sensitivity through the
+    ! `project_sensitivity` of the design, which does nothing by default and
+    ! which a design with a mass matrix overrides: `brinkman_design_t`
+    ! multiplies by the scalar `avg_B`, the mean of its mass matrix. With
+    ! unit weights the sensitivity is the partial derivative itself.
     call vector_cfill(this%sensitivity, -1.0_rp / this%volume_domain)
     if (this%is_max) then
        call vector_cmult(this%sensitivity, -1.0_rp)

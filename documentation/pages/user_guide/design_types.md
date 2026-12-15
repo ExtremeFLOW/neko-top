@@ -186,14 +186,29 @@ end subroutine my_design_allocate
 By default a design has no mass matrix, and quantities summed over the design,
 such as the [volume constraint](@ref constraint_volume), give every design
 value weight 1. A design whose values are the nodal values of a field on a mesh
-declares the lumped mass matrix of that mesh by overriding two procedures of
+declares the lumped mass matrix of that mesh by overriding four procedures of
 `design_t`:
 
 - `has_mass_matrix(this)`, a logical function, to return `.true.`;
 - `get_mass_matrix(this, mass)`, to fill the `vector_t` `mass`, of the size
   of the design, with one weight per design value on this rank, in the order
   of the values. Like `get_values`, it writes the device copy of `mass` on a
-  device backend, and the host copy otherwise.
+  device backend, and the host copy otherwise;
+- `project_sensitivity_vector(this, sensitivity)` and
+  `project_sensitivity_matrix(this, sensitivity)`, the two specifics of the
+  generic `project_sensitivity`, to project in place a `vector_t`
+  sensitivity, and a `matrix_t` with one sensitivity per row.
+
+The sensitivities of the objectives and constraints are gradients in the inner
+product weighted with the mass matrix of the design, so the partial derivative
+with respect to design value \f$i\f$ is its weight \f$B_i\f$ times the
+sensitivity. The optimizers pass every sensitivity through
+`project_sensitivity`, whatever the type of the design, and use the result as
+the partial derivatives. By default it does nothing, which is right for a
+design without a mass matrix. A design with a mass matrix multiplies by it,
+for the partial derivatives, or by another weight of its choice: `brinkman`
+multiplies by the mean of its mass matrix, which avoids lumpy designs on
+non-uniform meshes.
 
 The volume of a design with a mass matrix is then weighted with it. A mask or
 a mapping of the volume constraint acts on the nodes of the fluid mesh, so it

@@ -276,6 +276,12 @@ weight 1: for a design of \f$N\f$ values over all ranks,
 \mathcal{C} = \frac{1}{N}\sum_{i=1}^{N} \rho_i.
 \f]
 
+The sensitivity of the constraint is the gradient in the inner product
+weighted with the mass matrix of the design. The optimizers turn it into
+partial derivatives through the design's `project_sensitivity`, so a custom
+design that declares a mass matrix overrides that too (see
+[declaring a mass matrix](@ref design_types-custom-mass)).
+
 A mask (`mask_name`) or a `mapping` needs a design with a mass matrix and one
 value per node of the fluid mesh, since both act on the nodes of the fluid
 mesh; with any other design, either stops with an error when the constraint is

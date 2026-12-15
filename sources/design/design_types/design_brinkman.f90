@@ -230,14 +230,14 @@ module brinkman_design
      !! directional derivatives
      procedure, pass(this) :: convert_to_directional_derivative => &
           brinkman_design_convert_to_directional_derivative
-     !> Project a vector sensitivity before optimization.
-     procedure, pass(this) :: project_sensitivity_vector => &
+     !> Project a vector sensitivity before optimization, overriding the
+     !! specific of the `project_sensitivity` generic of `design_t`.
+     procedure, public, pass(this) :: project_sensitivity_vector => &
           brinkman_design_project_sensitivity_vector
-     !> Project a matrix sensitivity before optimization.
-     procedure, pass(this) :: project_sensitivity_matrix => &
+     !> Project a matrix sensitivity before optimization, overriding the
+     !! specific of the `project_sensitivity` generic of `design_t`.
+     procedure, public, pass(this) :: project_sensitivity_matrix => &
           brinkman_design_project_sensitivity_matrix
-     generic, public :: project_sensitivity => &
-          project_sensitivity_vector, project_sensitivity_matrix
 
      !> Mass-weighted norm of a design-sized vector.
      procedure, pass(this) :: norm => brinkman_design_norm
