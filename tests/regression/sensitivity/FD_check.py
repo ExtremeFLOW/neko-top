@@ -113,13 +113,45 @@ def direction_name(direction):
     return DIRECTION_NAMES.get(direction, str(direction))
 
 
+def parse_row(path, line, row):
+    """Parse one data row of a driver-written CSV.
+
+    A data row is exactly ``len(COLUMNS)`` finite numbers, the first of them
+    a known direction identifier. Anything else, a repeated header
+    included, stops the comparison with the reason.
+
+    Returns the direction identifier and the values of the row.
+    """
+    if row == COLUMNS:
+        raise SystemExit(f"{path}:{line}: a second header; the file "
+                         "holds more than one run.")
+    if len(row) != len(COLUMNS):
+        raise SystemExit(f"{path}:{line}: {len(row)} columns, expected "
+                         f"{len(COLUMNS)}.")
+    try:
+        values = [float(cell) for cell in row]
+    except ValueError as error:
+        raise SystemExit(f"{path}:{line}: malformed data row ({error}).")
+    # float() accepts nan and inf. A NaN in any row but the first of a
+    # block would be passed over by the max() of compare(), so neither
+    # file may carry one.
+    for name, value in zip(COLUMNS, values):
+        if not math.isfinite(value):
+            raise SystemExit(f"{path}:{line}: {name} is not finite "
+                             f"({value}).")
+    direction = int(values[0])
+    if direction != values[0] or direction not in DIRECTION_NAMES:
+        raise SystemExit(f"{path}:{line}: unknown direction {row[0]}.")
+    return direction, values
+
+
 def read_csv(path):
     """Read a driver-written CSV into {direction: {column: [values]}}.
 
     The header must be the first line and appear once; every other line is
-    a data row of exactly ``len(COLUMNS)`` finite numbers. The rows of a
-    direction must form one contiguous block with strictly descending step
-    magnitudes. Anything else stops the comparison with the reason.
+    a data row, see parse_row(). The rows of a direction must form one
+    contiguous block with strictly descending step magnitudes. Anything
+    else stops the comparison with the reason.
 
     Deliberately stdlib-only: this runs inside a ctest gate, and the gate
     should not be able to fail (or, worse, be skipped) because a plotting
@@ -136,26 +168,7 @@ def read_csv(path):
     blocks = {}
     previous = None
     for line, row in enumerate(rows[1:], start=2):
-        if row == COLUMNS:
-            raise SystemExit(f"{path}:{line}: a second header; the file "
-                             "holds more than one run.")
-        if len(row) != len(COLUMNS):
-            raise SystemExit(f"{path}:{line}: {len(row)} columns, expected "
-                             f"{len(COLUMNS)}.")
-        try:
-            values = [float(cell) for cell in row]
-        except ValueError as error:
-            raise SystemExit(f"{path}:{line}: malformed data row ({error}).")
-        # float() accepts nan and inf. A NaN in any row but the first of a
-        # block would be passed over by the max() of compare(), so neither
-        # file may carry one.
-        for name, value in zip(COLUMNS, values):
-            if not math.isfinite(value):
-                raise SystemExit(f"{path}:{line}: {name} is not finite "
-                                 f"({value}).")
-        direction = int(values[0])
-        if direction != values[0] or direction not in DIRECTION_NAMES:
-            raise SystemExit(f"{path}:{line}: unknown direction {row[0]}.")
+        direction, values = parse_row(path, line, row)
 
         if direction != previous:
             if direction in blocks:
@@ -242,12 +255,40 @@ def reference_path(csv_file, reference_dir):
     return os.path.join(reference_dir, ref_name)
 
 
+def plot_file(axis, csv_file, blocks, reference_blocks):
+    """Plot the error of one CSV against the step, on one panel.
+
+    One line per direction, and a dashed line of the same colour for the
+    direction's reference, if it has one.
+    """
+    for direction, block in sorted(blocks.items()):
+        line = axis.loglog(_abs(block["perturbation"]),
+                           _abs(block["error"]),
+                           marker="o",
+                           linestyle="-",
+                           label=direction_name(direction))
+        reference = reference_blocks.get(direction)
+        if reference is not None:
+            axis.loglog(_abs(reference["perturbation"]),
+                        _abs(reference["error"]),
+                        linestyle="--",
+                        color=line[0].get_color(),
+                        label=f"{direction_name(direction)} (ref)")
+
+    name = csv_file.split("FD_check_")[-1].replace(".csv", "")
+    axis.set_title(name)
+    axis.set_xlabel("|Perturbation|")
+    axis.set_ylabel("|Error|")
+    axis.grid(True, which="both", linestyle="--", linewidth=0.5)
+    axis.legend()
+
+
 def plot(csv_files, frames, references):
     """Plot every CSV against its reference; only used in sweep mode.
 
-    One panel per file, one line per direction. matplotlib is imported
-    here rather than at module scope so the ctest gate (which always
-    passes --no-plot) never needs it installed.
+    One panel per file, see plot_file(). matplotlib is imported here rather
+    than at module scope so the ctest gate (which always passes --no-plot)
+    never needs it installed.
     """
     import matplotlib.pyplot as plt
 
@@ -262,27 +303,8 @@ def plot(csv_files, frames, references):
     axes = axes.ravel()
 
     for i, csv_file in enumerate(csv_files):
-        data_ref = references.get(csv_file, {})
-        for direction, block in sorted(frames[csv_file].items()):
-            line = axes[i].loglog(_abs(block["perturbation"]),
-                                  _abs(block["error"]),
-                                  marker="o",
-                                  linestyle="-",
-                                  label=direction_name(direction))
-            reference = data_ref.get(direction)
-            if reference is not None:
-                axes[i].loglog(_abs(reference["perturbation"]),
-                               _abs(reference["error"]),
-                               linestyle="--",
-                               color=line[0].get_color(),
-                               label=f"{direction_name(direction)} (ref)")
-
-        name = csv_file.split("FD_check_")[-1].replace(".csv", "")
-        axes[i].set_title(name)
-        axes[i].set_xlabel("|Perturbation|")
-        axes[i].set_ylabel("|Error|")
-        axes[i].grid(True, which="both", linestyle="--", linewidth=0.5)
-        axes[i].legend()
+        plot_file(axes[i], csv_file, frames[csv_file],
+                  references.get(csv_file, {}))
 
     for ax in axes[n_files:]:
         ax.axis("off")
@@ -292,6 +314,42 @@ def plot(csv_files, frames, references):
         os.makedirs("plots")
     plt.savefig("plots/FD_comparison.png", dpi=200)
     plt.show()
+
+
+def compare_all(csv_files, reference_dir, gate):
+    """Read every CSV and compare it against its reference, if it has one.
+
+    In gate mode a CSV without a reference is a failure; otherwise it is
+    only read, for the plot.
+
+    Returns the CSVs read, the references read, both keyed by CSV file, and
+    the list of failures.
+    """
+    frames = {}
+    references = {}
+    failures = []
+
+    for csv_file in csv_files:
+        frames[csv_file] = read_csv(csv_file)
+
+        ref_file = reference_path(csv_file, reference_dir)
+        if not os.path.exists(ref_file):
+            if gate:
+                # A silently-skipped comparison is how this lane ended up
+                # with reference files that gated nothing at all; in gate
+                # mode an absent reference is a failure, not a pass.
+                failures.append(
+                    f"{csv_file}: no reference data at {ref_file}. Every "
+                    "registered case must be gated on a recorded solution; "
+                    "generate one (see reference_data/) rather than "
+                    "leaving the case unchecked.")
+            continue
+
+        references[csv_file] = read_csv(ref_file)
+        failures.extend(
+            compare(csv_file, frames[csv_file], references[csv_file]))
+
+    return frames, references, failures
 
 
 def parse_args(argv):
@@ -331,29 +389,9 @@ def main(argv=None):
         if not csv_files:
             raise SystemExit("No files matching 'FD_check*.csv' found.")
 
-    frames = {}
-    references = {}
-    failures = []
-
-    for csv_file in csv_files:
-        frames[csv_file] = read_csv(csv_file)
-
-        ref_file = reference_path(csv_file, args.reference_dir)
-        if not os.path.exists(ref_file):
-            if args.case:
-                # A silently-skipped comparison is how this lane ended up
-                # with reference files that gated nothing at all; in gate
-                # mode an absent reference is a failure, not a pass.
-                failures.append(
-                    f"{csv_file}: no reference data at {ref_file}. Every "
-                    "registered case must be gated on a recorded solution; "
-                    "generate one (see reference_data/) rather than "
-                    "leaving the case unchecked.")
-            continue
-
-        references[csv_file] = read_csv(ref_file)
-        failures.extend(
-            compare(csv_file, frames[csv_file], references[csv_file]))
+    frames, references, failures = compare_all(csv_files,
+                                               args.reference_dir,
+                                               gate=bool(args.case))
 
     if not args.no_plot:
         plot(csv_files, frames, references)

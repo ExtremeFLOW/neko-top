@@ -69,12 +69,12 @@ program fd_criterion_reject
      ! order accepts a measured order of zero, which is not a truncation
      ! branch at all and makes the Richardson extrapolation singular.
      call params%initialize()
-     call params%load_from_string('{"optimization":{"fd_test_order":' // &
-          '1.0,"fd_test_order_tolerance":1.0}}')
+     call params%load_from_string('{"optimization":{"fd_test_order": ' // &
+          '1.0, "fd_test_order_tolerance": 1.0}}')
      call fd_read_strict_options(params, opts)
 
   case default
-     print *, 'usage: fd_criterion_reject <1-4>'
+     print *, 'usage: fd_criterion_reject SCENARIO, a scenario from 1 to 4'
      call exit(2)
   end select
 

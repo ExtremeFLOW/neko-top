@@ -384,7 +384,7 @@ fd_message_test(fd_empty_support_rejected volume ""
     "\"zone_value\": 1.0," "\"zone_value\": 0.0,")
 fd_message_test(fd_unknown_injection_rejected volume
     "NEKO_TOP_FD_INJECT=sideways"
-    "NEKO_TOP_FD_INJECT=\"sideways\" is not a known injection")
+    "NEKO_TOP_FD_INJECT = \"sideways\" is not a known injection")
 
 # ============================================================================ #
 # The strict_convergence key of the adjoint scalar. Each case caps the adjoint
