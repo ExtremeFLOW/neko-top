@@ -210,6 +210,22 @@ for the partial derivatives, or by another weight of its choice: `brinkman`
 multiplies by the mean of its mass matrix, which avoids lumpy designs on
 non-uniform meshes.
 
+Override both specifics, under exactly these names and with the dummy
+arguments `(this, sensitivity)`, and keep them public:
+
+```fortran
+procedure, public, pass(this) :: project_sensitivity_vector => &
+     my_design_project_sensitivity_vector
+procedure, public, pass(this) :: project_sensitivity_matrix => &
+     my_design_project_sensitivity_matrix
+```
+
+Do not declare the generic `project_sensitivity` in the custom type: it is
+inherited from `design_t` and picks up the overrides, while declaring it again
+makes gfortran reject the two specifics as ambiguous. Overriding only one of
+the two leaves the other doing nothing, so that, for instance, the objective
+sensitivity is projected and the constraint sensitivities are not.
+
 The volume of a design with a mass matrix is then weighted with it. A mask or
 a mapping of the volume constraint acts on the nodes of the fluid mesh, so it
 needs a design with a mass matrix and one value per node of the fluid mesh, in
