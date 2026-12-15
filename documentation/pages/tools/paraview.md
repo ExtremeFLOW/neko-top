@@ -53,5 +53,12 @@ However we do recommend to complete the install of Paraview by using the
 `cmake --install` command. That should prevent the need for setting the
 `LD_LIBRARY_PATH`.
 
-The Jupyter notebook `visualisation.ipynb` utilizes paraview, so practical
-examples can be found there.
+The Jupyter notebook `scripts/notebooks/visualisations.ipynb` utilizes
+paraview, so practical examples can be found there.
+
+## ParaView states {#paraview-states}
+
+The folder `visualisation` holds ParaView state files (`.pvsm`), grouped by the
+example or study they belong to. The script `scripts/python/animate_state.py`
+loads such a state on a data directory and exports its frames as images, see
+\ref python_other.

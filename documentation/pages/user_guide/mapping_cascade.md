@@ -51,6 +51,15 @@ file under the list `"mapping"`, for example:
 the case file is the order in which they will be executed. In the above example
 this corresponds to applying a filter first, and then a RAMP mapping.
 
+\note The parameters `r` (PDE filter), `f_max` (linear, RAMP, Borrvall &
+Petersson, SIMP), `q` (RAMP, Borrvall & Petersson), `p` (SIMP) and `beta`
+(Heaviside) may be given as an array instead of a real number. The first entry
+is the initial value and the parameter steps through the entries, with an
+optional `<name>_iterations` key (for example `"q_iterations"`) giving the
+number of iterations spent on each value, by default
+`optimization.solver.continuation_iterations`. See
+[Continuation](@ref continuation).
+
 \note Currently the mapping cascade is only applicable to the `"brinkman"` type
 design.
 
@@ -145,6 +154,9 @@ A mapping based on the [RAMP](10.1007/s001580100129) taking the form
 \f]
 where \f$q\f$ is a penalty parameter.
 
+The `convex_up` option of earlier versions has been removed, and a case file
+that still sets it stops with an error.
+
 This is increasing, with \f$X_\text{out}(0) = f_\text{min}\f$ (fluid) and
 \f$X_\text{out}(1) = f_\text{max}\f$ (solid), for the convention
 x=0: fluid, x=1: solid. For the converse convention (x=0: solid,
@@ -213,10 +225,10 @@ A smooth Heaviside mapping taking the form,
 where \f$\beta>0\f$ controls the steepness and \f$\eta\in[0,1]\f$ describes
 the threshold.
 
-The mapping can be selected by prescribing `"type": "heaviside_mapping"` and
-has the following input parameters:
+The mapping can be selected by prescribing `"type": "heaviside_mapping"`
+(`"heaviside_projection"` is accepted as an alias) and has the following input parameters:
 
 | Name   | Description                                 | Admissible values | Default value |
 | ------ | ------------------------------------------- | ----------------- | ------------- |
-| `beta` | Projection sharpness parameter \f$\beta\f$. | Real, `> 0`       | `8.0`         |
+| `beta` | Projection sharpness parameter \f$\beta\f$. | Real, `> 0`       | -             |
 | `eta`  | Projection threshold parameter \f$\eta\f$.  | Real in `[0,1]`   | `0.5`         |
