@@ -4,16 +4,16 @@
 # Define the help function
 
 function help() {
-    echo -e "run.sh case"
+    echo -e "prepare.sh [-x#] [-y#] [-z#]"
     echo -e "  Generate a mesh."
     echo -e "  The input arguments are the number of cells in the x, y, and z"
     echo -e "  directions, respectively."
     echo -e ""
     echo -e "  If no input arguments are provided, the default mesh size is"
-    echo -e "  256x32x32."
+    echo -e "  256x64x64."
     echo -e ""
     echo -e "  Example usage:"
-    echo -e "    run.sh -x256 -y32 -z32"
+    echo -e "    prepare.sh -x256 -y64 -z64"
     echo -e ""
     echo -e " Options:"
     echo -e "  -h, --help  Show this help message and exit."

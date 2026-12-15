@@ -11,8 +11,13 @@ function help() {
     echo -e "\t                  suite (see 'ctest --test-dir build')"
     echo -e "\t    --test-neko   Run the Neko tests after the installation"
     echo -e "\t-c, --clean       Clean the build directory before compiling"
+    echo -e "\t    --clean-neko  Also clean, reconfigure and rebuild Neko"
+    echo -e "\t                  (implies --clean)"
     echo -e "\t-q, --quiet       Suppress output"
-    echo -e "\t-d, --device      Device type to compile for (off, CUDA, HIP)"
+    echo -e "\t-d, --device      Device type to compile for: CPU (default),"
+    echo -e "\t                  CUDA or HIP"
+    echo -e "\t-j, --jobs N      Number of parallel build jobs (default: no"
+    echo -e "\t                  limit)"
     echo -e "\t-e, --examples    Build the examples"
     echo -e "\t    --docs        Build the documentation"
     echo -e ""
@@ -54,6 +59,7 @@ QUIET=false
 TEST=OFF
 DOCS=OFF
 EXAMPLES=OFF
+BUILD_JOBS=""
 
 NEKO_CLEAN=false
 NEKO_TEST=OFF
@@ -63,8 +69,8 @@ source $MAIN_DIR/config/dependency-versions.env
 [ -f $MAIN_DIR/prepare.env ] && source $MAIN_DIR/prepare.env
 
 # List possible options
-OPTIONS=help,tests,clean,clean-neko,test-neko,quiet,device:,docs,examples
-OPT=h,t,c,q,d:,e
+OPTIONS=help,tests,clean,clean-neko,test-neko,quiet,device:,docs,examples,jobs:
+OPT=h,t,c,q,d:,e,j:
 
 # Parse the inputs for options
 PARSED=$(getopt --options=$OPT --longoptions=$OPTIONS --name "$0" -- "$@")
@@ -79,6 +85,7 @@ while true; do
     "-q" | "--quiet") QUIET=true && shift ;;          # Suppress output
     "-d" | "--device") DEVICE_TYPE="$2" && shift 2 ;; # Device type
     "-e" | "--examples") EXAMPLES="ON" && shift ;;    # Build the examples
+    "-j" | "--jobs") BUILD_JOBS="$2" && shift 2 ;;    # Number of build jobs
 
     # Purely long settings
     "--docs") DOCS="ON" && shift ;;             # Build the documentation
@@ -93,9 +100,14 @@ done
 # Set Dependent Variables
 [ "$NEKO_CLEAN" == true ] && CLEAN=true
 
-export TEST CLEAN NEKO_CLEAN QUIET DEVICE_TYPE NEKO_TEST
+export TEST CLEAN NEKO_CLEAN QUIET DEVICE_TYPE NEKO_TEST BUILD_JOBS
 
 # Check for valid settings
+
+if [[ -n "$BUILD_JOBS" && ! "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo >&2 "Invalid number of jobs: $BUILD_JOBS"
+    exit 1
+fi
 
 if [[ "$TEST" == "ON" || "$NEKO_TEST" == "true" ]]; then
     export PFUNIT_DIR=${PFUNIT_DIR:-"pfunit"}
@@ -165,7 +177,7 @@ fi
 cmake -B $MAIN_DIR/build -S $MAIN_DIR "${CMAKE_VARIABLES[@]}"
 
 # Clean the build directory if the clean flag is set
-cmake --build $MAIN_DIR/build --parallel
+cmake --build $MAIN_DIR/build --parallel $BUILD_JOBS
 
 # ============================================================================ #
 # Print the status of the build

@@ -6,7 +6,14 @@
         "output_at_end": false,
         "output_boundary": true,
         "time": {
-            "end_time": 0.1,
+            // end_time is 0.8, not 0.1: this case runs the steady adjoint,
+            // which is exact only at a steady forward state. At 0.1 the run
+            // is mid-transient and the void and solid errors were +1.68e-2
+            // and +1.09e-2, against the 1e-2 tolerance. At 0.8 the start
+            // residuals of the last step are 4.3e-5 (pressure) and 3.3e-6
+            // (x-velocity), against 0.18 and 8.6e-3 at 0.1, and no
+            // extrapolated error exceeds 2.3e-5.
+            "end_time": 0.8,
             "variable_timestep": true,
             "target_cfl": 0.5,
             "timestep": 1.0e-3,
@@ -32,6 +39,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 0.1,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 1.0, 0.0, 0.0 ]
@@ -88,10 +96,6 @@
     },
     "optimization": {
         "fd_test_tolerance": 1.0e-2,
-        "domain": {
-            "type": "point_zone",
-            "zone_name": "optimization_domain"
-        },
         "design": {
             "type": "brinkman",
             "mapping": [
@@ -105,6 +109,10 @@
                 "base_value": 0.0,
                 "zone_value": 1.0,
                 "zone_name": "initial_ball"
+            },
+            "domain": {
+                "type": "point_zone",
+                "zone_name": "optimization_domain"
             }
         },
         "solver": {

@@ -1,6 +1,6 @@
 !> @file adjoint_scalars.f90
 !! @copyright
-!! Copyright (c) 2025, The Neko-TOP Authors
+!! Copyright (c) 2025-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -120,6 +120,7 @@ contains
     integer :: i, j
     character(len=:), allocatable :: field_name
     character(len=256), allocatable :: field_names(:)
+    character(len=12) :: index_str, limit_str
     character(len=:), allocatable :: primal_name, trial_primal_name
     logical :: found_primal
 
@@ -151,17 +152,34 @@ contains
           end if
 
           ! If name is empty or not provided, generate a default one
+          ! Built by concatenation: an internal write into the
+          ! deferred-length field_name would be limited to its current length
           if (len_trim(field_name) == 0) then
-             write(field_name, '(A,I0,A)') 's_', i, '_adj'
+             write(index_str, '(I0)') i
+             field_name = 's_' // trim(index_str) // '_adj'
           end if
 
+          write(limit_str, '(I0)') len(field_names)
+          if (len_trim(field_name) .gt. len(field_names)) then
+             call neko_error("Adjoint scalar name longer than " // &
+                  trim(limit_str) // " characters: " // trim(field_name))
+          end if
           field_names(i) = trim(field_name)
 
           ! If there's a duplicate, append a number until unique
           j = 1
           do while (j < i)
              if (trim(field_names(i)) == trim(field_names(j))) then
-                write(field_name, '(A,I0)') trim(field_names(i))//'_', j
+                write(index_str, '(I0)') j
+                field_name = trim(field_names(i)) // '_' // trim(index_str)
+                ! A name cut back to the same length would never become
+                ! unique, so the loop would not end
+                if (len(field_name) .gt. len(field_names)) then
+                   call neko_error("Adjoint scalar name " // &
+                        trim(field_names(i)) // " is a duplicate, and " // &
+                        "its _" // trim(index_str) // " suffix would " // &
+                        "exceed " // trim(limit_str) // " characters.")
+                end if
                 field_names(i) = trim(field_name)
                 j = 1 ! Start over to check if new name is unique
              else
@@ -185,11 +203,12 @@ contains
        ! its subdict
        ! note: the default primal name is s.
        ! So we search for it if not specified
-       call json_get_or_default(params_adjoint, 'primal_name', primal_name, 's')
+       call json_get_or_default(json_subdict_adjoint, 'primal_name', &
+            primal_name, 's')
 
        found_primal = .false.
        do j = 1, n_primal_scalars
-          ! Extract element i from the "adjoint_scalars" array
+          ! Extract element j from the "scalars" array
           call json_extract_item(params_primal, "", j, json_subdict_primal)
 
           ! Try to get name from JSON
@@ -281,12 +300,13 @@ contains
     end do
 
     if (.not. all_frozen) then
-       call ksp_results(i)%print_header()
+       call ksp_results(1)%print_header()
     end if
 
     do i = 1, size(this%adjoint_scalar_fields)
        if (this%adjoint_scalar_fields(i)%freeze) cycle
-       call scalar_step_info(time, ksp_results(i))
+       call scalar_step_info(time, ksp_results(i), &
+            this%adjoint_scalar_fields(i)%strict_convergence)
     end do
   end subroutine adjoint_scalars_step
 

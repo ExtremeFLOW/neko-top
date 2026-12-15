@@ -71,7 +71,7 @@ module adjoint_scalar_pnpn
   use scratch_registry, only : neko_scratch_registry
   use time_state, only : time_state_t
   use bc, only : bc_t, BC_DIRICHLET
-  use mpi_f08, only: MPI_INTEGER, MPI_SUM, MPI_MAX
+  use mpi_f08, only: MPI_INTEGER, MPI_SUM, MPI_MAX, MPI_Allreduce
   implicit none
   private
 
@@ -252,6 +252,9 @@ contains
          ulag, vlag, wlag, dtlag, &
          tlag, time_scheme, .not. advection, &
          this%s_adj_lag)
+
+    nullify(bc_i)
+
   end subroutine adjoint_scalar_pnpn_init
 
   !> Register this scalar scheme with the checkpoint.
@@ -335,6 +338,11 @@ contains
 
     call this%advs%free()
 
+    if (allocated(this%adv)) then
+       call this%adv%free()
+       deallocate(this%adv)
+    end if
+
     if (allocated(this%Ax)) then
        deallocate(this%Ax)
     end if
@@ -363,10 +371,12 @@ contains
   !! EXT and BDF columns of `set_exact_coeffs` instead of the coefficients
   !! of the time scheme it is given, and solves with the forward step's own
   !! \f$ b_1 / \Delta t \f$. The forward step advects with the velocity of
-  !! the step after the restored state, which `keep_velocity` kept, so the
-  !! advection is applied once, to the adjoint scalar and its lags combined
-  !! with the EXT column, after the extrapolation of the other explicit
-  !! terms rather than into their history. After the solve it combines the
+  !! the step after the restored state, which the velocity of the scheme
+  !! points at during the adjoint run (see
+  !! `problem_run_backward_unsteady`), so the advection is applied once, to
+  !! the adjoint scalar and its lags combined with the EXT column, after the
+  !! extrapolation of the other explicit terms rather than into their
+  !! history. After the solve it combines the
   !! adjoint scalar and its lags for the coupling term to the adjoint fluid.
   !! @param this The adjoint scalar.
   !! @param time The time state.
@@ -474,13 +484,14 @@ contains
       ! terms in time.
       call makeext%compute_scalar(this%abx1, this%abx2, f_Xh%x, ab, n)
 
-      ! Add the advection with the kept velocity, applied to the combined
-      ! adjoint scalar and scaled like the other explicit terms.
+      ! Add the advection with the velocity of the step after the restored
+      ! state, applied to the combined adjoint scalar and scaled like the
+      ! other explicit terms.
       if (this%exact_transpose) then
          call neko_scratch_registry%request_field(adv_s, adv_s_index, &
               .true.)
-         call this%adv%compute_adjoint_scalar(this%u_next, this%v_next, &
-              this%w_next, s_adj_e, adv_s, Xh, this%c_Xh, dm_Xh%size())
+         call this%adv%compute_adjoint_scalar(u, v, w, s_adj_e, adv_s, Xh, &
+              this%c_Xh, dm_Xh%size())
          call field_addcol3(f_Xh, adv_s, rho_cp)
          call neko_scratch_registry%relinquish_field(adv_s_index)
          call neko_scratch_registry%relinquish_field(s_adj_e_index)
@@ -488,7 +499,7 @@ contains
 
       ! Add the RHS contributions coming from the BDF scheme.
       call makebdf%compute_scalar(s_adj_lag, f_Xh%x, s_adj, c_Xh%B, &
-           rho_cp, dt, bd, nbd, n)
+           rho_cp, real(dt, kind=rp), bd, nbd, n)
       ! end if
 
       ! Source terms that must not be extrapolated in time are added as
@@ -506,7 +517,7 @@ contains
       ! Compute scalar residual.
       call profiler_start_region('Adjoint_scalar_residual')
       call res%compute(Ax, s_adj, s_adj_res, f_Xh, c_Xh, msh, Xh, &
-           lambda, rho_cp, bd(1), dt, dm_Xh%size())
+           lambda, rho_cp, bd(1), real(dt, kind=rp), dm_Xh%size())
 
       call gs_Xh%op(s_adj_res, GS_OP_ADD)
 
@@ -651,6 +662,8 @@ contains
           end if
        end do
     end if
+
+    nullify(bc_object, bc_i)
   end subroutine adjoint_scalar_pnpn_setup_bcs_
 
 end module adjoint_scalar_pnpn

@@ -81,7 +81,10 @@ module adjoint_viscous_dissipation_source_term
      type(field_t), pointer :: v => null()
      !> w of the primal
      type(field_t), pointer :: w => null()
-     !> a scale for the source term
+     !> the weight of the objective. Pointed to, so that continuation
+     !! updates of the weight reach the forcing.
+     real(kind=rp), pointer :: weight => null()
+     !> a further, constant scale for the source term
      real(kind=rp) :: obj_scale
      !> Scale of the forcing, owned by the objective. Zero switches the
      !! forcing off.
@@ -96,7 +99,7 @@ module adjoint_viscous_dissipation_source_term
      real(kind=rp) :: volume
 
    contains
-     !> The common constructor using a JSON object.
+     !> The constructor from JSON, which stops with an error.
      procedure, pass(this) :: init => &
           adjoint_viscous_dissipation_source_term_init_from_json
      !> The constructor from type components.
@@ -118,9 +121,10 @@ contains
     allocate(adjoint_viscous_dissipation_source_term_t::obj)
   end subroutine adjoint_viscous_dissipation_source_term_allocate
 
-  !> The common constructor using a JSON object.
-  !! @param json The JSON object for the source.
+  !> The constructor from JSON, which stops with an error: the term is only
+  !! built by the viscous_dissipation objective, from components.
   !! @param this The source term.
+  !! @param json The JSON object for the source.
   !! @param fields A list of fields for adding the source values.
   !! @param coef The SEM coeffs.
   !! @param variable_name The name of the variable where the source term acts.
@@ -132,9 +136,9 @@ contains
     type(coef_t), intent(in), target :: coef
     character(len=*), intent(in) :: variable_name
 
-    ! we shouldn't be initializing this from JSON
-    ! maybe throw an error?
-
+    call neko_error("The adjoint_viscous_dissipation source term can " // &
+         "only be built by the viscous_dissipation objective, not from " // &
+         "JSON.")
 
   end subroutine adjoint_viscous_dissipation_source_term_init_from_json
 
@@ -142,7 +146,9 @@ contains
   !! @param this The source term.
   !! @param f_x, f_y, f_z the RHS of the adjoint equations
   !! @param u, v, w the flow fields of the primal
-  !! @param obj_scale a scaling factor
+  !! @param weight the weight of the objective. Must stay valid while the
+  !! term is computed.
+  !! @param obj_scale a further, constant scaling factor
   !! @param mask the mask for the source term
   !! @param if_mask whether to use the mask
   !! @param coef The SEM coeffs.
@@ -151,11 +157,12 @@ contains
   !! @param end_time when to stop applying the source term.
   !! @param scale scale of the forcing, owned by the objective.
   subroutine adjoint_viscous_dissipation_source_term_init_from_components( &
-       this, f_x, f_y, f_z, u, v, w, obj_scale, mask, if_mask, coef, &
-       volume, start_time, end_time, scale)
+       this, f_x, f_y, f_z, u, v, w, weight, obj_scale, mask, if_mask, &
+       coef, volume, start_time, end_time, scale)
     class(adjoint_viscous_dissipation_source_term_t), intent(inout) :: this
     type(field_t), pointer, intent(in) :: f_x, f_y, f_z
     type(field_t), intent(in), target :: u, v, w
+    real(kind=rp), intent(in), target :: weight
     real(kind=rp), intent(in) :: obj_scale
     class(point_zone_t), intent(in), pointer :: mask
     logical, intent(in) :: if_mask
@@ -184,6 +191,7 @@ contains
     this%v => v
     this%w => w
 
+    this%weight => weight
     this%obj_scale = obj_scale
     this%scale => scale
     this%volume = volume
@@ -207,6 +215,7 @@ contains
     nullify(this%v)
     nullify(this%w)
     nullify(this%mask)
+    nullify(this%weight)
     nullify(this%scale)
     if (allocated(this%Ax)) then
        deallocate(this%Ax)
@@ -276,7 +285,7 @@ contains
 
       ! add to RHS
       call field_add2s2(fu, work, &
-           this%scale * this%obj_scale / this%volume)
+           this%scale * (this%weight * this%obj_scale) / this%volume)
 
       ! ------------------------------------------------------------------------
       ! v
@@ -296,7 +305,7 @@ contains
 
       ! add to RHS
       call field_add2s2(fv, work, &
-           this%scale * this%obj_scale / this%volume)
+           this%scale * (this%weight * this%obj_scale) / this%volume)
 
       ! ------------------------------------------------------------------------
       ! w
@@ -316,11 +325,13 @@ contains
 
       ! add to RHS
       call field_add2s2(fw, work, &
-           this%scale * this%obj_scale / this%volume)
+           this%scale * (this%weight * this%obj_scale) / this%volume)
 
       call neko_scratch_registry%relinquish_field(temp_indices)
 
     end associate
+
+    nullify(u, v, w, fu, fv, fw, work)
 
   end subroutine adjoint_viscous_dissipation_source_term_compute
 

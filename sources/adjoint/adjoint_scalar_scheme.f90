@@ -1,6 +1,6 @@
 !> @file adjoint_scalar_scheme.f90
 !! @copyright
-!! Copyright (c) 2025, The Neko-TOP Authors
+!! Copyright (c) 2025-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -76,7 +76,7 @@ module adjoint_scalar_scheme
   use time_state, only : time_state_t
   use device, only : device_memcpy, DEVICE_TO_HOST
   use field_math, only : field_col3, field_cmult2, field_add2, field_cfill, &
-       field_copy, field_rzero, field_add2s2
+       field_rzero, field_add2s2
   use mpi_f08, only: MPI_INTEGER, MPI_SUM
   implicit none
 
@@ -166,13 +166,8 @@ module adjoint_scalar_scheme
      !! registry owns it, as it owns `s_adj`, so that the term, which the
      !! adjoint fluid holds, points at no component of this scheme.
      type(field_t), pointer :: s_adj_c => null()
-     !> The velocity of the primal step after the restored one, which
-     !! advects the adjoint scalar in an exact step, kept by `keep_velocity`.
-     type(field_t) :: u_next
-     !> See `u_next`.
-     type(field_t) :: v_next
-     !> See `u_next`.
-     type(field_t) :: w_next
+     !> Whether to stop the run when a solve does not converge.
+     logical :: strict_convergence = .false.
    contains
      !> Constructor for the base type.
      procedure, pass(this) :: scheme_init => adjoint_scalar_scheme_init
@@ -197,9 +192,6 @@ module adjoint_scalar_scheme
      !> Return to the steps with the scheme's own coefficients.
      procedure, pass(this) :: clear_exact_coeffs => &
           adjoint_scalar_scheme_clear_exact_coeffs
-     !> Keep the primal velocity for the exact step after the next restore.
-     procedure, pass(this) :: keep_velocity => &
-          adjoint_scalar_scheme_keep_velocity
      !> Combine the adjoint scalar and its lags for the coupling term.
      procedure, pass(this) :: combine_coupling => &
           adjoint_scalar_scheme_combine_coupling
@@ -355,11 +347,15 @@ contains
          'solver.projection_hold_steps', &
          this%projection_activ_step, 5)
 
+    ! Strict convergence for the adjoint scalar solver
+    params_selected => json_key_fallback(params_adjoint, params_primal, &
+         'strict_convergence')
+    call json_get_or_default(params_selected, 'strict_convergence', &
+         this%strict_convergence, .false.)
 
-    write(log_buf, '(A, A)') 'Type       : ', trim(scheme)
-    call neko_log%message(log_buf)
-    write(log_buf, '(A, A)') 'Name       : ', trim(this%name)
-    call neko_log%message(log_buf)
+
+    call neko_log%message('Type       : ' // trim(scheme))
+    call neko_log%message('Name       : ' // trim(this%name))
     call neko_log%message('Ksp adjoint scalar : ('// trim(solver_type) // &
          ', ' // trim(solver_precon) // ')')
     write(log_buf, '(A,ES13.6)') ' `-abs tol :', solver_abstol
@@ -430,7 +426,7 @@ contains
          solver_precon, precon_params)
 
     call neko_log%end_section()
-
+    nullify(params_selected)
   end subroutine adjoint_scalar_scheme_init
 
   !> Register this scalar scheme with the checkpoint.
@@ -493,9 +489,6 @@ contains
     call this%lambda%free()
     call this%s_adj_lag%free()
     nullify(this%s_adj_c)
-    call this%u_next%free()
-    call this%v_next%free()
-    call this%w_next%free()
     call this%clear_exact_coeffs()
 
     nullify(bc)
@@ -559,15 +552,6 @@ contains
        call neko_registry%add_field(this%dm_Xh, name)
     end if
     this%s_adj_c => neko_registry%get_field(name)
-    if (.not. allocated(this%u_next%x)) then
-       call this%u_next%init(this%dm_Xh, "u_next")
-    end if
-    if (.not. allocated(this%v_next%x)) then
-       call this%v_next%init(this%dm_Xh, "v_next")
-    end if
-    if (.not. allocated(this%w_next%x)) then
-       call this%w_next%init(this%dm_Xh, "w_next")
-    end if
   end subroutine adjoint_scalar_scheme_init_exact
 
   !> Make the next step the exact transpose of a forward step.
@@ -605,23 +589,6 @@ contains
     this%bdf_col = 0.0_rp
     this%coupling_col = 0.0_rp
   end subroutine adjoint_scalar_scheme_clear_exact_coeffs
-
-  !> Keep the primal velocity for the exact step after the next restore.
-  !! @details Primal step \f$ m + 1 \f$ advects the scalar with its new
-  !! velocity \f$ u_{m+1} \f$, so the exact step for the adjoint of state
-  !! \f$ m \f$ advects with that velocity, not the restored \f$ u_m \f$.
-  !! Called before state \f$ m \f$ is restored, while the primal velocity
-  !! is still that of state \f$ m + 1 \f$. Before the first restore it is
-  !! that of the last state, which advects only the zero combined adjoint
-  !! scalar of the last level.
-  !! @param this The adjoint scalar.
-  subroutine adjoint_scalar_scheme_keep_velocity(this)
-    class(adjoint_scalar_scheme_t), intent(inout) :: this
-
-    call field_copy(this%u_next, this%u)
-    call field_copy(this%v_next, this%v)
-    call field_copy(this%w_next, this%w)
-  end subroutine adjoint_scalar_scheme_keep_velocity
 
   !> Combine the adjoint scalar and its lags for the coupling term.
   !! @details After an exact step for the adjoint of state \f$ m \f$, the
@@ -708,6 +675,8 @@ contains
        call device_memcpy(this%cp%x, this%cp%x_d, this%cp%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(nut, lambda_factor)
 
   end subroutine adjoint_scalar_scheme_update_material_properties
 
@@ -797,6 +766,8 @@ contains
        call device_memcpy(this%cp%x, this%cp%x_d, this%cp%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(dummy_mp_ptr)
   end subroutine adjoint_scalar_scheme_set_material_properties
 
 end module adjoint_scalar_scheme
