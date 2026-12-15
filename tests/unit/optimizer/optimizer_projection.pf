@@ -68,6 +68,8 @@ module optimizer_projection
 
 contains
 
+  !> Initialise Neko, once per test run.
+  !! @param this The test case.
   subroutine setUp(this)
     class(test_optimizer_projection), intent(inout) :: this
 
@@ -77,6 +79,7 @@ contains
   end subroutine setUp
 
   !> Free whatever the test built, also if an assertion returned early.
+  !! @param this The test case.
   subroutine tearDown(this)
     class(test_optimizer_projection), intent(inout) :: this
 
@@ -91,23 +94,32 @@ contains
   ! ========================================================================== !
   ! counting_design_t
 
+  !> Initialise the design with the given values and no projections.
+  !! @param this The design.
+  !! @param x0 The values on this rank.
   subroutine counting_design_init(this, x0)
     class(counting_design_t), intent(inout) :: this
     real(kind=rp), intent(in) :: x0(:)
 
+    call this%free()
     call this%init_base('counting_design', size(x0))
     this%values = x0
-    this%n_vector = 0
-    this%n_matrix = 0
   end subroutine counting_design_init
 
+  !> Free the design and reset the counters.
+  !! @param this The design.
   subroutine counting_design_free(this)
     class(counting_design_t), intent(inout) :: this
 
     call this%values%free()
+    this%n_vector = 0
+    this%n_matrix = 0
     call this%free_base()
   end subroutine counting_design_free
 
+  !> Copy the design values.
+  !! @param this The design.
+  !! @param values The vector to fill.
   subroutine counting_design_get_values(this, values)
     class(counting_design_t), intent(in) :: this
     type(vector_t), intent(inout) :: values
@@ -116,6 +128,9 @@ contains
     call values%copy_from(HOST_TO_DEVICE, .true.)
   end subroutine counting_design_get_values
 
+  !> Set the design values.
+  !! @param this The design.
+  !! @param values The new values.
   subroutine counting_design_update_design(this, values)
     class(counting_design_t), intent(inout) :: this
     type(vector_t), intent(inout) :: values
@@ -125,21 +140,31 @@ contains
     call this%values%copy_from(HOST_TO_DEVICE, .true.)
   end subroutine counting_design_update_design
 
+  !> Map nothing forward.
+  !! @param this The design.
   subroutine counting_design_map_forward(this)
     class(counting_design_t), intent(inout) :: this
   end subroutine counting_design_map_forward
 
+  !> Map nothing backward.
+  !! @param this The design.
+  !! @param sensitivity The sensitivity, unused.
   subroutine counting_design_map_backward(this, sensitivity)
     class(counting_design_t), intent(inout) :: this
     type(vector_t), intent(in) :: sensitivity
   end subroutine counting_design_map_backward
 
+  !> Write nothing.
+  !! @param this The design.
+  !! @param idx The output index, unused.
   subroutine counting_design_write(this, idx)
     class(counting_design_t), intent(inout) :: this
     integer, intent(in) :: idx
   end subroutine counting_design_write
 
   !> Count the projection of a vector, which is left unchanged.
+  !! @param this The design.
+  !! @param sensitivity The sensitivity, unchanged.
   subroutine counting_design_project_vector(this, sensitivity)
     class(counting_design_t), intent(inout) :: this
     type(vector_t), intent(inout) :: sensitivity
@@ -148,6 +173,8 @@ contains
   end subroutine counting_design_project_vector
 
   !> Count the projection of a matrix, which is left unchanged.
+  !! @param this The design.
+  !! @param sensitivity The sensitivities, unchanged.
   subroutine counting_design_project_matrix(this, sensitivity)
     class(counting_design_t), intent(inout) :: this
     type(matrix_t), intent(inout) :: sensitivity
@@ -158,6 +185,8 @@ contains
   ! ========================================================================== !
   ! quad_obj_t
 
+  !> Free the objective.
+  !! @param this The objective.
   subroutine quad_obj_free(this)
     class(quad_obj_t), intent(inout) :: this
 
@@ -165,6 +194,9 @@ contains
     call this%free_base()
   end subroutine quad_obj_free
 
+  !> Compute the value, the squared distance of the design to `d`.
+  !! @param this The objective.
+  !! @param design The design.
   subroutine quad_obj_update_value(this, design)
     class(quad_obj_t), intent(inout) :: this
     class(design_t), intent(in) :: design
@@ -177,6 +209,9 @@ contains
     call r%free()
   end subroutine quad_obj_update_value
 
+  !> Compute the sensitivity, 2 (x - d).
+  !! @param this The objective.
+  !! @param design The design.
   subroutine quad_obj_update_sensitivity(this, design)
     class(quad_obj_t), intent(inout) :: this
     class(design_t), intent(in) :: design
