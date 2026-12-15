@@ -95,9 +95,9 @@ contains
   end subroutine setUp
 
   !> Free whatever the test built, even if an assertion returned early --
-  !! `opt`/`prob`/`des` are type components precisely so this always runs,
-  !! and the continuation scheduler, since a registered target may otherwise
-  !! point at the (now gone) stack frame of a failed test.
+  !! `opt`/`prob`/`des` are type components precisely so this always runs.
+  !! Freeing the continuation scheduler is an error while a target is still
+  !! registered, so tests deregister their targets before any assertion.
   subroutine tearDown(this)
     class(test_sd_convergence), intent(inout) :: this
 
@@ -415,8 +415,8 @@ contains
     @assertEqual(0.0_rp, global_diff, 0.0_rp, msg)
     write(msg, '(A)') 'the max design change must be exactly 0 at a KKT point'
     @assertEqual(0.0_rp, this%opt%max_design_change, 0.0_rp, msg)
-    write(msg, '(A)') 'the L2 design change must be exactly 0 at a KKT point'
-    @assertEqual(0.0_rp, this%opt%norm2_design_change, 0.0_rp, msg)
+    write(msg, '(A)') 'the design-change norm must be exactly 0 at a KKT point'
+    @assertEqual(0.0_rp, this%opt%norm_design_change, 0.0_rp, msg)
   end subroutine zero_gradient_is_a_kkt_point
 
   ! ========================================================================== !
@@ -484,6 +484,7 @@ contains
     call parameters%destroy()
 
     call this%opt%run(this%prob, this%des)
+    call nekotop_continuation%deregister(cont_target)
 
     ! Read the last row of the CSV on rank 0 and broadcast the result, so
     ! every rank asserts the same, already-collective value.

@@ -16,7 +16,7 @@ function help() {
     echo -e "  -h, --help      Show this help message and exit."
     echo -e "  -a, --all       Run all tests (unit and sensitivity)."
     echo -e ""
-    echo -e "  See Readme for additional details."
+    echo -e "  See documentation/pages/dev_guide/testing.md for details."
     exit 0
 }
 
@@ -72,6 +72,7 @@ MAIN_DIR=$(realpath $(dirname $0)/../)
 [ -f "$MAIN_DIR/prepare.env" ] && source "$MAIN_DIR/prepare.env"
 [ -z "$EXTERNAL_DIR" ] && export EXTERNAL_DIR="$MAIN_DIR/external"
 source "$MAIN_DIR/scripts/dependencies.sh"
+check_system_dependencies
 find_neko
 
 set +e # Continue execution even if individual tests fail

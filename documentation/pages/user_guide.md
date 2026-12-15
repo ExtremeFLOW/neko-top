@@ -9,6 +9,7 @@ writing JSON files, and the PFUnit library, which is used for unit testing.
   - [Dependencies](@ref installation-external)
   - [Quick-start compilation](@ref installation-quick)
   - [Cluster Guides](@ref clusters)
+  - [Using an installed Neko-TOP](@ref external_project)
 - \subpage configuration
   - [Case file structure](@ref configuration-case-file)
   - [Design types](@ref design_types)

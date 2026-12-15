@@ -134,11 +134,32 @@ g_j(\mathbf{x}) = \frac{\sigma_j(\mathbf{x})}{\sigma_{\max}} - 1 \le 0, \quad j 
 - \f$ u_{\text{tip}} \f$ is the tip deflection.
 - \f$ m \f$ is the total beam mass.
 - \f$ \sigma_j \f$ is the bending stress at the `j`-th constraint location.
-- \f$ N_\text{constraints} \f$ can be set in `driver.f90` using `num_constraints = 10` as default.
-- The weights \f$ w_1, w_2 \f$ for the objective function can be set in `driver.f90` using
-`call deflection%init_from_components("tip_deflection", des, 1.0_rp)` and 
-`call beamweight%init_from_components("beamweight", des, 1.0_rp)`
-with `1.0_rp` as the default weight for both objectives.
+- \f$ N_\text{constraints} \f$ is the number of `beam_stress` entries in the
+  case file, see [Case file](@ref beam_case_file) below.
+
+## Case file {#beam_case_file}
+
+The objective and the constraints are listed in `1d_beam.case`, under
+`optimization.objectives` and `optimization.constraints`, like the built-in
+ones of `neko-top`. Their types are defined in `example_problem.f90`, and
+`driver.f90` registers them with `example_problem_1d_beam_register_types`
+before it initialises the problem, see
+[Custom objectives and constraints](@ref objectives_custom).
+
+| Type | Kind | Parameters |
+|------|------|------------|
+| `beam_weight` | objective | `weight` (default `1.0`) |
+| `tip_deflection` | constraint | none |
+| `beam_stress` | constraint | `name`, `global_index`, `sigma_max` |
+
+`global_index` is the global index of the beam element whose stress is
+constrained, and `sigma_max` its stress limit in Pa. The case file constrains
+ten elements, the first of each of ten consecutive sections of the beam. With
+`box.nmsh` at `polynomial_order` 2 the beam has 221184 elements, split into
+four sections of 22119 elements followed by six of 22118, and the indices are
+1, 22120, 44239, 66358, 88477, 110595, 132713, 154831, 176949 and 199067. The indices depend on the number of elements, so they must be
+revised when the mesh or the polynomial order is changed. Adding or removing
+`beam_stress` entries changes the number of stress constraints.
 
 ## Notes
 
@@ -158,10 +179,5 @@ with `1.0_rp` as the default weight for both objectives.
   real(rp), public :: u_tip_max = 0.25_rp     ! max tip deflection (m)
   ! ========================================================================== !
 ```
-- Number of constraints and their distribution can be altered in `driver.f90` file:
-```fortran
-  ! Set up distributed stress constraints
-  num_constraints = 10
-  num_constraint_partitions=10
-```
-where the beam is divided into `num_constraint_partitions` sections, and then the `num_constraints` constraints are distributed evenly across the first elements of each section.
+- The number of stress constraints and the elements they apply to are set
+  in the case file, see [Case file](@ref beam_case_file).

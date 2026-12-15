@@ -51,7 +51,7 @@ module simulation_m
   use simcomp_executor, only: neko_simcomps
   use neko_ext, only: reset, reset_adjoint
   use json_file_module, only: json_file
-  use json_utils, only: json_get, json_get_or_default
+  use json_utils, only: json_get, json_get_or_default, json_extract_item
   use num_types, only: rp, sp, dp
   use mpi_f08, only: MPI_WTIME
   use profiler, only: profiler_start, profiler_stop, &
@@ -62,6 +62,7 @@ module simulation_m
        simulation_restart
   use state_recover, only: state_recover_t, state_recover_factory
   use runtime_stats, only: neko_rt_stats
+  use comm, only: is_mpmd
   use utils, only: neko_error
   use logger, only: neko_log
   use comm, only: is_mpmd
@@ -163,6 +164,11 @@ contains
     character(len=:), allocatable :: output_directory, precision_s, file_format
     integer :: precision
     logical :: unsteady, subdivide
+
+    if (is_mpmd()) then
+       call neko_error("Neko-TOP optimisation and sensitivity problems " // &
+            "do not support MPMD runs")
+    end if
 
     ! initialize the primal Neko objects
     call this%neko_case%init(parameters)
@@ -287,6 +293,16 @@ contains
        call simulation_init_unsteady_time(this)
        call simulation_init_time_transpose(this)
 
+       ! The `steady` component drives a steady problem to convergence and
+       ! freezes the fluid there, which an unsteady problem must not do.
+       if (has_steady_component(parameters)) then
+          call neko_error("The steady simulation component is not " // &
+               "supported for unsteady problems")
+       end if
+       ! The unsteady adjoint couples the adjoint scalar to the scalar from
+       ! before each step, see `adjoint_case_set_coupling_scalar`.
+       call this%adjoint_case%set_coupling_scalar(.true.)
+
        call json_get(parameters, 'state_recovery', state_recovery_params)
        call state_recover_factory(this%state_recover, this%neko_case, &
             state_recovery_params)
@@ -294,6 +310,30 @@ contains
 
 
   end subroutine simulation_initialize
+
+  !> Whether the case holds a `steady` simulation component.
+  !! @param parameters The case parameters.
+  !! @return `.true.` if `case.simulation_components` has a `steady` entry.
+  function has_steady_component(parameters) result(found_steady)
+    type(json_file), intent(inout) :: parameters
+    logical :: found_steady
+    type(json_file) :: component
+    character(len=:), allocatable :: component_type
+    integer :: n_components, i
+
+    found_steady = .false.
+    if (.not. parameters%valid_path('case.simulation_components')) return
+
+    call parameters%info('case.simulation_components', &
+         n_children = n_components)
+    do i = 1, n_components
+       call json_extract_item(parameters, 'case.simulation_components', i, &
+            component)
+       call json_get(component, 'type', component_type)
+       if (component_type .eq. 'steady') found_steady = .true.
+    end do
+    call component%destroy()
+  end function has_steady_component
 
   !> Free the simulation
   subroutine simulation_free(this)
@@ -522,7 +562,7 @@ contains
     class(simulation_t), intent(inout) :: this
     type(time_step_controller_t) :: dt_controller
     real(kind=dp) :: loop_start
-    real(kind=rp) :: cfl
+    real(kind=dp) :: cfl
     integer :: i
 
     call this%init_dt_controller(dt_controller)
@@ -542,10 +582,7 @@ contains
     end do
     call profiler_end_region("Adjoint simulation")
 
-    ! The steady adjoint takes as many steps as the forward run did, with
-    ! time steps of its own, so its time need not reach the end time. It is
-    ! complete once it has taken them all.
-    call simulation_adjoint_finalize(this%adjoint_case, this%n_timesteps)
+    call simulation_adjoint_finalize(this%adjoint_case)
 
   end subroutine simulation_run_backward
 
@@ -594,8 +631,8 @@ contains
     class(simulation_t), intent(inout) :: this
     integer, intent(in) :: idx
 
-    call this%output_forward%sample(real(idx, kind=rp))
-    call this%output_adjoint%sample(real(idx, kind=rp))
+    call this%output_forward%sample(real(idx, kind=dp))
+    call this%output_adjoint%sample(real(idx, kind=dp))
 
   end subroutine simulation_write
 
@@ -604,7 +641,7 @@ contains
     class(simulation_t), intent(inout) :: this
     integer, intent(in) :: idx
 
-    call this%output_forward%sample(real(idx, kind=rp))
+    call this%output_forward%sample(real(idx, kind=dp))
 
   end subroutine simulation_write_forward
 
@@ -613,7 +650,7 @@ contains
     class(simulation_t), intent(inout) :: this
     integer, intent(in) :: idx
 
-    call this%output_adjoint%sample(real(idx, kind=rp))
+    call this%output_adjoint%sample(real(idx, kind=dp))
 
   end subroutine simulation_write_adjoint
 

@@ -38,6 +38,7 @@ module design
   use simulation_m, only: simulation_t
   use num_types, only: rp
   use vector, only: vector_t
+  use vector_math, only: vector_glsc2
   use utils, only: neko_error, filename_suffix
   use comm, only: neko_comm
   use mpi_f08, only: MPI_Allreduce, MPI_INTEGER, MPI_SUM
@@ -127,6 +128,8 @@ module design
      procedure, public, pass(this) :: size => design_size
      !> Return the number of global design variables
      procedure, public, pass(this) :: size_global => design_size_global
+     !> Euclidean norm of a design-sized vector, summed over all ranks.
+     procedure, public, pass(this) :: norm => design_norm
 
      !> Getter of x vector
      procedure, pass(this) :: design_get_x
@@ -157,8 +160,10 @@ module design
   !> Factory function for the design object.
   !! @details
   !! This function is used to create a new design object based on the provided
-  !! JSON file. The simulation object is also provided to allow for any
-  !! additional setup.
+  !! JSON file. The type is given by the entry's `type`, either built-in or
+  !! registered with `register_design`. The design is initialised with
+  !! `init_from_json_sim` when a simulation is given and with
+  !! `init_from_json` otherwise.
   !!
   !! @param object The design object.
   !! @param parameters The JSON file.
@@ -170,6 +175,44 @@ module design
        type(simulation_t), intent(inout), optional :: simulation
      end subroutine design_factory
   end interface design_factory
+
+  !> Allocator
+  !! Allocates a design of the type with the given name, looking first among
+  !! the built-in types and then among the registered ones.
+  !! @param object The design to be allocated.
+  !! @param type_name The name of the type to allocate.
+  interface design_allocator
+     module subroutine design_allocator(object, type_name)
+       class(design_t), allocatable, intent(inout) :: object
+       character(len=*), intent(in) :: type_name
+     end subroutine design_allocator
+  end interface design_allocator
+
+  ! ========================================================================== !
+  ! Machinery for injecting user-defined types
+
+  !> Interface for a design allocator.
+  !! Implemented in user code, it should allocate `object` to the custom
+  !! design type.
+  !! @param object The design to be allocated.
+  abstract interface
+     subroutine design_allocate(object)
+       import design_t
+       class(design_t), allocatable, intent(inout) :: object
+     end subroutine design_allocate
+  end interface
+
+  !> Register a custom design type.
+  !! Called in user code, before the design is created, to make a custom
+  !! design available to the case file under a type name.
+  !! @param type_name The name of the type, as given in the case file.
+  !! @param allocator The allocator for the custom type.
+  interface register_design
+     module subroutine register_design(type_name, allocator)
+       character(len=*), intent(in) :: type_name
+       procedure(design_allocate), pointer, intent(in) :: allocator
+     end subroutine register_design
+  end interface register_design
 
   ! ========================================================================== !
   ! Public interface for the deferred methods
@@ -233,6 +276,7 @@ module design
   end interface
 
   public :: design_t, design_factory
+  public :: design_allocator, register_design, design_allocate
 
 contains
 
@@ -264,9 +308,11 @@ contains
   end subroutine design_init_from_json_sim
 
   !> Initialize the base design
+  !! @details A rank may hold no design variables, but a design with none on
+  !! any rank leaves nothing to optimise, and is an error.
   !! @param this The design object.
   !! @param name The name of the design.
-  !! @param n The number of design variables.
+  !! @param n The number of design variables on this rank.
   subroutine design_init_base(this, name, n)
     class(design_t), intent(inout) :: this
     character(len=*), intent(in) :: name
@@ -277,6 +323,11 @@ contains
     this%n = n
     call MPI_Allreduce(n, this%n_global, 1, MPI_INTEGER, MPI_SUM, &
          neko_comm, ierr)
+
+    if (this%n_global .eq. 0) then
+       call neko_error('Design "' // trim(name) // '" has no design ' // &
+            'variables on any rank')
+    end if
   end subroutine design_init_base
 
   !> Free the base design
@@ -370,6 +421,22 @@ contains
     integer :: n
     n = this%n_global
   end function design_size_global
+
+  !> Euclidean norm of a design-sized vector, summed over all ranks.
+  !! @param this The design object.
+  !! @param v The vector, of the size of the design.
+  !! @return The norm of v.
+  function design_norm(this, v) result(norm)
+    class(design_t), intent(in) :: this
+    type(vector_t), intent(in) :: v
+    real(kind=rp) :: norm
+
+    if (this%n .ne. v%size()) then
+       call neko_error('design_norm: size mismatch')
+    end if
+
+    norm = sqrt(vector_glsc2(v, v))
+  end function design_norm
 
   subroutine design_get_x(this, x)
     class(design_t), intent(in) :: this
