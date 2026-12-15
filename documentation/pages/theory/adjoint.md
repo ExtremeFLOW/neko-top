@@ -355,9 +355,9 @@ adjoint load is
 \f]
 carrying two \f$M^T\f$ factors rather than the three a term-by-term
 transpose of \f$\mathbf{W}\f$ would suggest. It is added to the adjoint
-forcing before the explicit extrapolation. That step scales the forcing by
-\f$\rho\f$ and weights the lagged values, so the adjoint velocity right-hand
-side receives \f$\mu\, D_c^T M^T D_c^T M^T G\, p^\dagger\f$, weighted over
+forcing before the forcing is scaled by \f$\rho\f$ and extrapolated in
+time with the lagged values, so the adjoint velocity right-hand side
+receives \f$\mu\, D_c^T M^T D_c^T M^T G\, p^\dagger\f$, weighted over
 the adjoint pressures of the later forward steps exactly as the forward
 extrapolation weights \f$\mathbf{u}_e\f$.
 
