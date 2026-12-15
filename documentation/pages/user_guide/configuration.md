@@ -439,8 +439,8 @@ version with other columns, is left as it is: the restart writes the rest of
 its log to `optimization_data_1.csv` instead, with its own header, and says so
 in a warning in the log. If that file exists with another header too,
 `optimization_data_2.csv` is tried, and so on, while an existing file with the
-header of the run is appended to. A log of another name is numbered the same
-way.
+header of the run is appended to. When there is no log, or it is empty, or
+its first line is, the restart writes its header to it, and appends to it.
 
 Parameters related to checkpointing can be set under the `optimization.solver`
 section of the case file.

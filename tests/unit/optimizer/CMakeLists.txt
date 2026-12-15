@@ -245,6 +245,8 @@ add_test(NAME optimizer_checkpoint_cleanup
         ${CMAKE_CURRENT_BINARY_DIR}/optimizer_checkpoint.h5
         ${CMAKE_CURRENT_BINARY_DIR}/optimizer_checkpoint.log
         ${CMAKE_CURRENT_BINARY_DIR}/optimization_data.csv
+        ${CMAKE_CURRENT_BINARY_DIR}/optimization_data_1.csv
+        ${CMAKE_CURRENT_BINARY_DIR}/optimization_data_2.csv
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 set_tests_properties(optimizer_checkpoint_cleanup PROPERTIES
