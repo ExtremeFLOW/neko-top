@@ -339,7 +339,10 @@ contains
   !! wrote without the columns or with other ones, leaves that log as it is
   !! and writes the rest of its log to optimization_data_1.csv, with the
   !! header of the run. A second restart finds the same log, and appends
-  !! to optimization_data_1.csv, which has its header.
+  !! to optimization_data_1.csv, which has its header. A third restart finds
+  !! an empty log, which has no header, and writes the header of the run to
+  !! it and its rows after it, without a new log. A fourth restart finds no
+  !! log, and writes it with the header of the run.
   @test(npes=[1])
   subroutine restart_with_other_log_header(this)
     class(test_optimizer_checkpoint), intent(inout) :: this
@@ -428,6 +431,47 @@ contains
     expected = [[(i, i = k + 1, n)], [(i, i = k + 1, n)]]
     call read_logged_iterations(new_log, logged)
     @assertEqual(expected, logged, 'second restart: iterations in ' // new_log)
+
+    ! ------------------------------------------------------------------------ !
+    ! A third restart from the same checkpoint, with an empty log and without
+    ! the new log, writes to the empty log
+
+    do i = k + 1, n
+       write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
+       call remove_file(ckpt_file)
+    end do
+    call remove_file(new_log)
+    call write_file('optimization_data.csv', '')
+    call run_optimization(parameters, last_iteration)
+    @assertEqual(n, last_iteration, 'empty log: last iteration')
+
+    @assertEqual(header, first_line('optimization_data.csv'), &
+         'empty log: header of optimization_data.csv')
+    expected = [(i, i = k + 1, n)]
+    call read_logged_iterations('optimization_data.csv', logged)
+    @assertEqual(expected, logged, &
+         'empty log: iterations in optimization_data.csv')
+    inquire(file = new_log, exist = exists)
+    @assertFalse(exists, 'empty log: ' // new_log // ' was written')
+
+    ! ------------------------------------------------------------------------ !
+    ! A fourth restart from the same checkpoint, without a log, writes it
+
+    do i = k + 1, n
+       write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
+       call remove_file(ckpt_file)
+    end do
+    call remove_file('optimization_data.csv')
+    call run_optimization(parameters, last_iteration)
+    @assertEqual(n, last_iteration, 'no log: last iteration')
+
+    @assertEqual(header, first_line('optimization_data.csv'), &
+         'no log: header of optimization_data.csv')
+    call read_logged_iterations('optimization_data.csv', logged)
+    @assertEqual(expected, logged, &
+         'no log: iterations in optimization_data.csv')
+    inquire(file = new_log, exist = exists)
+    @assertFalse(exists, 'no log: ' // new_log // ' was written')
 
     call parameters%destroy()
 

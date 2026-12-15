@@ -889,29 +889,33 @@ contains
   !! header differs from that of this run, such as one written by an earlier
   !! version or for another setup, is left as it is, and the run writes the
   !! rest of its log to a new file instead: for the log `name.csv`, the
-  !! first of `name_1.csv`, `name_2.csv`, ... that does not exist, which
-  !! gets the header of this run, or that has the header of this run, which
-  !! the run appends to. Headers are compared without their whitespace and
-  !! line endings. A log with the header of this run, or none at all, is
-  !! appended to as before.
+  !! first of `name_1.csv`, `name_2.csv`, ... that does not exist or is
+  !! empty, which gets the header of this run, or that has the header of
+  !! this run, which the run appends to. Headers are compared without their
+  !! whitespace and line endings. A log with the header of this run is
+  !! appended to as before, and one that does not exist, is empty, or whose
+  !! first line is empty, gets the header of this run written to it first.
+  !! A log that exists but cannot be read is an error.
   !! @param[inout] this The optimizer object.
   subroutine optimizer_check_restart_log(this)
     class(optimizer_t), intent(inout) :: this
     character(len=1024) :: new_name
-    character(len=:), allocatable :: fname, stem, ext
+    character(len=:), allocatable :: fname, stem, ext, header, first
     character(len=16) :: number
-    logical :: exists, same, new_exists
+    logical :: exists, has_header
     integer :: k, dot
 
     this%log_checked = .true.
     fname = trim(this%log_file%get_fname())
     new_name = ''
-    new_exists = .false.
+    has_header = .true.
 
     ! Only the rank that writes the log reads it
     if (pe_rank .eq. 0) then
-       call log_has_header(fname, this%log_file%header, exists, same)
-       if (exists .and. .not. same) then
+       header = without_whitespace(this%log_file%header)
+       call read_log_header(fname, exists, first)
+       has_header = exists .and. len(first) .gt. 0
+       if (has_header .and. first .ne. header) then
           dot = index(fname, '.', back = .true.)
           if (dot .gt. index(fname, '/', back = .true.) + 1) then
              stem = fname(1:dot - 1)
@@ -926,45 +930,54 @@ contains
              k = k + 1
              write(number, '(I0)') k
              new_name = stem // '_' // trim(number) // ext
-             call log_has_header(trim(new_name), this%log_file%header, &
-                  new_exists, same)
-             if (.not. new_exists .or. same) exit
+             call read_log_header(trim(new_name), exists, first)
+             if (.not. exists .or. len(first) .eq. 0) then
+                has_header = .false.
+                exit
+             else if (first .eq. header) then
+                exit
+             end if
           end do
        end if
     end if
     call MPI_Bcast(new_name, len(new_name), MPI_CHARACTER, 0, NEKO_COMM)
-    call MPI_Bcast(new_exists, 1, MPI_LOGICAL, 0, NEKO_COMM)
-    if (len_trim(new_name) .eq. 0) return
+    call MPI_Bcast(has_header, 1, MPI_LOGICAL, 0, NEKO_COMM)
 
-    call neko_log%warning('optimizer: the log "' // fname // &
-         '" has another header than this run, so that the run writes ' // &
-         'the rest of its log to "' // trim(new_name) // '".')
-    call this%log_file%init(trim(new_name))
-    this%log_file%header_is_written = new_exists
+    if (len_trim(new_name) .gt. 0) then
+       call neko_log%warning('optimizer: the log "' // fname // &
+            '" has another header than this run, so that the run writes ' // &
+            'the rest of its log to "' // trim(new_name) // '".')
+       call this%log_file%init(trim(new_name))
+    end if
+    this%log_file%header_is_written = has_header
 
   end subroutine optimizer_check_restart_log
 
-  !> Whether a file exists, and whether its first line is a given header,
-  !! compared without whitespace and line endings.
+  !> Whether a file exists, and its first line without whitespace and line
+  !! endings. A file that exists but cannot be read is an error.
   !! @param[in] fname The name of the file.
-  !! @param[in] header The header.
   !! @param[out] exists Whether the file exists.
-  !! @param[out] same Whether the file exists and its first line is the
-  !! header.
-  subroutine log_has_header(fname, header, exists, same)
-    character(len=*), intent(in) :: fname, header
-    logical, intent(out) :: exists, same
+  !! @param[out] first The first line of the file without whitespace and
+  !! line endings, empty if the file does not exist or is empty.
+  subroutine read_log_header(fname, exists, first)
+    character(len=*), intent(in) :: fname
+    logical, intent(out) :: exists
+    character(len=:), allocatable, intent(out) :: first
     character(len=:), allocatable :: line
     character(len=256) :: chunk
     integer :: unit, ios, n
 
-    same = .false.
+    first = ''
     inquire(file = fname, exist = exists)
     if (.not. exists) return
 
     open(newunit = unit, file = fname, status = 'old', action = 'read', &
          iostat = ios)
-    if (ios .ne. 0) return
+    if (ios .ne. 0) then
+       call neko_error('optimizer: the log "' // fname // &
+            '" exists but cannot be read.')
+       return
+    end if
     line = ''
     do
        read(unit, '(A)', advance = 'no', iostat = ios, size = n) chunk
@@ -973,9 +986,9 @@ contains
     end do
     close(unit)
 
-    same = without_whitespace(line) .eq. without_whitespace(header)
+    first = without_whitespace(line)
 
-  end subroutine log_has_header
+  end subroutine read_log_header
 
   !> A string without its blanks, tabs and line endings.
   !! @param[in] text The string.
