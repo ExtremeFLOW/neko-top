@@ -35,8 +35,8 @@
 !> Submodule for the objective function factory
 submodule (objective) objective_factory_mod
   use json_utils, only: json_get
-  use utils, only: neko_error, neko_type_error, neko_type_registration_error
-  use utils, only: NEKO_TYPENAME_LEN
+  use utils, only: neko_type_error, neko_type_registration_error, &
+       NEKO_TYPENAME_LEN
 
   ! Import the objective function types
   use viscous_dissipation_objective, only: viscous_dissipation_objective_t

@@ -969,14 +969,14 @@ contains
        call neko_error('compute_sensitivity: the sensitivity vector is ' // &
             'shorter than the design')
     end if
-    call fd_sync_to_host(sensitivities)
+    call sensitivities%copy_from(DEVICE_TO_HOST, sync = .true.)
     call fd_require_sensitivity(sensitivities)
 
     call design_vector%init(n)
     call design_perturbed%init(n)
     call constraint_vec%init(problem%get_n_constraints())
     call des%get_values(design_vector)
-    call fd_sync_to_host(design_vector)
+    call design_vector%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     if (is_objective) then
        call problem%get_objective_value(f0)
@@ -1012,9 +1012,9 @@ contains
     call des%get_x(cx)
     call des%get_y(cy)
     call des%get_z(cz)
-    call fd_sync_to_host(cx)
-    call fd_sync_to_host(cy)
-    call fd_sync_to_host(cz)
+    call cx%copy_from(DEVICE_TO_HOST, sync = .true.)
+    call cy%copy_from(DEVICE_TO_HOST, sync = .true.)
+    call cz%copy_from(DEVICE_TO_HOST, sync = .true.)
     call fd_smooth_weight(cx%x, cy%x, cz%x, n, weight%x)
     ! Exactly single-valued, whatever the coordinates of the copies hold.
     call fd_assemble(gs_h, weight)
@@ -1756,21 +1756,6 @@ contains
     end do
 
   end subroutine fd_lowercase
-
-  !> Copy a vector's device buffer back to the host, if there is one.
-  !!
-  !! Every reduction and loop in this module works on the host array, so a
-  !! device build has to synchronise first.
-  !!
-  !! @param vec The vector to synchronise.
-  subroutine fd_sync_to_host(vec)
-    type(vector_t), intent(inout) :: vec
-
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(vec%x, vec%x_d, vec%size(), DEVICE_TO_HOST, .true.)
-    end if
-
-  end subroutine fd_sync_to_host
 
   !> Count the blank-separated tokens in a string.
   !! @param string The string to inspect.
