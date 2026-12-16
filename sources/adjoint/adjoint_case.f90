@@ -77,8 +77,8 @@ module adjoint_case
      !> Source term coupling the adjoint scalar to the adjoint fluid. The
      !! source-term handler of the adjoint fluid computes a copy of it, added
      !! at initialisation; this one is never computed, and
-     !! `set_coupling_scalar` changes it only to keep it the same as the
-     !! copy. `init_exact_transpose` changes the copy alone.
+     !! `set_coupling_scalar` points it at the scalar the copy reads.
+     !! `init_exact_transpose` changes the copy alone.
      type(adjoint_scalar_convection_source_term_t), allocatable :: &
           adjoint_convection_term
      type(case_t), pointer :: case
@@ -562,9 +562,10 @@ contains
   !! every order, and at a constant time step the transpose is exact. The
   !! steady adjoint reads the primal scalar itself. The source-term handler
   !! of the adjoint fluid holds a copy of the term, added at
-  !! initialisation, so that copy is the one changed here; this one is
-  !! changed with it only to keep the two the same. Anything but exactly
-  !! one such term stops the run.
+  !! initialisation, so that copy is the one changed here; this one, never
+  !! computed, is pointed at the same scalar only so that both read one
+  !! field. `init_exact_transpose` changes the copy alone, so the two need
+  !! not agree otherwise. Anything but exactly one such term stops the run.
   !! @param this The adjoint case.
   !! @param lagged Whether the term reads the first lag of the primal
   !! scalar rather than the primal scalar.
