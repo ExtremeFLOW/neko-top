@@ -17,6 +17,7 @@ from neko_communicator import (  # noqa: E402
     CtrlClient,
     get_peer_root,
     make_local_comm,
+    run_guarded,
 )
 
 
@@ -47,4 +48,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Any failure aborts the whole MPI job, so that Neko does not wait for
+    # this peer until the test times out.
+    raise SystemExit(run_guarded(main, world=MPI.COMM_WORLD))
