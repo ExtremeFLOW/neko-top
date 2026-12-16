@@ -64,8 +64,7 @@ function example_progress() {
             -e 'Iteration [0-9]+ of [0-9]+' |
         LC_ALL=C awk '/Iteration +:[ \t]+[0-9]+[ \t]*$/ { print $NF; exit }
             /Iteration [0-9]+ of [0-9]+/ {
-                for (i = 1; i < NF; i++)
-                    if ($i ~ /Iteration$/) { print $(i + 1); exit }
+                sub(/.*Iteration /, ""); sub(/ .*/, ""); print; exit
             }')
 
     # The phase is that of the last solve started, "Starting simulation" or
