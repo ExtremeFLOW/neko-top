@@ -181,8 +181,8 @@ contains
     end select
 
     ! The adjoint is the transpose of the forward step only for a density
-    ! uniform in space. Both densities are set by now; a user routine that
-    ! changes them later is checked at every step that calls it.
+    ! uniform in space. Both densities are set by now; they are checked
+    ! again wherever a user routine may change them later.
     call adjoint_density_check(neko_case%fluid%rho, "fluid")
     call adjoint_density_check(this%fluid_adj%rho, "adjoint fluid")
     !

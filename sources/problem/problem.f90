@@ -561,6 +561,7 @@ contains
 
     call simulation%reset()
     call simulation_init(simulation%neko_case, dt_controller)
+    call simulation%check_forward_density()
 
     ! Keep the velocity the first step starts from, for the adjoint run
     if (.not. allocated(this%u_initial%x)) then

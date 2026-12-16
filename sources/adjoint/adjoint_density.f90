@@ -33,14 +33,16 @@
 !! POSSIBILITY OF SUCH DAMAGE.
 !
 !> Check that the density is uniform in space, as the adjoint requires.
-!! @details After Neko's fluid step multiplies its explicit terms by the
-!! density field point by point, the adjoint step does the same, but the
-!! time derivative and the pressure solve of both take the density at a
-!! single point. With a density that varies in space the adjoint is then
-!! not the transpose of the forward step, and the sensitivities are wrong.
-!! A varying density is therefore an error. It can only arise from a user
-!! `material_properties` routine, which Neko and the adjoint call at setup
-!! and at every time step.
+!! @details Like Neko's fluid step, the adjoint step multiplies its explicit
+!! terms by the density field point by point, but the time derivative and
+!! the pressure solve of both take the density at a single point. With a
+!! density that varies in space the adjoint is then not the transpose of the
+!! forward step, and the sensitivities are wrong. A varying density is
+!! therefore an error. The forward density is a registry field, which a user
+!! `material_properties` routine or any user hook can write, so it is
+!! checked whenever a user routine may have changed it. The adjoint density
+!! belongs to the adjoint scheme, and only a user `material_properties`
+!! routine changes it after setup.
 module adjoint_density
   use num_types, only: rp
   use field, only: field_t
@@ -59,8 +61,10 @@ contains
   !! @details The minimum and the maximum are reduced over all points and
   !! all ranks, on the device when the field lives there, so every rank
   !! takes the same decision. A uniform density is set by a single value,
-  !! written to every point, so its minimum and maximum are equal exactly;
-  !! no tolerance is needed, and any difference is a varying density.
+  !! written to every point (as `field_cfill` does), so its minimum and
+  !! maximum are equal exactly; no tolerance is applied, and any difference
+  !! is a varying density. A density computed point by point is rejected if
+  !! the round-off makes it differ between points.
   !! @param rho The density field.
   !! @param label The fluid the density belongs to, for the message.
   subroutine adjoint_density_check(rho, label)
@@ -84,9 +88,11 @@ contains
 
   end subroutine adjoint_density_check
 
-  !> Whether a fluid's density can change after setup.
-  !! @details Only a user `material_properties` routine changes the
-  !! density after setup; without one, it keeps the value of the case file.
+  !> Whether the adjoint fluid's density can change after setup.
+  !! @details The adjoint density is not a registry field, so only a user
+  !! `material_properties` routine changes it after setup; without one, it
+  !! keeps the value of the case file. This does not hold for the forward
+  !! density, which every user hook can write through the registry.
   !! @param material_properties The fluid's material properties routine.
   !! @return True if the routine is a user routine.
   function adjoint_density_can_vary(material_properties) result(can_vary)

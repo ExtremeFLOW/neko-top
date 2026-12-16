@@ -38,7 +38,7 @@ module simulation_m
   use case, only: case_t
   use user_access_singleton, only: neko_user_access
   use adjoint_case, only: adjoint_case_t
-  use adjoint_density, only: adjoint_density_check, adjoint_density_can_vary
+  use adjoint_density, only: adjoint_density_check
   use fluid_scheme_incompressible, only: fluid_scheme_incompressible_t
   use adjoint_fluid_scheme, only: adjoint_fluid_scheme_t
   use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
@@ -125,7 +125,7 @@ module simulation_m
      procedure, pass(this) :: run_forward => simulation_run_forward
      !> Run the adjoint simulation
      procedure, pass(this) :: run_backward => simulation_run_backward
-     !> Check the forward density after a step that may have changed it
+     !> Check that the forward density is uniform in space
      procedure, pass(this) :: check_forward_density => &
           simulation_check_forward_density
      !> Reset the simulation
@@ -385,6 +385,7 @@ contains
 
     call this%neko_case%time%reset()
     call simulation_init(this%neko_case, dt_controller)
+    call this%check_forward_density()
 
     call profiler_start_region("Forward simulation")
     loop_start = MPI_WTIME()
@@ -405,20 +406,17 @@ contains
 
   end subroutine simulation_run_forward
 
-  !> Stop with an error if a step of the forward fluid has made its density
-  !! vary in space, which the adjoint does not support (see
-  !! `adjoint_density`).
-  !! @details Only a user material properties routine changes the density
-  !! after setup, where it is checked. Without one the check is skipped, so
-  !! it costs nothing; with one it costs two global reductions per step.
+  !> Stop with an error if the density of the forward fluid varies in space,
+  !! which the adjoint does not support (see `adjoint_density`).
+  !! @details The forward density is the registry field of the fluid, which
+  !! a user material properties routine and every user hook can write. It is
+  !! therefore checked after the forward run is initialised and after every
+  !! forward step, whatever set it, at the cost of two global reductions.
   !! @param this The simulation object.
   subroutine simulation_check_forward_density(this)
     class(simulation_t), intent(in) :: this
 
-    if (adjoint_density_can_vary( &
-         this%neko_case%fluid%user_material_properties)) then
-       call adjoint_density_check(this%neko_case%fluid%rho, "fluid")
-    end if
+    call adjoint_density_check(this%neko_case%fluid%rho, "fluid")
 
   end subroutine simulation_check_forward_density
 

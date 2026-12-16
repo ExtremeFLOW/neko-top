@@ -291,8 +291,9 @@ endforeach()
 # it vary must stop the run, at the setup, in the forward run or in the
 # adjoint run, wherever it starts to vary; each phase is caught only by the
 # check made there. A uniform density set by the same routine must not. The
-# driver reuses freeze_reset.case, which the section above copies here, and
-# sets the material properties itself.
+# driver reuses freeze_reset.case and unsteady_brinkman_dissipation.case,
+# which the sections above copy here, and sets the material properties
+# itself.
 add_executable(density_tester_bin EXCLUDE_FROM_ALL
     ${CMAKE_CURRENT_SOURCE_DIR}/density_tester_user.f90
     ${CMAKE_CURRENT_SOURCE_DIR}/density_tester.f90
@@ -305,44 +306,96 @@ set_target_properties(density_tester_bin PROPERTIES
 )
 add_dependencies(Unit density_tester_bin)
 
-# Each variant is the phase the density varies in, then the message the run
-# must stop with. PASS_REGULAR_EXPRESSION makes that message the pass
-# condition, so an unrelated crash is not mistaken for the check firing.
+# Each variant is the test name suffix, the phase the density varies in, the
+# user routine that makes it vary, the run the driver takes (simulation_t or
+# the problem of the unsteady case, as the optimizer runs it), then the
+# message the run must stop with. PASS_REGULAR_EXPRESSION makes that message
+# the pass condition, so an unrelated crash is not mistaken for the check
+# firing. The driver prints a marker when it starts the forward and the
+# adjoint run, and FAIL_REGULAR_EXPRESSION fails a test that got past the
+# phase its density varies in: a later check stopping it does not count.
+set(fluid_msg "The density of the fluid must be uniform in space")
+set(adjoint_msg "The density of the adjoint fluid must be uniform in space")
 set(density_variants
-    "setup:The density of the fluid must be uniform in space"
-    "forward:The density of the fluid must be uniform in space"
-    "adjoint:The density of the adjoint fluid must be uniform in space"
+    "setup:setup:material_properties:simulation:${fluid_msg}"
+    "forward:forward:material_properties:simulation:${fluid_msg}"
+    "adjoint:adjoint:material_properties:simulation:${adjoint_msg}"
+    "forward_initialize:forward:initialize:simulation:${fluid_msg}"
+    "adjoint_initialize:adjoint:initialize:simulation:${fluid_msg}"
+    "forward_preprocess:forward:preprocess:simulation:${fluid_msg}"
+    "forward_problem:forward:material_properties:problem:${fluid_msg}"
+    "forward_initialize_problem:forward:initialize:problem:${fluid_msg}"
+    "adjoint_problem:adjoint:material_properties:problem:${adjoint_msg}"
 )
 foreach(variant ${density_variants})
     string(REPLACE ":" ";" variant_args ${variant})
-    list(GET variant_args 0 varying_phase)
-    list(GET variant_args 1 expected_output)
+    list(GET variant_args 0 test_suffix)
+    list(GET variant_args 1 varying_phase)
+    list(GET variant_args 2 varying_source)
+    list(GET variant_args 3 driver)
+    list(GET variant_args 4 expected_output)
 
-    add_test(NAME density_varying_${varying_phase}
-        COMMAND $<TARGET_FILE:density_tester_bin> freeze_reset.case
-            ${varying_phase}
+    if (driver STREQUAL "problem")
+        set(density_case unsteady_brinkman_dissipation.case)
+    else()
+        set(density_case freeze_reset.case)
+    endif()
+
+    add_test(NAME density_varying_${test_suffix}
+        COMMAND $<TARGET_FILE:density_tester_bin> ${density_case}
+            ${varying_phase} ${varying_source} ${driver}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     )
-    set_tests_properties(density_varying_${varying_phase}
+    set_tests_properties(density_varying_${test_suffix}
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=density_varying_${varying_phase}.log"
+            ENVIRONMENT "NEKO_LOG_FILE=density_varying_${test_suffix}.log"
             PASS_REGULAR_EXPRESSION "${expected_output}"
             TIMEOUT 300
     )
+    if (varying_phase STREQUAL "setup")
+        set_tests_properties(density_varying_${test_suffix}
+            PROPERTIES FAIL_REGULAR_EXPRESSION "Density tester: forward run"
+        )
+    elseif (varying_phase STREQUAL "forward")
+        set_tests_properties(density_varying_${test_suffix}
+            PROPERTIES FAIL_REGULAR_EXPRESSION "Density tester: adjoint run"
+        )
+    endif()
 endforeach()
 
-# A uniform density set by the routine must complete, with exit status 0.
-add_test(NAME density_varying_none
-    COMMAND $<TARGET_FILE:density_tester_bin> freeze_reset.case none
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+# A uniform density set by the routine must complete, with exit status 0,
+# through either run, and so must a uniform density from the case file with
+# a user hook set.
+set(density_uniform_variants
+    "none:material_properties:simulation"
+    "none_preprocess:preprocess:simulation"
+    "none_problem:material_properties:problem"
 )
-set_tests_properties(density_varying_none
-    PROPERTIES
-        LABELS "sensitivity;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=density_varying_none.log"
-        TIMEOUT 300
-)
+foreach(variant ${density_uniform_variants})
+    string(REPLACE ":" ";" variant_args ${variant})
+    list(GET variant_args 0 test_suffix)
+    list(GET variant_args 1 varying_source)
+    list(GET variant_args 2 driver)
+
+    if (driver STREQUAL "problem")
+        set(density_case unsteady_brinkman_dissipation.case)
+    else()
+        set(density_case freeze_reset.case)
+    endif()
+
+    add_test(NAME density_varying_${test_suffix}
+        COMMAND $<TARGET_FILE:density_tester_bin> ${density_case} none
+            ${varying_source} ${driver}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_tests_properties(density_varying_${test_suffix}
+        PROPERTIES
+            LABELS "sensitivity;unit"
+            ENVIRONMENT "NEKO_LOG_FILE=density_varying_${test_suffix}.log"
+            TIMEOUT 300
+    )
+endforeach()
 
 # ============================================================================ #
 # (rho, mu) -> (s rho, s mu) invariance of the adjoint sensitivity on a
