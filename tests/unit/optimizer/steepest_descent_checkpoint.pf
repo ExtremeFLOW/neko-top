@@ -28,6 +28,7 @@ module steepest_descent_checkpoint
   use mpi
   use pfunit
   use hdf5
+  use hdf5_session, only: hdf5_session_init, hdf5_session_finalize
   use num_types, only: rp, dp, sp
   use json_module, only: json_file
   use vector, only: vector_t
@@ -56,9 +57,16 @@ module steepest_descent_checkpoint
   character(len=*), parameter :: CKPT_ITER6 = CKPT_PATH // CKPT_BASE // &
        '_00006.h5'
   integer, parameter :: N_GLOBAL = 3
-  !> The pause of a stub design write, longer than the run time of 4 s given
-  !! where it is used.
-  character(len=*), parameter :: SLEEP_CMD = 'sleep 6'
+  !> The pause of a stub design write in seconds, longer than the run time
+  !! of 4 s given where it is used.
+  real(kind=dp), parameter :: PAUSE_SECONDS = 6.0_dp
+
+  !> The final checkpoint name a recording design watches, the file name its
+  !! last checkpoint save was handed, and whether the final file existed
+  !! during that save.
+  character(len=256) :: watched_final = ''
+  character(len=256) :: recorded_name = ''
+  logical :: final_existed_during_save = .false.
 
   ! ========================================================================== !
   ! Inline helpers (kept per-file: one helper module compiled into several
@@ -75,7 +83,7 @@ module steepest_descent_checkpoint
      !> Indices of the write calls, in order
      integer :: n_writes = 0
      integer :: written(64) = -1
-     !> Index of the write call that pauses for SLEEP_CMD, or -1
+     !> Index of the write call that pauses for PAUSE_SECONDS, or -1
      integer :: sleep_at = -1
    contains
      procedure, pass(this) :: init => stub_design_init
@@ -88,6 +96,14 @@ module steepest_descent_checkpoint
      procedure, pass(this) :: set_output_counter => &
           stub_design_set_output_counter
   end type stub_design_t
+
+  !> Stub design that records its checkpoint saves; the design is the last
+  !! writer into a checkpoint file.
+  type, extends(stub_design_t) :: recording_design_t
+   contains
+     procedure, pass(this) :: save_checkpoint => &
+          recording_design_save_checkpoint
+  end type recording_design_t
 
   !> f = sum w (x - d - shift)^2, globally reduced, with its exact gradient.
   !! `shift` is a continuation-controlled additive target shift: when
@@ -199,8 +215,31 @@ contains
     this%n_writes = this%n_writes + 1
     if (this%n_writes .le. size(this%written)) &
          this%written(this%n_writes) = idx
-    if (idx .eq. this%sleep_at) call execute_command_line(SLEEP_CMD)
+    if (idx .eq. this%sleep_at) call pause_for(PAUSE_SECONDS)
   end subroutine stub_design_write
+
+  !> Wait without forking a process.
+  !! @param seconds The time to wait.
+  subroutine pause_for(seconds)
+    real(kind=dp), intent(in) :: seconds
+    real(kind=dp) :: start
+
+    start = MPI_Wtime()
+    do while (MPI_Wtime() - start .lt. seconds)
+    end do
+  end subroutine pause_for
+
+  !> Record the file name of the save and whether the watched final file
+  !! exists at that moment, then save as the stub design does.
+  subroutine recording_design_save_checkpoint(this, filename, overwrite)
+    class(recording_design_t), intent(in) :: this
+    character(len=*), intent(in) :: filename
+    logical, intent(in), optional :: overwrite
+
+    recorded_name = filename
+    inquire(file = trim(watched_final), exist = final_existed_during_save)
+    call this%stub_design_t%save_checkpoint(filename, overwrite)
+  end subroutine recording_design_save_checkpoint
 
   subroutine stub_design_set_output_counter(this, idx)
     class(stub_design_t), intent(inout) :: this
@@ -550,7 +589,7 @@ contains
     character(len=*), intent(in) :: json_str
     integer, intent(in) :: n
     real(kind=rp), intent(in) :: w(:), d(:)
-    type(stub_design_t), intent(inout) :: des
+    class(stub_design_t), intent(inout) :: des
     type(problem_t), intent(inout) :: prob
     class(optimizer_t), allocatable, intent(inout) :: opt
     real(kind=rp), target, intent(inout) :: shift_var
@@ -701,7 +740,7 @@ contains
   !! @param prob The problem.
   !! @param opt The optimizer.
   subroutine free_quadratic_run(des, prob, opt)
-    type(stub_design_t), intent(inout) :: des
+    class(stub_design_t), intent(inout) :: des
     type(problem_t), intent(inout) :: prob
     class(optimizer_t), allocatable, intent(inout) :: opt
 
@@ -1049,10 +1088,12 @@ contains
   !! @param json_str Case JSON of the job.
   !! @param n_writes Number of design writes of the job.
   !! @param first_write Index of the first design write, or -1.
-  subroutine run_job(json_str, n_writes, first_write)
+  !! @param record Whether to use a design that records its saves.
+  subroutine run_job(json_str, n_writes, first_write, record)
     character(len=*), intent(in) :: json_str
     integer, intent(out) :: n_writes, first_write
-    type(stub_design_t) :: des
+    logical, intent(in), optional :: record
+    class(stub_design_t), allocatable :: des
     type(problem_t) :: prob
     class(optimizer_t), allocatable :: opt
     real(kind=rp), allocatable :: w(:), d(:), x0(:)
@@ -1071,6 +1112,11 @@ contains
        x0 = [0.1_rp]
     end if
 
+    if (present(record)) then
+       if (record) allocate(recording_design_t :: des)
+    end if
+    if (.not. allocated(des)) allocate(stub_design_t :: des)
+
     call des%init(x0)
     call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
     call opt%run(prob, des)
@@ -1078,6 +1124,7 @@ contains
     n_writes = des%n_writes
     first_write = des%written(1)
     call free_quadratic_run(des, prob, opt)
+    deallocate(des)
   end subroutine run_job
 
   !> Write a file that is not an HDF5 file, on rank 0.
@@ -1099,27 +1146,38 @@ contains
   !! @param filename Name of the file.
   !! @param group Name of the group.
   !! @param add Whether to add the group rather than to look for it.
-  !! @return Whether the group exists, on every rank.
-  logical function hdf5_group(filename, group, add) result(found)
+  !! @param found Whether the group exists, on every rank.
+  !! @param opened Whether the file could be opened, on every rank.
+  subroutine hdf5_group(filename, group, add, found, opened)
     character(len=*), intent(in) :: filename, group
     logical, intent(in) :: add
+    logical, intent(out) :: found, opened
     integer(hid_t) :: file_id, grp_id
-    integer :: ierr
+    integer :: ierr, open_ierr
 
     found = .false.
+    opened = .false.
     if (pe_rank .eq. 0) then
+       call hdf5_session_init()
        if (add) then
-          call h5fopen_f(filename, H5F_ACC_RDWR_F, file_id, ierr)
-          call h5gcreate_f(file_id, group, grp_id, ierr)
-          call h5gclose_f(grp_id, ierr)
+          call h5fopen_f(filename, H5F_ACC_RDWR_F, file_id, open_ierr)
        else
-          call h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, ierr)
+          call h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, open_ierr)
        end if
-       call h5lexists_f(file_id, group, found, ierr)
-       call h5fclose_f(file_id, ierr)
+       opened = open_ierr .eq. 0
+       if (opened) then
+          if (add) then
+             call h5gcreate_f(file_id, group, grp_id, ierr)
+             call h5gclose_f(grp_id, ierr)
+          end if
+          call h5lexists_f(file_id, group, found, ierr)
+          call h5fclose_f(file_id, ierr)
+       end if
+       call hdf5_session_finalize()
     end if
     call MPI_Bcast(found, 1, MPI_LOGICAL, 0, NEKO_COMM%mpi_val, ierr)
-  end function hdf5_group
+    call MPI_Bcast(opened, 1, MPI_LOGICAL, 0, NEKO_COMM%mpi_val, ierr)
+  end subroutine hdf5_group
 
   !> After a save, no partial file is left and the checkpoint loads.
   @test(npes=[2])
@@ -1183,16 +1241,18 @@ contains
   subroutine overwrite_replaces_checkpoint(this)
     class(test_sd_checkpoint), intent(inout) :: this
     integer :: n_writes, first_write
-    logical :: found
+    logical :: found, opened
 
     call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
-    found = hdf5_group(ckpt_name(2), 'Stale', .true.)
+    call hdf5_group(ckpt_name(2), 'Stale', .true., found, opened)
+    @assertTrue(opened, 'checkpoint 2 must open before the overwrite')
     @assertTrue(found, 'the group must have been added to checkpoint 2')
 
     call run_job(job_json(2, 1, .true., ckpt_name(1)), n_writes, &
          first_write)
     @assertEqual(2, first_write, 'restart from 1: first design write')
-    found = hdf5_group(ckpt_name(2), 'Stale', .false.)
+    call hdf5_group(ckpt_name(2), 'Stale', .false., found, opened)
+    @assertTrue(opened, 'checkpoint 2 must open after the overwrite')
     @assertFalse(found, 'checkpoint 2 must have been replaced')
     @assertFalse(path_exists(part_name(2)), 'partial file 2 left behind')
 
@@ -1200,5 +1260,27 @@ contains
     @assertEqual(1, n_writes, 'restart from 2: number of design writes')
     @assertEqual(3, first_write, 'restart from 2: first design write')
   end subroutine overwrite_replaces_checkpoint
+
+  !> The last writer into a checkpoint, the design, is handed the partial
+  !! file, and the final file does not exist until the save is complete, so
+  !! a job killed during the save leaves no file under the final name.
+  @test(npes=[2])
+  subroutine final_file_appears_complete(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write
+
+    watched_final = ckpt_name(1)
+    recorded_name = ''
+    final_existed_during_save = .true.
+    call run_job(job_json(1, 1, .false., ''), n_writes, first_write, &
+         record = .true.)
+
+    @assertEqual(part_name(1), trim(recorded_name), &
+         'the design must be saved into the partial file')
+    @assertFalse(final_existed_during_save, &
+         'the final file must not exist during the save')
+    @assertTrue(path_exists(ckpt_name(1)), &
+         'the final file must exist after the save')
+  end subroutine final_file_appears_complete
 
 end module steepest_descent_checkpoint

@@ -48,7 +48,7 @@ module optimizer
   use mpi_f08, only: MPI_Wtime, MPI_Allreduce, MPI_MAX, MPI_Bcast, &
        MPI_LOGICAL, MPI_Barrier, MPI_INTEGER
   use utils, only: neko_error, filename_path, filename_suffix, read_duration, &
-       mkdir, filename_suffix_pos, NEKO_FNAME_LEN
+       mkdir, filename_suffix_pos
   use csv_file, only: csv_file_t
   use vector, only: vector_t
   use json_utils, only: json_get_or_default
@@ -228,6 +228,13 @@ module optimizer
      end subroutine optimizer_write
 
      !> Interface for saving optimizer-specific components to checkpoint
+     !! @param this The optimizer object.
+     !! @param filename The temporary file to write the components into. It
+     !! is new for every save and already holds the base optimizer state;
+     !! write into this file only, and derive no other file names from it.
+     !! Once every writer is done, the whole file replaces any existing
+     !! checkpoint of the final name.
+     !! @param overwrite Whether to overwrite existing components.
      subroutine optimizer_save_checkpoint_components(this, filename, overwrite)
        import optimizer_t
        class(optimizer_t), intent(inout) :: this
@@ -973,6 +980,7 @@ contains
     integer, intent(in), optional :: iteration
     character(len=:), allocatable :: file_full, file_path, file_part
     character(len=12) :: suffix
+    character(len=LOG_SIZE) :: msg
     logical :: exists, overwrite_flag
 
     call neko_log%section('Optimizer save checkpoint')
@@ -1033,16 +1041,17 @@ contains
     ! Everything is written to a partial file, which is renamed to the final
     ! name once complete. A job killed during the save thus never leaves an
     ! incomplete file under a name that a restart would pick, and with
-    ! overwrite an existing file stays intact until it is replaced. The
-    ! partial file is always new: one left by a killed job is removed.
+    ! overwrite an existing file stays intact until it is replaced as a
+    ! whole. The partial file is always new: one left by a killed job is
+    ! removed.
     file_part = checkpoint_partial_filename(file_full)
-    if (pe_rank .eq. 0) call remove_partial_file(file_part)
-    call MPI_Barrier(NEKO_COMM)
+    call remove_partial_file(file_part)
 
     call neko_log%message('Save general optimizer components')
     call optimizer_save_checkpoint_hdf5(this, file_part, .false.)
 
-    call neko_log%message('Saving components of ' // this%optimizer_type)
+    write(msg, '(2A)') 'Saving components of ', trim(this%optimizer_type)
+    call neko_log%message(msg)
     call this%save_checkpoint_components(file_part, .false.)
 
     call neko_log%message('Save design checkpoint')
@@ -1075,26 +1084,29 @@ contains
     end if
   end function checkpoint_partial_filename
 
-  !> Remove a partial checkpoint file, if there is one. Called on one rank.
+  !> Remove a partial checkpoint file, if there is one. Collective: rank 0
+  !! removes the file, and all ranks return only once it is gone.
   !! @param file_part The name of the partial file.
   subroutine remove_partial_file(file_part)
     character(len=*), intent(in) :: file_part
-    character(len=NEKO_FNAME_LEN + 64) :: msg
     logical :: exists
     integer :: unit, ios
 
-    inquire(file = file_part, exist = exists)
-    if (.not. exists) return
+    exists = .false.
+    if (pe_rank .eq. 0) then
+       inquire(file = file_part, exist = exists)
+       if (exists) then
+          open(newunit = unit, file = file_part, status = 'old', &
+               access = 'stream', iostat = ios)
+          if (ios .eq. 0) close(unit, status = 'delete', iostat = ios)
+          inquire(file = file_part, exist = exists)
+       end if
+    end if
+    call MPI_Bcast(exists, 1, MPI_LOGICAL, 0, NEKO_COMM)
 
-    open(newunit = unit, file = file_part, status = 'old', &
-         access = 'stream', iostat = ios)
-    if (ios .eq. 0) close(unit, status = 'delete', iostat = ios)
-
-    inquire(file = file_part, exist = exists)
     if (exists) then
-       write(msg, '(3A)') 'optimizer: Could not remove the partial ' // &
-            'checkpoint file "', trim(file_part), '".'
-       call neko_error(trim(msg))
+       call neko_error('optimizer: Could not remove the partial ' // &
+            'checkpoint file "' // trim(file_part) // '".')
     end if
   end subroutine remove_partial_file
 
@@ -1106,7 +1118,6 @@ contains
   subroutine commit_partial_file(file_part, file_full)
     character(len=*), intent(in) :: file_part
     character(len=*), intent(in) :: file_full
-    character(len=2 * NEKO_FNAME_LEN + 64) :: msg
     integer :: ierr
 
     call MPI_Barrier(NEKO_COMM)
@@ -1118,9 +1129,8 @@ contains
     call MPI_Bcast(ierr, 1, MPI_INTEGER, 0, NEKO_COMM)
 
     if (ierr .ne. 0) then
-       write(msg, '(5A)') 'optimizer: Could not rename the checkpoint ' // &
-            'file "', trim(file_part), '" to "', trim(file_full), '".'
-       call neko_error(trim(msg))
+       call neko_error('optimizer: Could not rename the checkpoint file "' &
+            // trim(file_part) // '" to "' // trim(file_full) // '".')
     end if
   end subroutine commit_partial_file
 
