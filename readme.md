@@ -27,6 +27,7 @@ The Neko-TOP library is dependent on the following libraries:
 Optionally we support the following libraries:
 
 - pFUnit for unit testing. See the `tests` folder for more information.
+- ADIOS2, with MPI, SST and its Python bindings, for POD state recovery.
 - Device backend for GPU acceleration in Neko-TOP is provided through Neko.
 
 ## Quick-start compilation
@@ -50,35 +51,23 @@ export CUDA_ARCH=80
 ./setup.sh -d CUDA
 ```
 
-## Python and MPI build order
+## POD state recovery (ADIOS2 and Python)
 
-For the ADIOS2-enabled Python workflow, the build order matters. The intended
-order is:
-
-1. Create and activate a fresh Python environment.
-2. Install `mpi4py` into that environment with the MPI compiler wrapper that
-   will be used for the rest of the build.
-3. Build ADIOS2 against that same active Python environment.
-4. Build Neko against that ADIOS2 installation.
-5. Build Neko-TOP on top of that Neko build.
-
-In practice, `./setup.sh` performs steps 3-5, so the critical requirement is
-that steps 1-2 are done first in the shell where setup is invoked. This avoids
-mixing one Python environment for `mpi4py` with another Python environment for
-ADIOS2 and the runtime scripts.
-
-The recommended workflow is therefore:
+The optional POD state recovery for unsteady problems streams snapshots to a
+Python program through ADIOS2. It needs ADIOS2, Neko built with ADIOS2, and a
+Python virtual environment with `mpi4py` built against the same MPI. The order
+of the build matters; see the Installation page of the
+[documentation](https://extremeflow.github.io/neko-top/) (the section on ADIOS2
+and Python for POD state recovery) and `scripts/python/requirements-pod.txt`.
+In short:
 
 ```sh
-python -m venv PATH_TO_ENV
-source PATH_TO_ENV/bin/activate
-MPICC=mpicc python -m pip install --no-binary=mpi4py mpi4py
+python3 -m venv /path/to/pod-venv && source /path/to/pod-venv/bin/activate
+MPICC=mpicc python -m pip install -r scripts/python/requirements-pod.txt
+export ADIOS2_DIR=adios2
 ./setup.sh -e
+python scripts/python/validate_mpmd_runtime.py
 ```
-
-If the active Python environment or MPI toolchain changes after ADIOS2 has been
-built, rebuild from ADIOS2 onward so that `mpi4py`, ADIOS2, Neko, and
-Neko-TOP all agree on the same Python and MPI stack.
 
 ## Example execution
 

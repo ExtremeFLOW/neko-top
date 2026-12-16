@@ -127,6 +127,18 @@ the `--dry-run` switch. Running `run.sh --dry-run` without `--submit` still
 organizes the example files in `logs/`; then one can add a job script and
 manually submit the job to the cluster.
 
+### Examples that bring their own run script and software {#examples-own-run}
+
+An example folder with a `run.sh` of its own is run by that script instead of
+by `mpirun` or `srun` on the executable; the rank counts then come from the
+script's own variables, and `--procs` has no effect. The three POD examples are
+of this kind: [POD rugby ball](@ref pod-rugby-ball), [Low-Re POD](@ref low-re-pod)
+and [Low-Re POD, two nodes](@ref low-re-pod-2nodes) start Neko-TOP and a Python
+program in one launch, and need the software of
+[POD state recovery](@ref installation-pod) (ADIOS2, a Neko built with it, and a
+Python environment). They are built with every Neko-TOP, but they stop with an
+error when that software is missing, and `--all` queues them with the others.
+
 ## Adding examples. {#examples-new}
 
 To construct new examples, place a folder in the `examples` folder. Each example

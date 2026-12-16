@@ -45,6 +45,41 @@ of `ctest`. Both locate the binary in the build tree (its
 `<repo root>/build` -- the directory `./setup.sh -t` creates -- and can be
 set to a differently-named build directory.
 
+## Coupled controller test {#testing-mpmd}
+
+`mpmd_controller_regression` (in `tests/regression/mpmd_controller`) launches
+Neko-TOP and the Python peer of POD state recovery in one MPI job, with one rank
+of each, and checks the control channel between them: the Fortran driver sends
+one state message (forward run done, step 7, time 1.25), the Python peer checks
+what it receives, replies with the command to start the adjoint run, and the
+test passes if the log contains `MPMD controller regression passed`. It covers
+the control channel only, that is `neko_ctrl_mod` and `neko_communicator.py`
+together with the launch helper `scripts/mpmd_run_helpers.sh`. It does **not**
+cover the ADIOS2 streams, the POD itself or the reconstruction of a state;
+nothing in the test suite does yet.
+
+The test is opt-in, because it needs the whole POD software stack. It is
+registered with the labels `regression`, `mpmd` and `mpmd_optin`, and unless
+you opt in it exits with status 77, which CTest reports as skipped, and prints
+how to enable it. To run it:
+
+```sh
+NEKO_TOP_RUN_MPMD_REGRESSION=1 ctest --test-dir build -L mpmd_optin
+```
+
+It needs Neko-TOP configured with `ADIOS2_DIR` against a Neko built with ADIOS2
+(see [Installation](@ref installation-pod)), and `mpi4py`, the ADIOS2 Python
+bindings and `pySEMTools` in the Python that CMake found (`python3`, else
+`python`; the launch helper validates it with
+`scripts/python/validate_mpmd_runtime.py` first). Once you have opted in, a
+build without ADIOS2 makes the test **fail** with a message; it does not skip.
+Both tests are registered when CMake finds a Python; the companion
+`mpmd_controller_build`, with the label `mpmd`, builds the test driver. The test
+runs `mpirun` and has a timeout of 120 s. If a launch of two programs fails with some Open MPI 5 installations,
+`PMIX_MCA_pmdl=^ompi` in the environment of `ctest` is a workaround; the test
+passes the variable on if it was set when CMake ran, and `ctest` also inherits
+it from the calling shell.
+
 ## Validation tests {#testing-validation}
 
 Validation tests reproduce published results and run for hours, so they are

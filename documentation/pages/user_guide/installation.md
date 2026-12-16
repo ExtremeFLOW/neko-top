@@ -46,7 +46,8 @@ if they are not already present on the system. The external libraries are:
 1. Neko
 2. JSON-Fortran (Required by Neko)
 3. GSLib (Required by Neko)
-4. ADIOS2 (optional)
+4. ADIOS2 (optional; required for POD state recovery, see
+   [below](@ref installation-pod))
 5. Nek5000 (optional)
 6. PFUnit (optional)
 7. CUDA (optional)
@@ -75,8 +76,14 @@ custom install locations for the given dependencies.
 | ------------------------------ | ------------------------------------------------------------------------ | ----------------------- |
 | `NEKO_DIR`                     | Location of the Neko library.                                            | external/neko           |
 | `JSON_FORTRAN_DIR`             | JSON-Fortran library, required dependency of Neko.                       | external/json-fortran   |
-| `ADIOS2_DIR`                   | ADIOS2 installation; setting it enables ADIOS2 support.                  | -                       |
+| `ADIOS2_DIR`                   | ADIOS2 installation; setting it enables ADIOS2 and POD state recovery.   | -                       |
+| `ADIOS2_VERSION`               | ADIOS2 release to build, set in `config/dependency-versions.env`.        | 2.10.1                  |
+| `ADIOS2_ENABLE_PYTHON`         | Build the ADIOS2 Python bindings (`ON` or `OFF`).                        | ON                      |
+| `ADIOS2_ENABLE_SST`            | Build the SST engine the POD streams use (`ON` or `OFF`).                | ON                      |
+| `ADIOS2_ENABLE_HDF5`           | Build ADIOS2's HDF5 engine, which the POD streams do not use.            | OFF                     |
+| `ADIOS2_CXXFLAGS`              | Extra C++ flags for the ADIOS2 build, for instance `-include cstdint`.   | -                       |
 | `NEKO_ADIOS2_EXTRA_LINK_FLAGS` | Extra toolchain flags needed only when linking Neko's ADIOS2 C++ bridge. | -                       |
+| `PYTHON_BIN`                   | Python interpreter used to build ADIOS2 and to run the POD driver.       | `python3`, else `python`|
 | `NEK5000_DIR`                  | Nek5000, primarily used for meshing and for GSLib.                       | external/Nek5000        |
 | `PFUNIT_DIR`                   | Unit testing library used in Neko.                                       | -                       |
 | `CUDA_DIR`                     | Location of the CUDA library folders, needed for Nvidia GPU support.     | -                       |
@@ -131,55 +138,127 @@ export CUDA_ARCH=80
 export NEKO_DIR=$HOME/neko
 ```
 
-### ADIOS2-enabled Python workflow
+### ADIOS2 and Python for POD state recovery {#installation-pod}
 
-For the ADIOS2-enabled Python workflow, the build order matters. The intended
-order is:
+POD state recovery (see [Unsteady simulations](@ref unsteady_pod)) streams data
+between Neko-TOP and a Python program through ADIOS2. It needs, on top of the
+rest of the installation:
 
-1. Create and activate a fresh Python environment.
-2. Install `mpi4py` into that environment with the MPI compiler wrapper that
-   will be used for the rest of the build.
-3. Build ADIOS2 against that same active Python environment.
-4. Build Neko against that ADIOS2 installation.
-5. Build Neko-TOP on top of that Neko build.
+- Neko built with ADIOS2, and Neko-TOP built against that Neko;
+- ADIOS2 with MPI, the SST engine and the Python bindings;
+- a Python environment holding `numpy`, `mpi4py`, `pySEMTools` and, optionally,
+  `h5py`.
 
-In practice, `./setup.sh` performs steps 3-5, so the critical requirement is
-that steps 1-2 are done first in the shell where setup is invoked. This avoids
-mixing one Python environment for `mpi4py` with another Python environment for
-ADIOS2 and the runtime scripts.
+Three pieces have to agree on one MPI library and one Python interpreter:
+`mpi4py`, the ADIOS2 Python bindings and the MPI that launches Neko-TOP. The
+order of the build therefore matters, and a Python environment (a `venv`) made
+first is the single policy of this repository:
 
-The recommended workflow is therefore:
+1. **Select the MPI library and its compiler wrappers** that will build and
+   launch everything, for example with `module load` on a cluster. Every
+   following step uses the same wrappers (`MPICC`, `MPICXX`, `MPIFC`).
+2. **Create and activate a `venv`** with the interpreter the launch will use:
+   `python3 -m venv /path/to/pod-venv` and `source /path/to/pod-venv/bin/activate`.
+   The interpreter needs its development headers (`Python.h`, in a package such
+   as `python3-dev`), which the build of `mpi4py` and of the ADIOS2 bindings
+   both need. Put the `source` line in your `prepare.env` so that `setup.sh`,
+   `run.sh` and the batch jobs all use the same environment.
+3. **Install the Python packages** with the file that pins them:
+   ```sh
+   MPICC=mpicc python -m pip install --no-cache-dir \
+       -r scripts/python/requirements-pod.txt
+   ```
+   Use the wrapper of your MPI for `MPICC` (`cc` on a Cray). The file builds
+   `mpi4py` from source (`--no-binary`), because a binary wheel assumes its own
+   MPI library, and installs `pySEMTools` from GitHub at a pinned commit, so the
+   step needs `git` and network access. `mpi4py` has to be there before ADIOS2 is
+   built: the ADIOS2 Python bindings are built with MPI only if `mpi4py` is found
+   when ADIOS2 is configured. The pinned `numpy` needs Python 3.12 or newer. On
+   Python 3.10 or 3.11, replace the `numpy` line with `numpy>=2,<3`, as the header
+   of the file explains; that combination has not been run. For the optional mode
+   output in `vtkhdf` format on several Python ranks, `h5py` has to be built with
+   MPI; the file gives the command.
+4. **Build ADIOS2, Neko and Neko-TOP** with `setup.sh`, in the shell of steps 1
+   and 2:
+   ```sh
+   export ADIOS2_DIR=adios2        # a relative value means external/adios2
+   ./setup.sh -e
+   ```
+   `setup.sh` builds ADIOS2 into `ADIOS2_DIR` if there is no
+   `bin/adios2-config` there, configures Neko with `--with-adios2`, and builds
+   Neko-TOP and the examples. A prefix with an `adios2-config` is used as it is;
+   its Python bindings must then match the `venv`. A read-only prefix without one
+   is an error.
+5. **Check the Python side** before the first launch, with the interpreter that
+   will run the driver:
+   ```sh
+   python scripts/python/validate_mpmd_runtime.py
+   ```
+   It prints the versions and locations of Python, `numpy`, `mpi4py` (and the MPI
+   library it is linked with), the ADIOS2 bindings, `pySEMTools` and `h5py`, and
+   imports the driver modules. The exit status is 0 if the driver can run, and 1
+   with one `Error:` line per problem otherwise; `-v` adds the tracebacks. It does
+   not check that the MPI library it reports is the one the launcher uses, so
+   compare it with `mpirun --version` or the loaded module, nor that ADIOS2 was
+   built with the SST engine.
 
-```sh
-python -m venv PATH_TO_ENV
-source PATH_TO_ENV/bin/activate
-MPICC=mpicc python -m pip install --no-binary=mpi4py mpi4py
-export ADIOS2_DIR=adios2
-./setup.sh
-```
+If the Python environment or the MPI toolchain changes after ADIOS2 has been
+built, rebuild from ADIOS2 onward so that `mpi4py`, ADIOS2, Neko and Neko-TOP
+agree again.
 
-The relative value `adios2` installs ADIOS2 in `external/adios2`; an absolute
-path can be used to install it elsewhere.
+#### What `setup.sh` does for ADIOS2 {#installation-adios2}
 
-If the active Python environment or MPI toolchain changes after ADIOS2 has been
-built, rebuild from ADIOS2 onward so that `mpi4py`, ADIOS2, Neko, and
-Neko-TOP all agree on the same Python and MPI stack.
+When `ADIOS2_DIR` is set, `setup.sh` builds ADIOS2 at the release in
+`ADIOS2_VERSION` (the file `config/dependency-versions.env`), with MPI, the SST
+engine and the Python bindings switched on, and without the Fortran bindings.
+It takes the interpreter from `PYTHON_BIN`, else `python3`, else `python`, and
+the compilers from `MPICC` and `MPICXX`. The variables of the table
+[above](@ref installation-setup) change what is built:
 
-The setup script queries `adios2-config` only after ADIOS2 is available. It then
-places ADIOS2's C++ libraries after `libneko.a`, where the linker can resolve
-Neko's ADIOS2 symbols. Users do not need to copy those libraries into
-`prepare.env`.
+- `ADIOS2_ENABLE_PYTHON` and `ADIOS2_ENABLE_SST` (both `ON`) switch the bindings
+  and the SST engine. The POD driver needs both.
+- `ADIOS2_ENABLE_HDF5` is `OFF`. With `ON` ADIOS2's HDF5 engine is built against
+  the HDF5 that `setup.sh` finds; the POD streams use SST only. (Earlier versions switched it on whenever `HDF5_DIR` was set.)
+- `ADIOS2_CXXFLAGS` is passed as the C++ flags of the ADIOS2 build. ADIOS2 2.10.1
+  does not compile with GCC 15 as it is, because its bundled `yaml-cpp` misses an
+  include; `ADIOS2_CXXFLAGS="-include cstdint"` fixes that without changing the
+  source. That is the only compiler for which this was tried.
 
-\warning Some Fortran MPI wrappers do not automatically link the C++ runtime
-required by Neko's ADIOS2 C++ bridge. If the Neko link step reports undefined
-C++ runtime symbols such as `std::` or `__gxx_personality_v0`, add only the
-missing toolchain flag to `prepare.env`. For GNU compilers, use:
-\code{.sh}
-NEKO_ADIOS2_EXTRA_LINK_FLAGS="-lstdc++"
-\endcode
-This setting is considered only when `ADIOS2_DIR` enables ADIOS2 support. Use
-the equivalent compiler-runtime flag for a non-GNU toolchain. If Neko was
-already configured, apply the changed flags with `./setup.sh --clean-neko`.
+\note The streaming code belongs to Neko, not to Neko-TOP: the data streamer
+(`src/io/data_streamer.F90`, `src/io/nek_adios2.cpp`) and the split of
+`MPI_COMM_WORLD` that an ADIOS2 build of Neko performs at start-up
+(`src/comm/comm.F90`). `setup.sh` clones the Neko branch named by
+`NEKO_VERSION` (`neko-top` by default) if there is no Neko in `NEKO_DIR`. The
+Neko this documentation was checked against, a recent development version,
+contains both; whether a given release of Neko does has not been checked.
+
+\warning Neko has to be built with ADIOS2 too. Neko compiles its streaming code
+into `libneko.a` only if its `configure` found ADIOS2, and a Neko-TOP built for
+POD against a Neko without it used to build and then hang at run time. CMake now
+stops at configure if `ADIOS2_DIR` is set and the Neko it links was built
+without ADIOS2, and tells you to rebuild Neko (`./setup.sh --clean-neko`, with
+`ADIOS2_DIR` set) or to unset `ADIOS2_DIR`. A Neko you configured yourself
+needs `--with-adios2=<ADIOS2 prefix>` in its `configure` call and the ADIOS2 C++
+libraries in `LIBS` (see the note below).
+
+\note The ADIOS2 C++ libraries have to follow `libneko.a` on the link line, which
+`setup.sh` takes care of (it asks `adios2-config`, and adds `-lstdc++`). Add to
+`NEKO_ADIOS2_EXTRA_LINK_FLAGS` only another flag your toolchain needs if the
+link step still reports undefined C++ runtime symbols; for non-GNU compilers
+that is the equivalent of `-lstdc++`. It is read only while Neko is being
+configured, so apply a change with `./setup.sh --clean-neko`.
+
+The ADIOS2 Python bindings are installed under the prefix, in
+`$ADIOS2_DIR/lib/python<X.Y>/site-packages` (`lib64` for a prefix from a module
+system), for the Python version of the `venv`. `setup.sh` and the run scripts add
+that directory to `PYTHONPATH`, and the ADIOS2 `lib` directories to
+`LD_LIBRARY_PATH`. An ADIOS2 built by an older version of the script put the
+bindings in `lib/python<X.Y>/site-packages` of the Neko-TOP directory, outside
+the prefix. The run scripts still find them there and print a notice; rebuild
+ADIOS2 to move them into the prefix.
+
+The CMake summary has an `ADIOS2:` line, and `setup.sh` reports whether ADIOS2
+was enabled after it has configured Neko-TOP.
 
 For CUDA builds, `CUDA_ARCH` must be explicitly specified before running
 `setup.sh` (for example `export CUDA_ARCH=80`).
