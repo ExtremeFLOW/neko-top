@@ -392,20 +392,12 @@ contains
        write(msg, '(A,F0.0,A)') 'Optimizer will stop after: ', &
             this%max_runtime, ' seconds.'
        call neko_log%message(msg)
-
-       ! Look up the runtime checkpoint file if no restart file is specified
-       if (len_trim(this%restart_file) .eq. 0) then
-          exists = .false.
-          file_name = checkpoint_filename(this, &
-               basename = "optimizer_rt_checkpoint")
-          if (pe_rank .eq. 0) inquire(file = file_name, exist = exists)
-          call MPI_Bcast(exists, 1, MPI_LOGICAL, 0, NEKO_COMM)
-          if (exists) this%restart_file = file_name
-       end if
     end if
 
     ! If no restart file have been specified, look for the latest checkpoint
-    ! file in the path. This helps us recover from a crash and automatic restart
+    ! file in the path. This helps us recover from a crash and automatic
+    ! restart. The checkpoint written on running out of time is named like
+    ! the interval checkpoints, so it is found here as well.
     if (len_trim(this%restart_file) .eq. 0) then
        i = -1
        if (pe_rank .eq. 0) then
@@ -537,7 +529,9 @@ contains
   !!
   !! The optimization loop can be terminated based on a maximum runtime. In this
   !! case, a cumulative average is used to determine if the next iteration would
-  !! exceed the maximum runtime.
+  !! exceed the maximum runtime. A checkpoint of the last iteration is then
+  !! saved under the same name as an interval checkpoint, unless the interval
+  !! checkpoint of that iteration was just saved.
   !!
   !! When restarting from a checkpoint, the continuation parameters are set to
   !! their values at the checkpointed iteration before the problem is
@@ -557,12 +551,13 @@ contains
     type(simulation_t), optional, intent(inout) :: simulation
     real(kind=rp) :: iteration_time
     real(kind=dp) :: iteration_start
-    logical :: converged
+    logical :: converged, checkpoint_saved
     integer :: stop_flag
 
     ! Initialize variables
     stop_flag = 1
     converged = .false.
+    checkpoint_saved = .false.
 
     if (len_trim(this%restart_file) .gt. 0) then
        call this%load_checkpoint(design, this%restart_file)
@@ -628,9 +623,11 @@ contains
        call design%write(this%current_iteration)
 
        ! Save checkpoint if enabled
+       checkpoint_saved = .false.
        if (this%checkpoint_interval .gt. 0 .and. &
             mod(this%current_iteration, this%checkpoint_interval) == 0) then
           call this%save_checkpoint(design)
+          checkpoint_saved = .true.
        end if
 
        ! --------------------------------------------------------------------- !
@@ -646,12 +643,10 @@ contains
           stop_flag = 2
           exit
        else if (this%out_of_time(iteration_time)) then
-          block
-            character(len=:), allocatable :: filename
-            filename = checkpoint_filename(this, &
-                 basename = "optimizer_rt_checkpoint")
-            call this%save_checkpoint(design, .true., filename)
-          end block
+          ! The checkpoint is named like an interval checkpoint, so that a
+          ! restart finds it as the latest one. An interval checkpoint of
+          ! this iteration already holds the same state.
+          if (.not. checkpoint_saved) call this%save_checkpoint(design)
           stop_flag = 3
           exit
        end if

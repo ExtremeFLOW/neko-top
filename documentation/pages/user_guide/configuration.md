@@ -380,18 +380,23 @@ the following pattern: `path/base_iter.extension`, where `path` is the path
 specified by the user for checkpoint files, `base` is the base name specified by
 the user for checkpoint files, `iter` is the iteration number at which the
 checkpoint was emitted, and `extension` is the file extension corresponding to
-the chosen checkpoint format. A special case is the runtime-based checkpointing,
-which will be named as `path/optimizer_rt_checkpoint.extension`.
+the chosen checkpoint format. The checkpoint emitted when the maximum runtime is
+reached follows the same pattern, with the iteration at which the optimization
+stopped. If that iteration also emits a regular checkpoint, only one file is
+written.
 
 In order to restart an optimization from a checkpoint, the user can specify the
 checkpoint file to restart from in the case file under
 `optimization.solver.restart_file`. When this parameter is set, the
 optimization will be restarted from the specified checkpoint file. Please note
 that the checkpoint file must be compatible with the current case file and
-Neko-TOP version in order for the restart to work correctly. If a runtime-based
-checkpoint exists and the user has not specified a checkpoint file to restart
-from, the optimization will automatically restart from the runtime-based
-checkpoint.
+Neko-TOP version in order for the restart to work correctly. If the user has
+not specified a checkpoint file to restart from, the optimization automatically
+restarts from the checkpoint with the highest iteration number, up to
+`max_iterations`, found under `checkpoint.path` with the base name
+`checkpoint.base`. This covers both the regular checkpoints and the one emitted
+when the maximum runtime was reached, so a job that is resubmitted, by the user
+or by the scheduler, continues from its most recent state.
 
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the

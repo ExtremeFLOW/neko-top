@@ -18,6 +18,10 @@
 ! with the factory-time fill (the initial design, not iteration 5/4/6), so
 ! the move-limit update at the first post-restart step (iteration 7 >= 3)
 ! diverges and the final designs no longer match.
+!
+! The last two tests cover the checkpoint written on running out of time,
+! which is named like an interval checkpoint, and the automatic restart from
+! the latest checkpoint, as in a job that a scheduler requeues.
 module steepest_descent_checkpoint
   use mpi
   use pfunit
@@ -658,5 +662,230 @@ contains
     call nekotop_continuation%free()
 
   end subroutine restart_keeps_checkpointed_output
+
+  ! ========================================================================== !
+  ! Checkpoint on running out of time, and the automatic restart.
+
+  !> Whether a file exists.
+  !! @param filename Name of the file.
+  logical function path_exists(filename)
+    character(len=*), intent(in) :: filename
+
+    inquire(file = filename, exist = path_exists)
+  end function path_exists
+
+  !> Name of the checkpoint of an iteration in CKPT_PATH, as the optimizer
+  !! builds it.
+  !! @param iter The iteration.
+  function ckpt_name(iter) result(filename)
+    integer, intent(in) :: iter
+    character(len=:), allocatable :: filename
+    character(len=5) :: iter_str
+
+    write(iter_str, '(I5.5)') iter
+    filename = CKPT_PATH // CKPT_BASE // '_' // iter_str // '.h5'
+  end function ckpt_name
+
+  !> Free a run built by setup_quadratic_run and reset the registries.
+  !! @param des The design.
+  !! @param prob The problem.
+  !! @param opt The optimizer.
+  subroutine free_quadratic_run(des, prob, opt)
+    type(stub_design_t), intent(inout) :: des
+    type(problem_t), intent(inout) :: prob
+    class(optimizer_t), allocatable, intent(inout) :: opt
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
+  end subroutine free_quadratic_run
+
+  !> A job that runs out of time is resubmitted with the same case, as a
+  !! scheduler requeue does, and restarts from the latest checkpoint found.
+  !! With a run time of 1 us every job is out of time after its first
+  !! iteration. Job 1 stops at iteration 1, which is not a multiple of the
+  !! interval 2, so the checkpoint of iteration 1 is written on running out
+  !! of time. Job 2 stops at iteration 2, whose interval checkpoint is
+  !! already written, and must neither fail on the existing file nor write a
+  !! second one. Job 3 stops at 3, and job 4, without a run time limit,
+  !! finishes at 6. The final design must match an uninterrupted run.
+  @test(npes=[2])
+  subroutine runtime_checkpoint_requeue_chain(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    type(vector_t) :: x_ref, x_end
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    real(kind=rp) :: local_diff, global_diff
+    character(len=*), parameter :: cont = '"cont_param": [0.0, 0.02, 0.04, ' &
+         // '0.06, 0.08, 0.10, 0.12, 0.14], '
+    character(len=*), parameter :: solver = '"solver": {"type": ' // &
+         '"steepest_descent", "enable_output": false, "max_iterations": 6'
+    character(len=*), parameter :: ckpt = ', "checkpoint": {"path": "' // &
+         CKPT_PATH // '", "base": "' // CKPT_BASE // '", "interval": 2}'
+    character(len=*), parameter :: json_ref = &
+         '{"optimization": {' // cont // solver // '}}}'
+    character(len=*), parameter :: json_timed = &
+         '{"optimization": {' // cont // solver // ckpt // &
+         ', "max_runtime": "0.000001"}}}'
+    character(len=*), parameter :: json_last = &
+         '{"optimization": {' // cont // solver // ckpt // '}}}'
+    character(len=*), parameter :: rt_old = CKPT_PATH // &
+         'optimizer_rt_checkpoint.h5'
+    integer :: n, i, job, ierr
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    ! Reference: an uninterrupted run without checkpoints.
+    call des%init(x0)
+    call setup_quadratic_run(json_ref, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+    call x_ref%init(n)
+    call des%get_values(x_ref)
+    call x_ref%copy_from(DEVICE_TO_HOST, .true.)
+    call free_quadratic_run(des, prob, opt)
+
+    ! Jobs 1 to 3 each run one iteration and run out of time.
+    do job = 1, 3
+       call des%init(x0)
+       call setup_quadratic_run(json_timed, n, w, d, des, prob, opt, &
+            shift_var)
+       call opt%run(prob, des)
+       call nekotop_continuation%deregister(shift_var)
+
+       @assertEqual(job, opt%get_iteration(), 'job must stop at its iteration')
+       @assertEqual(job, des%written(des%n_writes), 'last design write')
+       @assertTrue(path_exists(ckpt_name(job)), 'job must leave a checkpoint')
+       @assertFalse(path_exists(ckpt_name(job + 1)), 'no later checkpoint')
+       @assertFalse(path_exists(rt_old), 'no separate runtime checkpoint')
+
+       call free_quadratic_run(des, prob, opt)
+       call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+    end do
+
+    ! Job 4: no run time limit, restarts from iteration 3 and finishes.
+    call des%init(x0)
+    call setup_quadratic_run(json_last, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(3, des%n_writes, 'job 4: number of design writes')
+    @assertEqual([4, 5, 6], des%written(1:des%n_writes), &
+         'job 4 must continue from iteration 3')
+    @assertTrue(path_exists(ckpt_name(4)), 'job 4: interval checkpoint 4')
+    @assertFalse(path_exists(ckpt_name(5)), 'job 4: no checkpoint 5')
+    @assertTrue(path_exists(ckpt_name(6)), 'job 4: interval checkpoint 6')
+
+    call x_end%init(n)
+    call des%get_values(x_end)
+    call x_end%copy_from(DEVICE_TO_HOST, .true.)
+    local_diff = 0.0_rp
+    do i = 1, n
+       local_diff = max(local_diff, abs(x_end%x(i) - x_ref%x(i)))
+    end do
+    call MPI_Allreduce(local_diff, global_diff, 1, &
+         MPI_REAL_PRECISION%mpi_val, MPI_MAX, NEKO_COMM%mpi_val, ierr)
+    @assertEqual(0.0_rp, global_diff, 0.0_rp, 'requeued run must match')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call x_ref%free()
+    call x_end%free()
+    call nekotop_continuation%free()
+
+  end subroutine runtime_checkpoint_requeue_chain
+
+  !> A file named like the old runtime checkpoint, holding an older state
+  !! than the latest numbered checkpoint, must not be restored. A run of 3
+  !! iterations writes the checkpoints of iterations 1 to 3, the one of
+  !! iteration 1 is copied to the old runtime checkpoint name, and a run of
+  !! 4 iterations with a run time limit must restart from iteration 3.
+  @test(npes=[2])
+  subroutine latest_checkpoint_over_stale_file(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    character(len=*), parameter :: cont = '"cont_param": [0.0, 0.02, 0.04, ' &
+         // '0.06, 0.08, 0.10, 0.12, 0.14], '
+    character(len=*), parameter :: solver = '"solver": {"type": ' // &
+         '"steepest_descent", "enable_output": false, '
+    character(len=*), parameter :: ckpt = '"checkpoint": {"path": "' // &
+         CKPT_PATH // '", "base": "' // CKPT_BASE // '"'
+    character(len=*), parameter :: json_first = &
+         '{"optimization": {' // cont // solver // &
+         '"max_iterations": 3, ' // ckpt // ', "interval": 1}}}}'
+    character(len=*), parameter :: json_second = &
+         '{"optimization": {' // cont // solver // &
+         '"max_iterations": 4, "max_runtime": "100", ' // ckpt // '}}}}'
+    character(len=*), parameter :: rt_old = CKPT_PATH // &
+         'optimizer_rt_checkpoint.h5'
+    integer :: n, ierr
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    call des%init(x0)
+    call setup_quadratic_run(json_first, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+    call free_quadratic_run(des, prob, opt)
+
+    if (pe_rank .eq. 0) then
+       call execute_command_line('cp ' // ckpt_name(1) // ' ' // rt_old)
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+    @assertTrue(path_exists(rt_old), 'the stale file must be in place')
+    @assertTrue(path_exists(ckpt_name(3)), 'checkpoint 3 must be in place')
+
+    call des%init(x0)
+    call setup_quadratic_run(json_second, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(4, opt%get_iteration(), 'second run must finish at 4')
+    @assertEqual(1, des%n_writes, 'second run: number of design writes')
+    @assertEqual(4, des%written(1), 'second run must restart from 3')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+  end subroutine latest_checkpoint_over_stale_file
 
 end module steepest_descent_checkpoint
