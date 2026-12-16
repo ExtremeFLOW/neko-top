@@ -1032,7 +1032,8 @@ contains
             trim(suffix) // '"')
     end select
 
-    log_buf = 'Saving components of ' // this%optimizer_type
+    write(log_buf, '(A,A)') 'Saving components of ', &
+         trim(this%optimizer_type)
     call nekotop_log%message(log_buf)
     call this%save_checkpoint_components(file_full, overwrite_flag)
 
