@@ -23,9 +23,11 @@ add_executable(reg_problem_tester_sensitivity_bin
     ${CMAKE_CURRENT_SOURCE_DIR}/user.f90
     ${CMAKE_CURRENT_SOURCE_DIR}/problem_tester.f90
 
-    # Shared sensitivity modules. fd_criterion is listed first: sensitivity
-    # uses it, and the Fortran module it defines has to exist by then.
+    # Shared sensitivity modules. fd_criterion and fd_directions are listed
+    # first: sensitivity uses them, and the Fortran modules they define have
+    # to exist by then.
     ${SHARED_TEST_SOURCES}/fd_criterion.f90
+    ${SHARED_TEST_SOURCES}/fd_directions.f90
     ${SHARED_TEST_SOURCES}/sensitivity.f90
 )
 target_link_libraries(reg_problem_tester_sensitivity_bin
@@ -52,11 +54,15 @@ set(CMAKE_Fortran_MODULE_DIRECTORY ${NEKO_TOP_MOD_DIR} CACHE PATH
 # --------------------------------------------------------------------------- #
 # Register the regression sensitivity checks, split into two tiers.
 #
-# Each case compares the adjoint gradient with a one-sided finite-difference
-# sweep over four perturbations, which takes six solves: the forward and
-# adjoint solves at the baseline design plus one forward solve per
-# perturbation. The driver itself asserts the finite-difference error
-# against the case's tolerance (see run_sensitivity_regression_check.sh).
+# Each case compares the adjoint gradient with one-sided finite differences
+# along up to four directions of the design (tests/shared/sensitivity.f90).
+# Per target that takes the forward and adjoint solves at the baseline
+# design, one forward solve per step of each direction and one restore
+# solve: 3 + 4 + 3 x 3 = 16 with the default steps and all four directions,
+# 3 + 4 + 3 = 10 with `gradient` and `local` only. The driver itself asserts
+# the finite-difference errors against the case's tolerance, and
+# run_sensitivity_regression_check.sh compares the rows of every direction
+# with the recorded reference.
 #
 # - Fast tier: the unsteady cases, 5 timesteps per solve. They need no
 #   opt-in.
@@ -69,11 +75,17 @@ set(CMAKE_Fortran_MODULE_DIRECTORY ${NEKO_TOP_MOD_DIR} CACHE PATH
 #   `valgrind` being installed; here gated on an explicit opt-in since the
 #   tool is always installed).
 #
-# With the default two MPI ranks on an 8-core laptop (CPU backend), a fast
-# case takes a few seconds, passive_scalar about 30 minutes and each other
-# slow case 4-7 minutes. The TIMEOUTs below allow about three times that or
-# more: 300 s for the fast tier, 5400 s for passive_scalar, 7200 s for
-# scalar_mixing (see its TIMEOUT below) and 1800 s for the rest.
+# Measured wall times of the slow tier, one run each (double precision, CPU
+# backend, two MPI ranks, the whole test including the reference comparison):
+# brinkman_dissipation 808 s, viscous_dissipation 805 s, dissipation 812 s and
+# dissipation_weights 818 s, each 45 % of its 1800 s TIMEOUT (all four
+# directions); passive_scalar 2473 s, 46 % of 5400 s, and scalar_mixing
+# 3572 s, 50 % of 7200 s (both with `gradient` and `local` only, see their
+# case files). Together 9288 s, about 2 h 35 min, without
+# two_volume_constraints and objective_and_constraint, which were not timed
+# in this tier. A fast case takes a few seconds. The TIMEOUTs are 300 s for
+# the fast tier, 5400 s for passive_scalar, 7200 s for scalar_mixing and
+# 1800 s for the rest; none of them rests on these single runs.
 #
 # All cases share one RESOURCE_LOCK because they write into the same
 # WORKING_DIRECTORY and reuse one generated mesh (see
@@ -200,16 +212,13 @@ foreach(case_name ${sensitivity_regression_slow_cases})
     if(case_name STREQUAL "passive_scalar")
         set(case_timeout 5400)
     elseif(case_name STREQUAL "scalar_mixing")
-        # MEASURED, not guessed: CTest timed the complete four-point sweep
-        # -- baseline, adjoint, 4 perturbed solves, 1 restore -- at 2336 s
-        # and 2372 s on two consecutive runs at 2 ranks on an otherwise
-        # idle box, i.e. ~40 min; both runs had velocity and pressure
-        # solves stopping unconverged at the old cap of 50. One run with
-        # every solve converged (caps 210 and 90) took 4417 s, so 7200 s
-        # is now ~1.6x that. 7200 s leaves room for machine load without
-        # letting a hung run sit for hours. The 48 h
-        # that used to sit here was sized for the pre-inlet-fix end_time
-        # of 185, which is gone.
+        # Measured: one run of the whole test, `gradient` and `local` only
+        # (11 solves), took 3572 s, 50 % of the 7200 s TIMEOUT (double
+        # precision, CPU, two ranks, one run). The 7200 s was set earlier,
+        # for a seven-solve check with a slowest recorded run of 4417 s; it
+        # leaves room for machine load without letting a hung run sit for
+        # hours. The 48 h that used to sit here was sized for the
+        # pre-inlet-fix end_time of 185, which is gone.
         set(case_timeout 7200)
     else()
         set(case_timeout 1800)
@@ -236,7 +245,7 @@ endforeach()
 # "regression", so `ctest -L regression` never selects it, while
 # `ctest -L sensitivity` and an unfiltered `ctest` do. Those two therefore
 # exit non-zero unless the slow tier is opted in, and opting in runs the
-# whole slow tier, about 50 minutes by the timings above.
+# whole slow tier, about 2 h 35 min by the timings above (single runs).
 # `ctest -LE sensitivity_slow` runs everything else, the fast tier included.
 list(LENGTH sensitivity_regression_slow_cases n_slow_cases)
 set(slow_tier_sentinel

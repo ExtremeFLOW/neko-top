@@ -331,6 +331,8 @@ contains
 
     end associate
 
+    nullify(u, v, w, fu, fv, fw, work)
+
   end subroutine adjoint_viscous_dissipation_source_term_compute
 
   !> Computes the weak Laplacian integrated over a masked region,
