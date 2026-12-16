@@ -79,9 +79,10 @@ adjoint at different scales, an absolute tolerance truncates them
 differently: on an adjoint scalar case of 80 steps at time order 3 they
 differ by `3.5e-9` relative with a pressure tolerance of `1e-12`, and by
 `6.5e-12` with `1e-15`; for the fluid at time order 3 the difference
-measured was `6.6e-13`. A case that compares the two, or whose gradient is
-small, may need a tighter pressure tolerance than its forward run alone
-would. With a variable time step only `"exact"` is allowed.
+measured was `6.6e-13`, with a pressure tolerance of `1e-12`. A case that
+compares the two, or whose gradient is small, may need a tighter pressure
+tolerance than its forward run alone would. With a variable time step only
+`"exact"` is allowed.
 
 The source terms of the adjoint fluid in the case file,
 `case.adjoint_fluid.source_term`, including those that call the user file, are

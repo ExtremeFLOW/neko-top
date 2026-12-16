@@ -407,8 +407,8 @@ often on a finer grid. `"reverse"` is therefore rejected with a variable time
 step, and is for a fixed time step only. At a constant time step its
 adjoint scalar is advected with the same velocity and coupled to the adjoint
 fluid through the same scalar as in the exact transpose, and both are the
-discrete adjoint of the forward scheme, fluid and scalar alike, at every
-time order. What separates their results is the tolerances of the adjoint
+discrete adjoint of the forward scheme, fluid and scalar alike, at time orders 1
+to 3. What separates their results is the tolerances of the adjoint
 solves, which the adjoint shares with the forward run: the adjoint pressure
 solve, for one, stops at `case.fluid.pressure_solver.absolute_tolerance`.
 The two carry the adjoint at different scales, a factor of about 3 apart at

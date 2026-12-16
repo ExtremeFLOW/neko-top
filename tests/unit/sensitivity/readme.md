@@ -1030,12 +1030,12 @@ are read from the `local` block of the CSV file.
   with the perturbation at `+1.15e-4`, above the tolerance; at `1e-15` it is
   `6.6e-7`. At `1e-16` the solve stagnates near `1.9e-16` and the run stops
   under `strict_convergence`. The reverse replay gave `-3.15e-1` before the
-  adjoint scalar took the problem's velocity and coupling scalar. Since,
+  adjoint scalar took the problem's velocity and coupling scalar. Since then,
   both transposes are the discrete adjoint of this step, and their
   sensitivities differ only through the solver tolerances: by `1.97e-5`
   relative with a pressure tolerance of `1e-12`, `6.8e-9` with `1e-15` and
-  `2.1e-9` with `3e-16`, where what is left comes from the tolerances of the
-  velocity and scalar solves.
+  `2.1e-9` with `3e-16`, where what is left is presumably the velocity and
+  scalar solver tolerances, which were not varied, so it is not attributed.
 - `unsteady_brinkman_dissipation_window_after_run.case`, registered as
   `unsteady_brinkman_dissipation_window_after_run_rejected` — the window case
   with its objective window starting at `0.03`, after the run has ended at
