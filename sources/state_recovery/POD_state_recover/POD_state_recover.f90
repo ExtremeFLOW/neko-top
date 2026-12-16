@@ -630,6 +630,8 @@ contains
     call this%dstream%stream(v%x)
     call this%dstream%stream(w%x)
     if (this%include_scalar) call this%dstream%stream(this%s%x)
+
+    nullify(u, v, w)
   end subroutine POD_state_recover_stream_fields
 
 
@@ -652,7 +654,10 @@ contains
        this%run_start_time = neko_case%time%t - neko_case%time%dt
     end if
     call this%set_n_timesteps(max(this%get_n_timesteps(), this%pod_tstep))
-    if (mod(this%pod_tstep, this%i_stream) .ne. 0) return
+    if (mod(this%pod_tstep, this%i_stream) .ne. 0) then
+       nullify(neko_case)
+       return
+    end if
 
     write(log_buf, '(A,I0,A,ES13.6)') 'POD: streaming snapshot at step ', &
          this%pod_tstep, ', t = ', neko_case%time%t
@@ -671,6 +676,8 @@ contains
     call POD_state_recover_stream_fields(this, neko_case)
 
     call profiler_end_region("POD save")
+
+    nullify(neko_case)
   end subroutine POD_state_recover_save
 
 
@@ -733,6 +740,8 @@ contains
        end if
     end if
     call profiler_end_region("POD restore")
+
+    nullify(neko_case)
   end subroutine POD_state_recover_restore
 
   !> Receive POD modes at the forward-to-adjoint boundary.
@@ -1070,6 +1079,8 @@ contains
           call field_add2s2(this%s, this%s_modes(j), a%x(j))
        end if
     end do
+
+    nullify(u, v, w)
   end subroutine reconstruct_from_coeffs
 
 
