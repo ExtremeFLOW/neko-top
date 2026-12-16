@@ -23,7 +23,11 @@
 !! of the time state the problem passes with it, rather than by the number
 !! of adjoint steps taken: the exact transpose of the time scheme samples a
 !! state after the adjoint step over the forward step that reached it, the
-!! reverse replay before that step. The test is registered for both.
+!! reverse replay before that step. The test is registered for both. Each
+!! label is checked against the number of adjoint steps taken: the forcing
+!! is gated before the adjoint step over the forward step of its state, and
+!! the sensitivity sampled before that step in the reverse replay and after
+!! it in the exact transpose.
 module adjoint_sample_steps
 
   use mpi
@@ -107,6 +111,14 @@ module adjoint_sample_steps
   logical :: adjoint_timed(n_steps, n_windows) = .false.
   !> Whether a recorder was sampled at a step outside the run.
   logical :: outside_run = .false.
+  !> Whether the state of a forcing gate disagreed with the number of
+  !! adjoint steps taken, and the first such disagreement.
+  logical :: forcing_mismatch = .false.
+  character(len=256) :: forcing_mismatch_message = ''
+  !> Whether the state of a sensitivity sample disagreed with the number of
+  !! adjoint steps taken, and the first such disagreement.
+  logical :: sample_mismatch = .false.
+  character(len=256) :: sample_mismatch_message = ''
 
   @TestCase
   type, extends(MPITestCase) :: test_adjoint_sample_steps_case
@@ -172,6 +184,10 @@ contains
   !> Keep the forward state of an adjoint sample, the step of its time
   !! state, and accumulate it as a functional does, which gates it by the
   !! window and calls `update_sensitivity` for a sample the window holds.
+  !! The state must be the one the adjoint has reached: after `k` adjoint
+  !! steps that of forward step `n_timesteps - k` in the reverse replay,
+  !! which samples before the step, and `n_timesteps - k + 1` in the exact
+  !! transpose, which samples after it.
   !! @param this The recorder.
   !! @param design The design.
   !! @param time The time state of the sample, as the forward run had it.
@@ -184,7 +200,12 @@ contains
     type(time_state_t), intent(in) :: time
     real(kind=dp), intent(in), optional :: weight
     real(kind=dp), intent(in), optional :: span
+    integer :: expected
 
+    expected = this%sim%n_timesteps - this%sim%adjoint_case%time%tstep + &
+         merge(1, 0, this%sim%exact_adjoint)
+    call check_label(sample_mismatch, sample_mismatch_message, &
+         'sensitivity sample', time%tstep, expected)
     this%adjoint_state = time%tstep
     call this%step_recorder_base_t%accumulate_sensitivity(design, time, &
          weight, span)
@@ -203,6 +224,9 @@ contains
   !! forcing of every objective here, before every adjoint step and at the
   !! time it accumulates their sensitivity at, whether the window holds the
   !! sample or not. The recorder has no forcing, so it has no scale to set.
+  !! The gate comes before the adjoint step over the forward step of its
+  !! state, so after `k` adjoint steps the state is that of forward step
+  !! `n_timesteps - k`, in either time transpose.
   !! @param this The recorder.
   !! @param time The time state of the sample.
   !! @param run_time Length of the forward run.
@@ -211,9 +235,32 @@ contains
     type(time_state_t), intent(in) :: time
     real(kind=xp), intent(in) :: run_time
 
+    call check_label(forcing_mismatch, forcing_mismatch_message, &
+         'forcing gate', time%tstep, &
+         this%sim%n_timesteps - this%sim%adjoint_case%time%tstep)
     call record_time(adjoint_time, adjoint_timed, time%tstep, &
          this%window, time%t)
   end subroutine step_recorder_update_forcing_scale
+
+  !> Record a label that disagrees with the number of adjoint steps taken.
+  !! @param mismatch Whether a disagreement has been recorded.
+  !! @param message The first disagreement recorded.
+  !! @param what What the label belongs to.
+  !! @param state The state the problem passed.
+  !! @param expected The state the number of adjoint steps gives.
+  subroutine check_label(mismatch, message, what, state, expected)
+    logical, intent(inout) :: mismatch
+    character(len=*), intent(inout) :: message
+    character(len=*), intent(in) :: what
+    integer, intent(in) :: state
+    integer, intent(in) :: expected
+
+    if (state .eq. expected .or. mismatch) return
+    mismatch = .true.
+    write(message, '(A,A,A,I0,A,I0)') 'The ', what, ' of the adjoint ' // &
+         'was passed state ', state, ', the adjoint steps taken give ', &
+         expected
+  end subroutine check_label
 
   !> Mark a step as sampled for a window.
   !! @param sampled The steps sampled, per window.
@@ -346,6 +393,10 @@ contains
     adjoint_time = 0.0_dp
     adjoint_timed = .false.
     outside_run = .false.
+    forcing_mismatch = .false.
+    forcing_mismatch_message = ''
+    sample_mismatch = .false.
+    sample_mismatch_message = ''
 
     call neko_log%section('Sample step test, forward run')
     call prob%compute(des, sim)
@@ -372,6 +423,15 @@ contains
     if (outside_run) then
        call record_failure(failed, failure_message, &
             'A window was sampled at a step outside the run')
+    end if
+
+    if (forcing_mismatch) then
+       call record_failure(failed, failure_message, &
+            trim(forcing_mismatch_message))
+    end if
+    if (sample_mismatch) then
+       call record_failure(failed, failure_message, &
+            trim(sample_mismatch_message))
     end if
 
     do w = 1, n_windows
