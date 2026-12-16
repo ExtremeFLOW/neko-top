@@ -51,7 +51,16 @@ set_and_check(Neko-TOP_DRIVER_DIR "@PACKAGE_NEKO_TOP_DRIVER_INSTALL_DIR@")
 
 include(CMakeFindDependencyMacro)
 
-find_dependency(MPI COMPONENTS Fortran)
+if ("@HAVE_ADIOS2@")
+    # A build with ADIOS2 links the ADIOS2 C++ libraries, MPI::MPI_CXX and
+    # the C++ runtime, for which MPI needs C++.
+    if (NOT CMAKE_CXX_COMPILER_LOADED)
+        enable_language(CXX)
+    endif()
+    find_dependency(MPI COMPONENTS Fortran CXX)
+else()
+    find_dependency(MPI COMPONENTS Fortran)
+endif()
 find_dependency(OpenMP COMPONENTS Fortran)
 
 if ("@BLAS_FOUND@")
