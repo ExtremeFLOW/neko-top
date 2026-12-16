@@ -23,6 +23,7 @@ module objectives_user
   use field_dirichlet, only: field_dirichlet_t
   use time_state, only: time_state_t
   use user_intf, only: user_t
+  use utils, only: nonlinear_index
   use neko_config, only: NEKO_BCKND_DEVICE
   use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST, device_memcpy
   implicit none
@@ -35,10 +36,12 @@ module objectives_user
   !> Steepness of the split.
   !!
   !! The example used 200 on a 32x8x8 mesh at polynomial order 5. These tests
-  !! run 8x4x4 at order 3, which puts thirteen points across the split
-  !! direction, so 200 would be a step function in all but name and would ring.
-  !! 20 spreads the transition over roughly a fifth of the height, which this
-  !! mesh resolves.
+  !! run 12x6x6 at order 3, which puts nineteen points across the split
+  !! direction, so 200 would still be close to a step function and would
+  !! ring. 20 spreads the transition over roughly a fifth of the height,
+  !! which this mesh resolves comfortably — more so than the 8x4x4/thirteen
+  !! points it was originally tuned for, before the mesh was raised for the
+  !! sharper Pe = 1000 front (see readme.md).
   real(kind=rp), parameter :: split_steepness = 20.0_rp
   !> Height at which the two species meet.
   real(kind=rp), parameter :: split_height = 0.5_rp
@@ -103,7 +106,7 @@ contains
     type(time_state_t), intent(in) :: time
     type(field_t), pointer :: u, v, w, s
     real(kind=rp) :: y, z
-    integer :: i, idx
+    integer :: i, idx(4)
 
     if (fields%items(1)%ptr%name .eq. 'u') then
        u => fields%get("u")
@@ -115,12 +118,12 @@ contains
        call w%copy_from(DEVICE_TO_HOST, sync = .true.)
 
        do i = 1, bc%msk(0)
-          idx = bc%msk(i)
-          y = u%dof%y%x(idx, 1, 1, 1)
-          z = u%dof%z%x(idx, 1, 1, 1)
-          u%x(idx, 1, 1, 1) = velocity_profile(y, z)
-          v%x(idx, 1, 1, 1) = 0.0_rp
-          w%x(idx, 1, 1, 1) = 0.0_rp
+          idx = nonlinear_index(bc%msk(i), u%Xh%lx, u%Xh%ly, u%Xh%lz)
+          y = u%dof%y%x(idx(1), idx(2), idx(3), idx(4))
+          z = u%dof%z%x(idx(1), idx(2), idx(3), idx(4))
+          u%x(idx(1), idx(2), idx(3), idx(4)) = velocity_profile(y, z)
+          v%x(idx(1), idx(2), idx(3), idx(4)) = 0.0_rp
+          w%x(idx(1), idx(2), idx(3), idx(4)) = 0.0_rp
        end do
 
        call u%copy_from(HOST_TO_DEVICE, sync = .false.)
@@ -133,9 +136,9 @@ contains
        call s%copy_from(DEVICE_TO_HOST, sync = .true.)
 
        do i = 1, bc%msk(0)
-          idx = bc%msk(i)
-          z = s%dof%z%x(idx, 1, 1, 1)
-          s%x(idx, 1, 1, 1) = split_profile(z)
+          idx = nonlinear_index(bc%msk(i), s%Xh%lx, s%Xh%ly, s%Xh%lz)
+          z = s%dof%z%x(idx(1), idx(2), idx(3), idx(4))
+          s%x(idx(1), idx(2), idx(3), idx(4)) = split_profile(z)
        end do
 
        call s%copy_from(HOST_TO_DEVICE, sync = .true.)

@@ -30,17 +30,22 @@ function help() {
     printf "  -%-1s, --%-10s %-60s\n" "s" "submit" "Submit the examples to a cluster."
     printf "  -%-1s, --%-10s %-60s\n" " " "dry-run" "Dry run the script."
     printf "  -%-1s, --%-10s %-60s\n" "r" "re-run" "Re-run the examples."
-    printf "  -%-1s, --%-10s %-60s\n" "p" "procs" "Number of processors to use."
+    printf "  -%-1s, --%-10s %-60s\n" "p" "procs" "Number of MPI ranks when running with mpirun (not"
+    printf "  %-16s %-60s\n" "" "used with srun or an example's own run.sh)."
     printf "  -%-1s, --%-10s %-60s\n" " " "sequential" "Submit the examples sequentially."
-    printf "  -%-1s, --%-10s %-60s\n" " " "njobs" "Number of jobs to submit per example."
 
     printf "\n\e[4mEnvironment:\e[0m\n"
     printf "  -%-1s %-60s\n" "NEKO_DIR" "Path to the Neko installation."
-    printf "  -%-1s %-60s\n" "NPROCS" "Number of processors to use."
+    printf "  -%-1s %-60s\n" "NPROCS" "Same as -p, --procs."
+    printf "  -%-1s %-60s\n" "OMP_NUM_THREADS" "OpenMP threads per rank, if Neko was built with OpenMP."
+    printf "  %-16s %-60s\n" "" "run.sh never sets it; with --submit, the job script in"
+    printf "  %-16s %-60s\n" "" "scripts/jobscripts/<CLUSTER>/ may set it."
 
     printf "\n\e[4mAvailable case files:\e[0m\n"
-    for case in $(find $EPATH -name "*.case" 2>/dev/null); do
-        printf '  - %-s\n' ${case#$EPATH/}
+    local examples_dir
+    examples_dir="$(dirname "$(realpath "$0")")/examples"
+    for case in $(find $examples_dir -name "*.case" 2>/dev/null); do
+        printf '  - %-s\n' ${case#$examples_dir/}
     done
 }
 if [ $# -lt 1 ]; then help; fi
@@ -64,10 +69,9 @@ CLUSTER=""
 SEQUENTIAL=false
 DRY=false
 RERUN=false
-N_JOBS=1
 
 # List possible options
-OPTIONS=all,clean,help,neko,delete,submit:,dry-run,re-run,sequential,procs:,njobs:
+OPTIONS=all,clean,help,neko,delete,submit:,dry-run,re-run,sequential,procs:
 OPT=a,c,h,n,s:,d,r,p:
 
 # Parse the inputs for options
@@ -77,19 +81,18 @@ eval set -- "$PARSED"
 # Loop through the options and set the variables
 while true; do
     case "$1" in
-    "-a" | "--all") ALL=true && shift ;;          # Run all examples available
-    "-c" | "--clean") CLEAN=true && shift ;;      # Clean logs
-    "-h" | "--help") help && exit ;;              # Print help
-    "-n" | "--neko") NEKO=true && shift ;;        # Look for example in neko
-    "-d" | "--delete") DELETE=true && shift ;;    # Delete previous runs
+    "-a" | "--all") ALL=true && shift ;;              # Run all examples available
+    "-c" | "--clean") CLEAN=true && shift ;;          # Clean logs
+    "-h" | "--help") help && exit ;;                  # Print help
+    "-n" | "--neko") NEKO=true && shift ;;            # Look for example in neko
+    "-d" | "--delete") DELETE=true && shift ;;        # Delete previous runs
     "-s" | "--submit") CLUSTER="${2^^}" && shift 2 ;; # Submit to the queue
-    "-r" | "--re-run") RERUN=true && shift ;;     # Re-run the examples
-    "-p" | "--procs") NPROCS="$2" && shift 2 ;;    # Number of processors to use
+    "-r" | "--re-run") RERUN=true && shift ;;         # Re-run the examples
+    "-p" | "--procs") NPROCS="$2" && shift 2 ;;       # Number of processors to use
 
     # Long option with no short option
-    "--dry-run") DRY=true && shift ;;             # Dry run
-    "--sequential") SEQUENTIAL=true && shift ;;   # Submit sequentially
-    "--njobs") N_JOBS="$2" && shift 2 ;;          # Number of jobs to submit per example
+    "--dry-run") DRY=true && shift ;;                       # Dry run
+    "--sequential") SEQUENTIAL=true && shift ;;             # Submit sequentially
 
     # End of options
     "--") shift && break ;;
@@ -122,16 +125,39 @@ if [ -n "$CLUSTER" ]; then
         printf >&2 "\e[1;31mInvalid Cluster:\e[m $CLUSTER\n"
         exit 1
     fi
+
+    case "$CLUSTER" in
+        "MN5")
+            export SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-$MN5_ACCOUNT}
+            ;;
+        "LUMI-C" | "LUMI-G")
+            export SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-$LUMI_ACCOUNT}
+            ;;
+    esac
+
+    if command -v bsub >/dev/null 2>&1; then
+	    SCHEDULER="lsf"
+    elif command -v sbatch >/dev/null 2>&1; then
+	    SCHEDULER="slurm"
+    else
+	    print >&2 "\e[1;31mUnrecognised scheduler\e[m"
+    fi
 fi
 
-[ -z "$NEKO_DIR" ] && export NEKO_DIR="$MAIN_DIR/external/neko"
-export NEKO_DIR=$(realpath $NEKO_DIR)
-
 if [ "$NEKO" == true ]; then
+    source $MAIN_DIR/scripts/dependencies.sh
+    check_system_dependencies
+    find_neko $NEKO_DIR
+    if [ ! -d "$NEKO_DIR/examples" ]; then
+        printf >&2 "\e[1;31mInvalid Neko directory:\e[m $NEKO_DIR\n"
+        exit 1
+    fi
+
     export EPATH="$NEKO_DIR/examples"
     export RPATH="$RPATH/neko"
     export LPATH="$LPATH/neko"
 fi
+
 
 # End of user inputs
 # ============================================================================ #
@@ -139,8 +165,10 @@ fi
 set +e # Do not exit on error
 
 example_list=()
+unmatched=()
 for in in $@; do
     [ "$ALL" == true ] && break
+    n_found=${#example_list[@]}
 
     # Decompose the input into the directory and the base name
     [ $(dirname $in) == "." ] && dir="" || dir=$(dirname $in)
@@ -175,6 +203,7 @@ for in in $@; do
         done
 
     done
+    [ ${#example_list[@]} -eq $n_found ] && unmatched+=("$in")
 done
 
 if [ "$ALL" == true ]; then
@@ -242,8 +271,8 @@ for i in ${!example_list[@]}; do
 
 done
 
-# Remove duplicates and check for nested examples
-example_list=($(echo "${example_list[@]}" | tr ' ' '\n' | sort -u))
+# Remove duplicates while preserving the original order.
+example_list=($(printf '%s\n' "${example_list[@]}" | awk '!seen[$0]++'))
 
 # If multiple examples with same name and  different file extensions are found
 # we stop the execution and print an error message.
@@ -265,9 +294,26 @@ for example in ${example_list[@]}; do
     fi
 done
 
+# Every name given must match an example. Suggest case files and folders of
+# the same name deeper in the examples folder, but do not run them.
+if [ ${#unmatched[@]} -gt 0 ]; then
+    for in in "${unmatched[@]}"; do
+        base=$(basename $in)
+        printf >&2 "\e[1;31mInvalid example:\e[m %s\n" "$in"
+        printf >&2 "\tNo example matches this name.\n"
+        for hint in $(find $EPATH -mindepth 1 \( -type d -name "$base" \) -or \
+            \( -type f \( -name "$base.case" -or -name "$base.json" \) \)); do
+            hint=${hint#$EPATH/}
+            [ -f $EPATH/$hint ] && hint=${hint%.*}
+            printf >&2 "\tDid you mean: %s\n" "$hint"
+        done
+    done
+    exit 1
+fi
+
 # Check if any examples were found, if not, exit.
 if [ -z $example_list ]; then
-    printf "No examples found.\n" >&2 && exit
+    printf "No examples found.\n" >&2 && exit 1
 fi
 
 # ============================================================================ #
@@ -302,60 +348,32 @@ function Submit() {
     # Run the submission based on which cluster we attempt to use.
     cd $LPATH/$example
 
-    if [ $CLUSTER == "MN5" ]; then
-        if [ -z "$MN5_ACCOUNT" ]; then
-            printf >&2 "No account specified for Marenostrum5.\n"
-            printf >&2 "Using SLURM environment variables if available\n"
-            printf >&2 "Assign the 'MN5_ACCOUNT' environment variable to avoid"
-            printf >&2 "this message."
-        else
-            export SBATCH_ACCOUNT="$MN5_ACCOUNT"
-        fi
-
-    elif [[ $CLUSTER == "LUMI-C" || $CLUSTER == "LUMI-G" ]]; then
-        if [ -z "$LUMI_ACCOUNT" ]; then
-            printf >&2 "No account specified for LUMI.\n"
-            printf >&2 "Using SLURM environment variables if available\n"
-            printf >&2 "Assign the 'LUMI_ACCOUNT' environment variable to avoid"
-            printf >&2 "this message."
-        else
-            export SBATCH_ACCOUNT="$LUMI_ACCOUNT"
-        fi
-    fi
-
-    if [ -n "$(which bsub 2>/dev/null)" ]; then
-        bsub -J $1 -env "all" <job_script.sh
-    elif [ -n "$(which sbatch 2>/dev/null)" ]; then
-        if [ "$(squeue -h --name=$1 --me | wc -l)" -gt 0 ]; then
-            printf '\t%-12s %-s\n' "In queue:" "$1"
-            cd $CURRENT_DIR
-            return
-        fi
-
-        # Deal with sequential submission and job dependencies
-        id=""
-        DEP=""
-        for i in $(seq 1 $N_JOBS); do
-            if [[ -n "$id" && -n "$SEQ_DEP" ]]; then
-                DEP="--dependency=afterany:$id:$SEQ_DEP"
-            elif [ -n "$id" ]; then
-                DEP="--dependency=afterany:$id"
-            elif [ -n "$SEQ_DEP" ]; then
-                DEP="--dependency=afterany:$SEQ_DEP"
-            fi
-
-            id=$(sbatch --parsable -J $1 $DEP job_script.sh)
-            if [ "$SEQUENTIAL" == true ]; then
-                SEQ_DEP="$SEQ_DEP:$id"
-            fi
-        done
-    else
-        printf >&2 "Unknown submission system.\n"
-        exit 1
-    fi
+    case "${SCHEDULER}" in
+        "slurm") SubmitSlurm $1 ;;
+        "lsf") SubmitLSF $1 ;;
+        *) printf >&2 "Unknown submission system.\n" && exit 1 ;;
+    esac
 
     printf '\t%-12s %-s\n' "Submitted:" "$1"
     cd $CURRENT_DIR
+}
+function SubmitLSF() {
+    bsub -J $1 -env "all" -Q "37" <job_script.sh
+}
+function SubmitSlurm() {
+    if [ "$(squeue -h --name=$1 --account=$SBATCH_ACCOUNT --me | wc -l)" -gt 0 ]; then
+        printf '\t%-12s %-s\n' "In queue:" "$1"
+        cd $CURRENT_DIR
+        return
+    fi
+
+    # Serialise duplicate jobs by name, then optionally wait for earlier
+    # examples submitted with --sequential.
+    id=$(sbatch --parsable $DEP -J "$1" job_script.sh)
+
+    if [[ "$SEQUENTIAL" == true ]]; then
+        DEP=${DEP:-"--dependency=afterany"}:$id
+    fi
 }
 
 # Definition of a interrupt handler
@@ -406,29 +424,25 @@ for case in ${example_list[@]}; do
         continue
     fi
 
-    case "$CLUSTER" in
-        "MN5" | "LUMI-C" | "LUMI-G")
-            if [[ "$(squeue -h --name=$example --me | wc -l)" -gt 0 ]]; then
-                printf '\t\e[1;33m%-12s\e[m %s %-s\n' "In queue:" "$example"
-                continue
-            fi
-        ;;
-        "") ;;
-    esac
-
-    export log=$LPATH/$example
-    if [[ "$CLEAN" == true && -d "$log" ]]; then
-        rm -fr $log
+    if [ "$SCHEDULER" == "slurm" ]; then
+        if [[ "$(squeue -h --name=$example --account=$SBATCH_ACCOUNT --me | wc -l)" -gt 0 ]]; then
+            printf '\t\e[1;33m%-12s\e[m %s %-s\n' "In queue:" "$example"
+            continue
+        fi
     fi
 
     # Setup the log folder
-    if [[ -f "$log/output.log" &&
-        "$(head -n 1 $log/output.log)" == "Ready" ]]; then
-        rm -f $log/error.log && touch $log/error.log
+    export log=$LPATH/$example
+    if [[ "$CLEAN" == true && -d "$log" ]]; then
+        rm -fr $log/*
+    elif [[ ! -d "$log" ]]; then
+        mkdir -p $log
+    fi
+    touch $log/output.log $log/error.log
 
-        [ -n "$CLUSTER" ] && printf '\t%-12s %-s\n' "Queued:" "$example"
-        QUEUE="$QUEUE $example"
-        continue
+    if [[ "$(head -n 1 $log/output.log 2>/dev/null)" == "Ready" ]]; then
+        rm -f $log/output.log && touch $log/output.log
+        rm -f $log/error.log && touch $log/error.log
 
     elif [[ -s "$log/error.log" ]]; then
         # Move old log files to folder with counter padded to 2 digits
@@ -443,16 +457,11 @@ for case in ${example_list[@]}; do
         echo "Ready" >$log/output.log
 
         [ -n "$CLUSTER" ] && printf '\t%-12s %-s\n' "Restarting:" "$example"
-        QUEUE="$QUEUE $example"
-        continue
 
-    elif [[ -f "$log/output.log" ]]; then
+    elif [[ -s "$log/output.log" ]]; then
         printf '\t\e[1;33m%-12s\e[m %s %-s\n' "Skipped:" "$example"
         continue
     fi
-
-    mkdir -p $log
-    touch $log/output.log $log/error.log
 
     # Copy the case files to the log folder
     if [ ${case: -6} == "run.sh" ]; then
@@ -470,7 +479,8 @@ for case in ${example_list[@]}; do
         -exec rsync -r {} $log \;
 
     # Create symbolic links to the mesh files to avoid copying massive files
-    find $EPATH/$case_dir -name "*.nmsh" -exec ln -fs {} $log \;
+    find "$EPATH/$case_dir" -type f -name "*.nmsh" \
+        -exec sh -c 'ln "$1" "$2" 2>/dev/null || ln -s "$1" "$2"' sh {} "$log" \;
 
     # Copy the job script to the log folder
     cp -f $SPATH/functions.sh $log/functions.sh

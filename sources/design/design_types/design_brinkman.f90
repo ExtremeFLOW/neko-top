@@ -1,6 +1,6 @@
 !> @file design_brinkman.f90
 !! @copyright
-!! Copyright (c) 2024-2025, The Neko-TOP Authors
+!! Copyright (c) 2024-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -52,14 +52,16 @@ module brinkman_design
   use matrix, only: matrix_t
   use vector_math, only: vector_cmult
   use matrix_math, only: matrix_cmult
-  use math, only: copy, col2
-  use device_math, only: device_copy, device_col2
+  use math, only: copy, col2, glsc3
+  use device_math, only: device_copy, device_col2, device_glsc3
   use registry, only: neko_registry
   use neko_ext, only: field_to_vector, vector_to_field
   use optimization_ic, only: set_optimization_ic
   use field_math, only: field_rzero
   use json_utils, only: json_get, json_get_or_default
   use utils, only: neko_error
+  use comm, only: neko_comm
+  use mpi_f08, only: MPI_Allreduce, MPI_INTEGER, MPI_SUM
   implicit none
   private
 
@@ -171,11 +173,11 @@ module brinkman_design
      !> A mask indicating the optimization domain
      class(point_zone_t), pointer :: optimization_domain
      !> A logical if we're restricting the optimization domain
-     logical :: has_mask
+     logical :: has_mask = .false.
      !> SEM coefficients
      class(coef_t), pointer :: coef
      !> Average mass matrix
-     real(kind=rp) :: avg_B
+     real(kind=rp) :: avg_B = 0.0_rp
 
      ! TODO
      ! you also had logicals for convergence etc,
@@ -236,6 +238,10 @@ module brinkman_design
           brinkman_design_project_sensitivity_matrix
      generic, public :: project_sensitivity => &
           project_sensitivity_vector, project_sensitivity_matrix
+
+     !> Mass-weighted norm of a design-sized vector.
+     procedure, pass(this) :: norm => brinkman_design_norm
+
      ! TODO
      ! maybe it would have been smarter to have a "coeficient" type,
      ! which is just a scalar field and set of mappings going from
@@ -260,6 +266,9 @@ module brinkman_design
 contains
 
   !> Initialize the design from a JSON file
+  !! @param this The design.
+  !! @param parameters The JSON parameters of the design.
+  !! @param simulation The simulation the design is injected into.
   subroutine brinkman_design_init_from_json_sim(this, parameters, simulation)
     class(brinkman_design_t), intent(inout) :: this
     type(json_file), intent(inout) :: parameters
@@ -267,12 +276,14 @@ contains
     type(json_file) :: json_subdict
     character(len=:), allocatable :: domain_name, domain_type, name
     character(len=:), allocatable :: output_format_str, output_precision_str
-    logical :: dealias, verbose_design, verbose_sensitivity
+    logical :: dealias, dealias_fallback, verbose_design, verbose_sensitivity
     integer :: output_precision
 
     call json_get_or_default(parameters, 'name', name, 'Brinkman Design')
     call json_get_or_default(parameters, 'domain.type', domain_type, 'full')
-    call json_get_or_default(parameters, 'dealias', dealias, .true.)
+    call json_get(simulation%neko_case%params, 'case.numerics.dealias', &
+         dealias_fallback)
+    call json_get_or_default(parameters, 'dealias', dealias, dealias_fallback)
     call json_get_or_default(parameters, 'verbose_design', verbose_design, &
          .false.)
     call json_get_or_default(parameters, 'verbose_sensitivity', &
@@ -310,18 +321,17 @@ contains
     ! Initialize and inject into the simulation
     call this%init_from_components(name, simulation, dealias)
 
-    ! Initialize the mapper
+    ! Add the mapping cascade and its output, then set the initial design
     associate(coef => simulation%neko_case%fluid%c_Xh, &
          gs => simulation%neko_case%fluid%gs_Xh)
 
-      if ('mapping' .in. parameters) then
-         call this%mapping%init_base(coef)
-         call this%mapping%add(parameters, 'mapping')
-         call this%mapping%init_output_fields(this%design_indicator, &
-              this%brinkman_amplitude, this%sensitivity, verbose_design, &
-              verbose_sensitivity, output_precision, output_format_str, &
-              'design', 'sensitivity')
-      end if
+      ! Without a "mapping" the cascade stays empty, and the Brinkman
+      ! amplitude is the design made continuous.
+      call this%mapping%add(parameters, 'mapping')
+      call this%mapping%init_output_fields(this%design_indicator, &
+           this%brinkman_amplitude, this%sensitivity, verbose_design, &
+           verbose_sensitivity, output_precision, output_format_str, &
+           'design', 'sensitivity')
 
       if ('initial_distribution' .in. parameters) then
          call json_get(parameters, 'initial_distribution', json_subdict)
@@ -338,6 +348,7 @@ contains
   end subroutine brinkman_design_init_from_json_sim
 
   !> Free the design
+  !! @param this The design.
   subroutine brinkman_design_free(this)
     class(brinkman_design_t), intent(inout) :: this
 
@@ -346,16 +357,27 @@ contains
     nullify(this%brinkman_amplitude)
     nullify(this%design_indicator)
     nullify(this%sensitivity)
+    nullify(this%optimization_domain)
+    nullify(this%coef)
+    this%has_mask = .false.
+    this%avg_B = 0.0_rp
 
   end subroutine brinkman_design_free
 
+  !> Initialise the design from components
+  !! @details The mapping cascade is left empty, so the Brinkman amplitude is
+  !! the design made continuous.
+  !! @param this The design.
+  !! @param name The name of the design.
+  !! @param simulation The simulation the design is injected into.
+  !! @param dealias Whether the Brinkman source terms are dealiased.
   subroutine brinkman_design_init_from_components(this, name, simulation, &
        dealias)
     class(brinkman_design_t), intent(inout) :: this
     character(len=*), intent(in) :: name
     type(simulation_t), intent(inout) :: simulation
     logical, intent(in) :: dealias
-    integer :: n
+    integer :: n, n_zone, ierr
     type(simple_brinkman_source_term_t) :: forward_brinkman, adjoint_brinkman
 
     associate(dof => simulation%neko_case%fluid%dm_Xh)
@@ -371,6 +393,7 @@ contains
     this%sensitivity => neko_registry%get_field("sensitivity")
 
     this%coef => simulation%fluid%c_Xh
+    call this%mapping%init_base(simulation%fluid%c_Xh)
 
     ! TODO
     ! this is where we steal basically everything in
@@ -417,7 +440,24 @@ contains
     call this%init_base(name, n)
 
     ! compute the average mass matrix
-    this%avg_B = this%coef%volume / real(simulation%fluid%glb_unique_points)
+    this%avg_B = this%coef%volume / &
+         real(simulation%fluid%glb_unique_points, kind=rp)
+
+    ! Count the points of the optimization domain over all ranks
+    if (this%has_mask) then
+       call MPI_Allreduce(this%optimization_domain%size, n_zone, 1, &
+            MPI_INTEGER, MPI_SUM, neko_comm, ierr)
+       if (n_zone .eq. 0) then
+          call neko_error('Brinkman design: the optimization domain "' // &
+               trim(this%optimization_domain%name) // &
+               '" contains no design points')
+       end if
+    end if
+
+    ! The over-integration stack is only needed if the Brinkman terms dealias
+    if (dealias) then
+       call simulation%adjoint_fluid%require_gauss_stack()
+    end if
 
     ! init the simple brinkman term for the forward problem
     call forward_brinkman%init_from_components( &
@@ -547,6 +587,30 @@ contains
 
     call matrix_cmult(sensitivity, this%avg_B)
   end subroutine brinkman_design_project_sensitivity_matrix
+
+  !> Mass-weighted norm, \f$ \sqrt{\sum_i B_i v_i^2} \f$, summed over all
+  !! ranks, with \f$ B \f$ the lumped mass matrix.
+  !! @param this The design object.
+  !! @param v The vector, of the size of the design.
+  !! @return The norm of v.
+  function brinkman_design_norm(this, v) result(norm)
+    class(brinkman_design_t), intent(in) :: this
+    type(vector_t), intent(in) :: v
+    real(kind=rp) :: norm
+    integer :: n
+
+    n = this%size()
+    if (n .ne. v%size()) then
+       call neko_error('brinkman_design_norm: size mismatch')
+    end if
+
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       norm = sqrt(device_glsc3(v%x_d, v%x_d, this%coef%B_d, n))
+    else
+       norm = sqrt(glsc3(v%x, v%x, this%coef%B, n))
+    end if
+
+  end function brinkman_design_norm
 
   subroutine brinkman_design_get_x(this, x)
     class(brinkman_design_t), intent(in) :: this

@@ -51,6 +51,15 @@ file under the list `"mapping"`, for example:
 the case file is the order in which they will be executed. In the above example
 this corresponds to applying a filter first, and then a RAMP mapping.
 
+\note The parameters `r` (PDE filter), `f_max` (linear, RAMP, Borrvall &
+Petersson, SIMP), `q` (RAMP, Borrvall & Petersson), `p` (SIMP) and `beta`
+(Heaviside) may be given as an array instead of a real number. The first entry
+is the initial value and the parameter steps through the entries, with an
+optional `<name>_iterations` key (for example `"q_iterations"`) giving the
+number of iterations spent on each value, by default
+`optimization.solver.continuation_iterations`. See
+[Continuation](@ref continuation).
+
 \note Currently the mapping cascade is only applicable to the `"brinkman"` type
 design.
 
@@ -102,16 +111,26 @@ The filter can be selected by prescribing `"type": "PDE_filter"` and has the
 following input parameters:
 
 
-| Name             | Description                                                       | Admissible values         | Default value  |
-| ---------------- | ----------------------------------------------------------------- | ------------------------- | -------------- |
-| `r`              | Physical filter radius. Internally scaled as \f$r/(2\sqrt{3})\f$. | Real                      | -              |
-| `tol`            | The desired tolerance used when solving the system.               | Real                      | `0.0000000001` |
-| `max_iter`       | Maximum number of iterations when solving the system.             | Integer                   | `200`          |
-| `solver`         | Numerical solver used to solve the system.                        | `cg`,`gmres`, `gmres`     | `cg`           |
-| `preconditioner` | Pre-conditioner used to solve the system.                         | `ident`, `hsmg`, `jacobi` | `jacobi`       |
+| Name                 | Description                                                       | Admissible values         | Default value  |
+| -------------------- | ----------------------------------------------------------------- | ------------------------- | -------------- |
+| `r`                  | Physical filter radius. Internally scaled as \f$r/(2\sqrt{3})\f$. | Real                      | -              |
+| `tol`                | The desired tolerance used when solving the system.               | Real                      | `0.0000000001` |
+| `max_iter`           | Maximum number of iterations when solving the system.             | Integer                   | `200`          |
+| `solver`             | Numerical solver used to solve the system.                        | `cg`, `gmres`             | `cg`           |
+| `preconditioner`     | Pre-conditioner used to solve the system.                         | `ident`, `jacobi`         | `jacobi`       |
+| `strict_convergence` | Stop with an error when a filter solve does not converge.         | `true` or `false`         | `false`        |
 
 Since the Helmholtz operator is Symmetric Positive Definite (SPD), `CG` is recommended.
 The convergence rate is highly dependent on the filter radius; larger radii typically improve the condition number.
+
+The tolerance `tol` applies to the absolute residual, so the number of
+iterations needed to reach it depends on the mesh, the polynomial order, the
+filter radius and the magnitude of the field being filtered.
+A filter solve that does not reach it within
+`max_iter` iterations is reported with a warning in the log, and the
+unconverged result is used. With `"strict_convergence": true` the run stops
+with an error instead. The filter does not follow
+`case.fluid.strict_convergence`; set the key on each filter that needs it.
 
 ## Linear mapping {#mapping_linear}
 A linear mapping of the form
@@ -134,6 +153,9 @@ A mapping based on the [RAMP](10.1007/s001580100129) taking the form
     X_\text{out} = f_\text{min} + (f_\text{max} - f_\text{min})  \frac{X_\text{in}}{1 +q(1 - X_\text{in})},
 \f]
 where \f$q\f$ is a penalty parameter.
+
+The `convex_up` option of earlier versions has been removed, and a case file
+that still sets it stops with an error.
 
 This is increasing, with \f$X_\text{out}(0) = f_\text{min}\f$ (fluid) and
 \f$X_\text{out}(1) = f_\text{max}\f$ (solid), for the convention
@@ -203,10 +225,10 @@ A smooth Heaviside mapping taking the form,
 where \f$\beta>0\f$ controls the steepness and \f$\eta\in[0,1]\f$ describes
 the threshold.
 
-The mapping can be selected by prescribing `"type": "heaviside_mapping"` and
-has the following input parameters:
+The mapping can be selected by prescribing `"type": "heaviside_mapping"`
+(`"heaviside_projection"` is accepted as an alias) and has the following input parameters:
 
 | Name   | Description                                 | Admissible values | Default value |
 | ------ | ------------------------------------------- | ----------------- | ------------- |
-| `beta` | Projection sharpness parameter \f$\beta\f$. | Real, `> 0`       | `8.0`         |
+| `beta` | Projection sharpness parameter \f$\beta\f$. | Real, `> 0`       | -             |
 | `eta`  | Projection threshold parameter \f$\eta\f$.  | Real in `[0,1]`   | `0.5`         |

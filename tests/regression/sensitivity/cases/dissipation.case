@@ -29,6 +29,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 1.0,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
@@ -60,8 +61,15 @@
         },
         "simulation_components": [
             {
+                // The tolerance is negative so that it is never met: every
+                // forward solve runs to end_time, and the unperturbed and
+                // perturbed states the finite difference compares are taken
+                // at the same time. With a positive tolerance the unperturbed
+                // and perturbed solves stopped at different steps, or not at
+                // all: the criterion of the unperturbed solve fluctuates near
+                // 1e-10, and the perturbed solves decay more slowly.
                 "type": "steady",
-                "tol": 1e-10,
+                "tol": -1.0,
                 "compute_control": "tsteps",
                 "compute_value": 1
             }
@@ -84,10 +92,6 @@
         ]
     },
     "optimization": {
-        "domain": {
-            "type": "point_zone",
-            "zone_name": "optimization_domain"
-        },
         "design": {
             "type": "brinkman",
             "mapping": [
@@ -107,6 +111,10 @@
                 "base_value": 0.0,
                 "zone_value": 1.0,
                 "zone_name": "initial_ball"
+            },
+            "domain": {
+                "type": "point_zone",
+                "zone_name": "optimization_domain"
             }
         },
         "solver": {
@@ -114,18 +122,11 @@
             "max_iterations": 0,
             "tolerance": 1.0e-3,
             "mma": {
-                "max_iter": 100,
                 "asyinit": 0.5,
                 "asyincr": 1.2,
                 "asydecr": 0.7,
-                "scale": 1.0,
-                "auto_scale": false,
                 "xmin": 0.0,
-                "xmax": 1.0,
-                "a0": 1.0,
-                "a": 0.0,
-                "c": 1000.0,
-                "d": 0.0
+                "xmax": 1.0
             }
         },
         "objectives": [

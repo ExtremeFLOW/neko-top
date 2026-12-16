@@ -1,0 +1,1042 @@
+!> Unit tests for MMA without constraints (m = 0), and for the errors that a
+!! problem with constraints raises when its constraint data is missing.
+!!
+!! Without constraints the parameters a0, a, c and d, the subproblem terms
+!! and the duals of the constraints are never initialised, and the constraint
+!! values and sensitivities are optional in the update and in the KKT check.
+!! The components of the MMA type are private, so that what is not
+!! allocated cannot be inspected from here. The tests check what the public
+!! interface lets through instead: an object initialised without a0, a, c
+!! and d, freed and initialised again between m = 0 and m = 1 in both
+!! directions without an error, and an update and a KKT check that give the
+!! right numbers without any constraint data.
+!!
+!! The parameters of the subsolvers, max_iter, epsimin and bisection, are
+!! not read, checked or logged without constraints: values that are errors
+!! with a constraint are no error then, and the update is the one without
+!! them. An object initialised without constraints after one with keeps
+!! none of them.
+!!
+!! The solve is a separable quadratic with box bounds, whose minimiser is
+!! known in closed form, solved with every design variable on one of the two
+!! ranks, on the other, and spread over both. The errors of missing data are
+!! counted with an error hook that returns, as each of them is followed by a
+!! return from the routine that raised it.
+module mma_unconstrained
+  use mpi
+  use pfunit
+  use num_types, only: rp
+  use neko, only: neko_init
+  use neko_config, only: NEKO_BCKND_DEVICE
+  use comm, only: NEKO_COMM, pe_rank, MPI_REAL_PRECISION
+  use mma, only: mma_t
+  use vector, only: vector_t
+  use matrix, only: matrix_t
+  use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
+  use utils, only: throw_error, default_throw_error
+  use json_module, only: json_file
+  use logger, only: neko_log
+
+  implicit none
+
+  @TestCase
+  type, extends(MPITestCase) :: test_mma_unconstrained_case
+     type(mma_t) :: mma
+     type(vector_t) :: x, df0dx, fval
+     type(matrix_t) :: dfdx
+     logical :: built = .false.
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_mma_unconstrained_case
+
+  logical :: initialized = .false.
+
+  !> Number of design variables over all ranks.
+  integer, parameter :: n_global = 8
+  !> Number of MMA iterations of the solve.
+  integer, parameter :: n_iter = 100
+  !> Move limit of the solve, which sets how closely MMA can settle, see
+  !! solve_and_check.
+  real(kind=rp), parameter :: solve_move_limit = 0.05_rp
+  !> Starting design of the solve and of the lifecycle test.
+  real(kind=rp), parameter :: x0 = 0.5_rp
+  !> Targets \f$ t_j \f$ of the quadratic
+  !! \f$ \sum_j 0.5 k_j (x_j - t_j)^2 \f$, with the curvatures
+  !! \f$ k_j = 1 + 0.5 j \f$. Six are inside the box [0, 1], and two are
+  !! outside it, one on each side, which puts their minimiser on a bound
+  !! with the gradient pointing out of the box.
+  real(kind=rp), parameter :: goal(n_global) = &
+       [0.2_rp, 0.7_rp, 1.4_rp, -0.4_rp, 0.55_rp, 0.9_rp, 0.05_rp, 0.95_rp]
+  !> Distance of the asymptotes from the design at the closest that MMA
+  !! lets them, \f$ 0.01 (x_{max} - x_{min}) \f$ of the move bounds, which
+  !! are twice the move limit apart.
+  real(kind=rp), parameter :: asymptote_floor = 0.02_rp * solve_move_limit
+  !> Tolerance of the final design against the closed-form minimiser of a
+  !! variable inside the box, see solve_and_check for how it is derived.
+  real(kind=rp), parameter :: tol_design = asymptote_floor
+  !> Bound on the final KKT residual of the variables inside the box, the
+  !! same bound times the largest curvature of the quadratic, which is
+  !! \f$ 1 + 0.5 n_{global} \f$.
+  real(kind=rp), parameter :: tol_kkt = &
+       (1.0_rp + 0.5_rp * n_global) * asymptote_floor
+  !> Tolerance for a quantity that is an exact expression of its inputs up
+  !! to a few roundings: 1e-12 is four orders of magnitude above the
+  !! round-off of the double precision sums involved, and still many orders
+  !! below the differences that the checks are there to find.
+  real(kind=rp), parameter :: tol_exact = 1.0e-12_rp
+  !> Number of errors raised since the last reset.
+  integer :: n_errors = 0
+
+contains
+
+  subroutine setUp(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    if (initialized) return
+    initialized = .true.
+    call neko_init()
+
+  end subroutine setUp
+
+  !> The device-mapped objects are freed here and not at the end of a test,
+  !! as a failed assertion returns from the test before such a call.
+  subroutine tearDown(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
+
+    call release(this)
+
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! Lifecycle of an object without constraints
+
+  @test(npes=[2])
+  subroutine init_without_constraint_parameters(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    call check_lifecycle(this, 'cpu')
+
+  end subroutine init_without_constraint_parameters
+
+  ! The device backend exists in a device build only, so this one passes
+  ! without checking anything in a CPU build
+
+  @test(npes=[2])
+  subroutine init_without_constraint_parameters_device(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    if (NEKO_BCKND_DEVICE .eq. 0) return
+    call check_lifecycle(this, 'device')
+
+  end subroutine init_without_constraint_parameters_device
+
+  @test(npes=[2])
+  subroutine init_from_json_without_constraints(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    type(json_file) :: json
+    real(kind=rp) :: scale
+    logical :: auto_scale
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    throw_error => count_error
+    n_errors = 0
+
+    ! No a0, a, c and d in the case file, as there is nothing to apply them
+    ! to
+    call json%load_from_string('{"mma": {"subsolver": "dip"}}')
+    call this%mma%init(this%x, n, 0, json, scale, auto_scale)
+    call json%destroy()
+
+    @assertEqual(0, n_errors, message = "errors, init from json")
+    @assertEqual(0, this%mma%get_m(), message = "m")
+    @assertEqual(n, this%mma%get_n(), message = "n")
+    @assertFalse(auto_scale, message = "auto_scale off by default")
+
+    call step_and_check(this)
+    @assertEqual(0, n_errors, message = "errors, update from json init")
+
+  end subroutine init_from_json_without_constraints
+
+  ! ========================================================================== !
+  ! The solve
+
+  @test(npes=[2])
+  subroutine solve_spread_over_both_ranks(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    call solve_and_check(this, [n_global / 2, n_global / 2], 'cpu')
+
+  end subroutine solve_spread_over_both_ranks
+
+  @test(npes=[2])
+  subroutine solve_device(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    if (NEKO_BCKND_DEVICE .eq. 0) return
+    call solve_and_check(this, [n_global / 2, n_global / 2], 'device')
+
+  end subroutine solve_device
+
+  ! The first rank owning every design variable, and then the second. The
+  ! rank without any takes part in the reductions with nothing to compute
+
+  @test(npes=[2])
+  subroutine solve_second_rank_empty(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    call solve_and_check(this, [n_global, 0], 'cpu')
+
+  end subroutine solve_second_rank_empty
+
+  @test(npes=[2])
+  subroutine solve_first_rank_empty(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    call solve_and_check(this, [0, n_global], 'cpu')
+
+  end subroutine solve_first_rank_empty
+
+  @test(npes=[2])
+  subroutine solve_second_rank_empty_device(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    if (NEKO_BCKND_DEVICE .eq. 0) return
+    call solve_and_check(this, [n_global, 0], 'device')
+
+  end subroutine solve_second_rank_empty_device
+
+  @test(npes=[2])
+  subroutine solve_first_rank_empty_device(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    if (NEKO_BCKND_DEVICE .eq. 0) return
+    call solve_and_check(this, [0, n_global], 'device')
+
+  end subroutine solve_first_rank_empty_device
+
+  !> The empty-rank runs must agree with each other and with the spread run.
+  !! They run the same elementwise arithmetic on the same values, and only
+  !! the order of the sum in the 2-norm of the KKT residual differs.
+  @test(npes=[2])
+  subroutine empty_ranks_agree_with_spread(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    real(kind=rp), dimension(n_global) :: x_first, x_second, x_spread
+    real(kind=rp), dimension(2) :: kkt_first, kkt_second, kkt_spread
+
+    ! The runs with an empty rank go first, so that neither of them can
+    ! pass on state left behind by the spread run
+    call run_mma(this, [n_global, 0], 'cpu', 5, 0.2_rp, x_first, kkt_first)
+    call run_mma(this, [0, n_global], 'cpu', 5, 0.2_rp, x_second, kkt_second)
+    call run_mma(this, [n_global / 2, n_global / 2], 'cpu', 5, 0.2_rp, &
+         x_spread, kkt_spread)
+
+    ! Guard against a vacuous pass: the design has left its start and the
+    ! residual is not zero
+    @assertTrue(maxval(abs(x_first - x0)) .gt. 0.05_rp, message = "moved")
+    @assertTrue(kkt_first(1) .gt. 1.0e-3_rp, message = "residual not zero")
+
+    @assertEqual(0.0_rp, maxval(abs(x_second - x_first)), &
+         message = "design, either rank empty")
+    @assertEqual(0.0_rp, maxval(abs(kkt_second - kkt_first)), &
+         message = "KKT, either rank empty")
+    @assertEqual(0.0_rp, maxval(abs(x_spread - x_first)), tol_exact, &
+         message = "design, spread")
+    @assertEqual(0.0_rp, maxval(abs(kkt_spread - kkt_first) / kkt_first), &
+         tol_exact, message = "KKT, spread")
+
+  end subroutine empty_ranks_agree_with_spread
+
+  !> A constraint that cannot become active must not change the design that
+  !! the problem without constraints gets. The dual solve of the problem
+  !! with it ends with a multiplier of zero, so that the two designs agree
+  !! to what the dual subsolver leaves, which is at most its smallest
+  !! barrier parameter epsimin = 1e-9 * sqrt(1 + n_global) = 3e-9.
+  @test(npes=[2])
+  subroutine same_design_as_inactive_constraint(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    real(kind=rp), dimension(n_global) :: x_free, x_constrained
+    real(kind=rp), dimension(2) :: kkt_free, kkt_constrained
+    integer :: half
+
+    half = n_global / 2
+    call run_mma(this, [half, half], 'cpu', 20, 0.2_rp, x_free, kkt_free)
+    call run_mma(this, [half, half], 'cpu', 20, 0.2_rp, x_constrained, &
+         kkt_constrained, with_constraint = .true.)
+
+    ! Guard against a vacuous pass: the designs have moved
+    @assertTrue(maxval(abs(x_free - x0)) .gt. 0.2_rp, message = "moved")
+
+    @assertEqual(0.0_rp, maxval(abs(x_constrained - x_free)), 1.0e-8_rp, &
+         message = "design vs inactive constraint")
+    @assertEqual(kkt_free(1), kkt_constrained(1), 1.0e-8_rp, &
+         message = "KKT max-norm vs inactive constraint")
+
+  end subroutine same_design_as_inactive_constraint
+
+  !> The KKT residual of the quadratic is known at the start and at the
+  !! minimiser, without any update.
+  @test(npes=[2])
+  subroutine kkt_at_known_designs(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    real(kind=rp) :: expected_max, expected_norm
+    integer :: n, offset, j
+
+    n = n_global / this%getNumProcesses()
+    offset = pe_rank * n
+    call build(this, n, 0)
+    call init_unconstrained(this, n, offset, 'cpu')
+
+    ! At the start every variable is strictly inside the box, so that the
+    ! residual is the whole gradient k_j (x0 - t_j)
+    call evaluate(this%x, offset, this%df0dx)
+    call this%mma%kkt(this%x, this%df0dx)
+    expected_max = 0.0_rp
+    expected_norm = 0.0_rp
+    do j = 1, n_global
+       expected_max = max(expected_max, curvature(j) * abs(x0 - goal(j)))
+       expected_norm = expected_norm + (curvature(j) * (x0 - goal(j)))**2
+    end do
+    expected_norm = sqrt(expected_norm)
+
+    @assertTrue(expected_max .gt. 0.5_rp, message = "start is not optimal")
+    @assertEqual(expected_max, this%mma%get_residumax(), tol_exact, &
+         message = "max-norm at the start")
+    @assertEqual(expected_norm, this%mma%get_residunorm(), tol_exact, &
+         message = "2-norm at the start")
+
+    ! At the minimiser the gradient of the interior variables is exactly
+    ! zero, as x_j = t_j, and the variables on a bound have a gradient that
+    ! points out of the box and is projected away
+    do j = 1, n
+       this%x%x(j) = min(max(goal(offset + j), 0.0_rp), 1.0_rp)
+    end do
+    call this%x%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call evaluate(this%x, offset, this%df0dx)
+    call this%mma%kkt(this%x, this%df0dx)
+
+    @assertEqual(0.0_rp, this%mma%get_residumax(), &
+         message = "max-norm, optimum")
+    @assertEqual(0.0_rp, this%mma%get_residunorm(), &
+         message = "2-norm, optimum")
+
+    ! The control: the same designs with the gradient of the variables on a
+    ! bound flipped, so that it points into the box, are not stationary
+    this%df0dx%x = -this%df0dx%x
+    call this%df0dx%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call this%mma%kkt(this%x, this%df0dx)
+    @assertTrue(this%mma%get_residumax() .gt. 0.1_rp, &
+         message = "flipped gradient is not stationary")
+
+  end subroutine kkt_at_known_designs
+
+  ! ========================================================================== !
+  ! Errors for missing constraint data
+
+  @test(npes=[2])
+  subroutine init_missing_a_c_or_d(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    integer, parameter :: m = 1
+    integer :: n
+    real(kind=rp), allocatable :: xmin(:), xmax(:)
+    real(kind=rp), dimension(m) :: a, c, d
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, m)
+    allocate(xmin(n), xmax(n))
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+    a = 0.0_rp
+    c = 1000.0_rp
+    d = 1.0_rp
+    throw_error => count_error
+
+    ! The control: all three present is no error
+    n_errors = 0
+    call this%mma%init(this%x, n, m, 1.0_rp, a, c, d, xmin, xmax, &
+         bcknd = 'cpu')
+    @assertEqual(0, n_errors, message = "errors, a0, a, c and d present")
+
+    n_errors = 0
+    call this%mma%init(this%x, n, m, 1.0_rp, c = c, d = d, xmin = xmin, &
+         xmax = xmax, bcknd = 'cpu')
+    @assertEqual(1, n_errors, message = "errors, a missing")
+
+    n_errors = 0
+    call this%mma%init(this%x, n, m, 1.0_rp, a = a, d = d, xmin = xmin, &
+         xmax = xmax, bcknd = 'cpu')
+    @assertEqual(1, n_errors, message = "errors, c missing")
+
+    n_errors = 0
+    call this%mma%init(this%x, n, m, 1.0_rp, a = a, c = c, xmin = xmin, &
+         xmax = xmax, bcknd = 'cpu')
+    @assertEqual(1, n_errors, message = "errors, d missing")
+
+    n_errors = 0
+    call this%mma%init(this%x, n, m, a = a, c = c, d = d, xmin = xmin, &
+         xmax = xmax, bcknd = 'cpu')
+    @assertEqual(1, n_errors, message = "errors, a0 missing")
+
+    n_errors = 0
+    call this%mma%init(this%x, n, m, 1.0_rp, xmin = xmin, xmax = xmax, &
+         bcknd = 'cpu')
+    @assertEqual(1, n_errors, message = "errors, a, c and d missing")
+
+    deallocate(xmin, xmax)
+
+  end subroutine init_missing_a_c_or_d
+
+  @test(npes=[2])
+  subroutine update_missing_constraint_data(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    call init_constrained(this, n)
+    throw_error => count_error
+
+    ! With the constraint data, the control, there is no error and the
+    ! design moves
+    n_errors = 0
+    call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
+    @assertEqual(0, n_errors, message = "errors, update with data")
+    @assertTrue(maxval(abs(this%x%x - x0)) .gt. 0.01_rp, &
+         message = "design moved with data")
+
+    ! Each of the other calls raises one error, and returns with the design
+    ! left where it was
+    call reset_design(this)
+    n_errors = 0
+    call this%mma%update(2, this%x, this%df0dx)
+    @assertEqual(1, n_errors, message = "errors, vector update, none")
+    call this%mma%update(2, this%x, this%df0dx, fval = this%fval)
+    @assertEqual(2, n_errors, message = "errors, vector update, no dfdx")
+    call this%mma%update(2, this%x, this%df0dx, dfdx = this%dfdx)
+    @assertEqual(3, n_errors, message = "errors, vector update, no fval")
+    call this%mma%update(2, this%x%x, this%df0dx%x)
+    @assertEqual(4, n_errors, message = "errors, cpu update, none")
+    call this%mma%update(2, this%x%x, this%df0dx%x, fval = this%fval%x)
+    @assertEqual(5, n_errors, message = "errors, cpu update, no dfdx")
+    call this%mma%update(2, this%x%x, this%df0dx%x, dfdx = this%dfdx%x)
+    @assertEqual(6, n_errors, message = "errors, cpu update, no fval")
+
+    @assertEqual(0.0_rp, maxval(abs(this%x%x - x0)), &
+         message = "design untouched by the failed updates")
+
+  end subroutine update_missing_constraint_data
+
+  @test(npes=[2])
+  subroutine kkt_missing_constraint_data(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    real(kind=rp) :: residual
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    call init_constrained(this, n)
+    throw_error => count_error
+
+    ! With the constraint data, the control, there is no error and the
+    ! residual is set from its initial huge value
+    n_errors = 0
+    call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
+    call this%mma%kkt(this%x, this%df0dx, this%fval, this%dfdx)
+    @assertEqual(0, n_errors, message = "errors, kkt with data")
+    @assertTrue(this%mma%get_residumax() .lt. huge(0.0_rp), &
+         message = "residual set with data")
+    residual = this%mma%get_residumax()
+
+    ! Each of the other calls raises one error, and leaves the residual as
+    ! it was
+    n_errors = 0
+    call this%mma%kkt(this%x, this%df0dx)
+    @assertEqual(1, n_errors, message = "errors, vector kkt, none")
+    call this%mma%kkt(this%x, this%df0dx, fval = this%fval)
+    @assertEqual(2, n_errors, message = "errors, vector kkt, no dfdx")
+    call this%mma%kkt(this%x, this%df0dx, dfdx = this%dfdx)
+    @assertEqual(3, n_errors, message = "errors, vector kkt, no fval")
+    call this%mma%kkt(this%x%x, this%df0dx%x)
+    @assertEqual(4, n_errors, message = "errors, cpu kkt, none")
+    call this%mma%kkt(this%x%x, this%df0dx%x, fval = this%fval%x)
+    @assertEqual(5, n_errors, message = "errors, cpu kkt, no dfdx")
+    call this%mma%kkt(this%x%x, this%df0dx%x, dfdx = this%dfdx%x)
+    @assertEqual(6, n_errors, message = "errors, cpu kkt, no fval")
+    @assertEqual(residual, this%mma%get_residumax(), &
+         message = "residual untouched by the failed checks")
+
+  end subroutine kkt_missing_constraint_data
+
+  !> The automatic scale is the value of the first constraint, so that it is
+  !! not used without any: auto_scale in the case file block is then no
+  !! error and is not read, and the update is the one without it. Nor is the
+  !! scale of the constraints read, which is then 1.
+  @test(npes=[2])
+  subroutine auto_scale_without_constraints(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    type(json_file) :: json
+    real(kind=rp) :: scale, scale_off
+    logical :: auto_scale, auto_scale_off
+    real(kind=rp), allocatable :: x_on(:)
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    throw_error => count_error
+
+    ! auto_scale and scale with a constraint are read, the control
+    n_errors = 0
+    call json%load_from_string('{"mma": {"auto_scale": true, "scale": 5.0}}')
+    call this%mma%init(this%x, n, 1, json, scale, auto_scale)
+    call json%destroy()
+    @assertEqual(0, n_errors, message = "errors, auto_scale, m = 1")
+    @assertTrue(auto_scale, message = "auto_scale read, m = 1")
+    @assertEqual(5.0_rp, scale, message = "scale read, m = 1")
+
+    ! Without constraints it is no error, is not read, and the update is
+    ! the one with auto_scale false
+    n_errors = 0
+    call json%load_from_string('{"mma": {"auto_scale": true, "scale": 5.0}}')
+    call this%mma%init(this%x, n, 0, json, scale, auto_scale)
+    call json%destroy()
+    @assertEqual(0, n_errors, message = "errors, auto_scale, m = 0")
+    @assertFalse(auto_scale, message = "auto_scale not read, m = 0")
+    @assertEqual(1.0_rp, scale, message = "scale not read, m = 0")
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+    allocate(x_on(n))
+    x_on = this%x%x
+
+    call json%load_from_string('{"mma": {"auto_scale": false}}')
+    call this%mma%init(this%x, n, 0, json, scale_off, auto_scale_off)
+    call json%destroy()
+    @assertEqual(0, n_errors, message = "errors, no auto_scale, m = 0")
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+
+    ! Guard against a vacuous pass: the update moved the design
+    @assertTrue(maxval(x_on) .lt. x0 - 0.01_rp, message = "design moved")
+    @assertEqual(0.0_rp, maxval(abs(this%x%x - x_on)), &
+         message = "design, auto_scale true vs false, m = 0")
+    @assertEqual(scale_off, scale, message = "scale, auto_scale true vs false")
+    @assertFalse(auto_scale_off, message = "auto_scale false, m = 0")
+    deallocate(x_on)
+
+  end subroutine auto_scale_without_constraints
+
+  !> The iteration limit, the smallest barrier parameter and the bisection
+  !! safeguard belong to the subsolvers of the constraints. With a
+  !! constraint they are read and checked, so that a negative epsimin and
+  !! the safeguard with the subsolver pdip are errors. Without constraints
+  !! they are not read, checked or logged, from the case file or from the
+  !! components, and the update is the one without them.
+  @test(npes=[2])
+  subroutine subsolver_parameters_without_constraints(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    character(len=*), parameter :: invalid = '{"mma": {"subsolver": ' // &
+         '"pdip", "epsimin": -1.0, "max_iter": 0, "bisection": true}}'
+    type(json_file) :: json
+    real(kind=rp) :: scale
+    logical :: auto_scale
+    real(kind=rp), allocatable :: x_set(:), xmin(:), xmax(:)
+    integer :: n, logged(3), logged_m0(3), logged_m1(3)
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    throw_error => count_error
+    allocate(x_set(n), xmin(n), xmax(n))
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+
+    ! The control: with a constraint, the values are read and are errors,
+    ! for epsimin and for the safeguard with pdip
+    n_errors = 0
+    call json%load_from_string(invalid)
+    call this%mma%init(this%x, n, 1, json, scale, auto_scale)
+    call json%destroy()
+    @assertEqual(2, n_errors, message = "errors, subsolver parameters, m = 1")
+
+    ! Without constraints they are not read
+    call count_parameter_lines(logged)
+    n_errors = 0
+    call json%load_from_string(invalid)
+    call this%mma%init(this%x, n, 0, json, scale, auto_scale)
+    call json%destroy()
+    @assertEqual(0, n_errors, message = "errors, from json, m = 0")
+    call count_parameter_lines(logged_m0)
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+    x_set = this%x%x
+
+    ! Nor are they from the components
+    call this%mma%init(this%x, n, 0, xmin = xmin, xmax = xmax, &
+         max_iter = 0, epsimin = -1.0_rp, bcknd = 'cpu', subsolver = 'pdip', &
+         bisection = .true.)
+    @assertEqual(0, n_errors, message = "errors, from components, m = 0")
+
+    ! The update without them
+    call json%load_from_string('{"mma": {"subsolver": "pdip"}}')
+    call this%mma%init(this%x, n, 0, json, scale, auto_scale)
+    call json%destroy()
+    @assertEqual(0, n_errors, message = "errors, without them, m = 0")
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+
+    ! The control of the log: with a constraint, they are logged
+    call json%load_from_string('{"mma": {"subsolver": "dip"}}')
+    call this%mma%init(this%x, n, 1, json, scale, auto_scale)
+    call json%destroy()
+    call count_parameter_lines(logged_m1)
+
+    ! Guard against a vacuous pass: the update moved the design
+    @assertTrue(maxval(x_set) .lt. x0 - 0.01_rp, message = "design moved")
+    @assertEqual(0.0_rp, maxval(abs(this%x%x - x_set)), &
+         message = "design, with vs without them, m = 0")
+    if (pe_rank .eq. 0) then
+       @assertTrue(all(logged .ge. 0), message = "log file not readable")
+       @assertEqual(logged, logged_m0, message = "logged, m = 0")
+       @assertEqual(logged_m0 + 1, logged_m1, message = "logged, m = 1")
+    end if
+    deallocate(x_set, xmin, xmax)
+
+  end subroutine subsolver_parameters_without_constraints
+
+  !> An object initialised without constraints after one with constraints
+  !! keeps none of the parameters of the subsolvers of the first: the
+  !! iteration limit is 0 and the bisection safeguard is off. The control is
+  !! the object with a constraint, which holds the values it was given.
+  @test(npes=[2])
+  subroutine reinit_without_constraints(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    real(kind=rp), allocatable :: xmin(:), xmax(:)
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    allocate(xmin(n), xmax(n))
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+
+    ! The control, with a constraint
+    call this%mma%init(this%x, n, 1, 1.0_rp, [0.0_rp], [1000.0_rp], &
+         [1.0_rp], xmin, xmax, max_iter = 7, bcknd = 'cpu', &
+         subsolver = 'dip', bisection = .true.)
+    @assertEqual(7, this%mma%get_max_iter(), message = "max_iter, m = 1")
+    @assertTrue(this%mma%get_bisection(), message = "bisection, m = 1")
+
+    ! The same object without constraints
+    call this%mma%init(this%x, n, 0, xmin = xmin, xmax = xmax, &
+         bcknd = 'cpu', subsolver = 'dip')
+    @assertEqual(0, this%mma%get_max_iter(), message = "max_iter, m = 0")
+    @assertFalse(this%mma%get_bisection(), message = "bisection, m = 0")
+    deallocate(xmin, xmax)
+
+  end subroutine reinit_without_constraints
+
+  ! ========================================================================== !
+  ! Helpers
+
+  !> Count the lines of the log of the parameters max_iter, epsimin and the
+  !! bisection safeguard, on rank 0 only.
+  !! @param n_found The numbers of lines of the three, -1 on the other
+  !! ranks or if the log cannot be read.
+  subroutine count_parameter_lines(n_found)
+    integer, intent(out) :: n_found(3)
+    character(len=*), parameter :: markers(3) = &
+         [character(len=10) :: 'max_iter  ', 'epsimin   ', 'DIP bisect']
+    character(len=512) :: fname, line
+    integer :: unit, ios, length, k
+
+    n_found = -1
+    if (pe_rank .ne. 0) return
+    ! The parameter lines are buffered until a flush
+    call neko_log%flush()
+    call get_environment_variable('NEKO_LOG_FILE', fname, length)
+    if (length .le. 0) return
+
+    open(newunit = unit, file = trim(fname), status = 'old', &
+         action = 'read', iostat = ios)
+    if (ios .ne. 0) return
+
+    n_found = 0
+    do
+       read(unit, '(A)', iostat = ios) line
+       if (ios .ne. 0) exit
+       do k = 1, size(markers)
+          if (index(line, markers(k)) .gt. 0) n_found(k) = n_found(k) + 1
+       end do
+    end do
+    close(unit)
+
+  end subroutine count_parameter_lines
+
+  !> Count an error instead of stopping on it.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+
+  end subroutine count_error
+
+  !> Curvature of the quadratic in the design variable with a global index.
+  !! @param j The global index, from 1.
+  pure function curvature(j) result(k)
+    integer, intent(in) :: j
+    real(kind=rp) :: k
+
+    k = 1.0_rp + 0.5_rp * real(j, kind=rp)
+
+  end function curvature
+
+  !> Free what a test built.
+  !! @param this The test case, owning the objects.
+  subroutine release(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    if (.not. this%built) return
+    call this%mma%free()
+    call this%x%free()
+    call this%df0dx%free()
+    call this%fval%free()
+    call this%dfdx%free()
+    this%built = .false.
+
+  end subroutine release
+
+  !> Create the design, its sensitivities, and the constraint data of m
+  !! constraints, which is left uninitialised for m = 0, and set the design
+  !! and the sensitivities to the lifecycle problem.
+  !! @param this The test case, owning the objects.
+  !! @param n The number of design variables on this rank.
+  !! @param m The number of constraints of the data.
+  subroutine build(this, n, m)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    integer, intent(in) :: n, m
+
+    call this%x%init(n)
+    call this%df0dx%init(n)
+    if (m .gt. 0) then
+       call this%fval%init(m)
+       call this%dfdx%init(m, n)
+    end if
+    this%built = .true.
+
+    call reset_design(this)
+
+  end subroutine build
+
+  !> Set the design to the starting design and the sensitivities to those of
+  !! a linear objective that pushes it down, with a constraint that is
+  !! satisfied. The data is all on the host and copied to the device.
+  !! @param this The test case, owning the objects.
+  subroutine reset_design(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    ! The host array of a vector without elements may be unallocated
+    if (this%x%size() .gt. 0) then
+       this%x%x = x0
+       this%df0dx%x = 1.0_rp
+    end if
+    call this%x%copy_from(HOST_TO_DEVICE, sync = .false.)
+    if (this%fval%size() .eq. 0) then
+       call this%df0dx%copy_from(HOST_TO_DEVICE, sync = .true.)
+       return
+    end if
+    call this%df0dx%copy_from(HOST_TO_DEVICE, sync = .false.)
+    this%fval%x = -1.0_rp
+    this%dfdx%x = 1.0_rp
+    call this%fval%copy_from(HOST_TO_DEVICE, sync = .false.)
+    call this%dfdx%copy_from(HOST_TO_DEVICE, sync = .true.)
+
+  end subroutine reset_design
+
+  !> Initialise the MMA object with one constraint, on the cpu backend.
+  !! @param this The test case, owning the objects.
+  !! @param n The number of design variables on this rank.
+  !! @param move_limit The move limit, the default if absent.
+  subroutine init_constrained(this, n, move_limit)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    integer, intent(in) :: n
+    real(kind=rp), intent(in), optional :: move_limit
+    real(kind=rp), allocatable :: xmin(:), xmax(:)
+
+    allocate(xmin(n), xmax(n))
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+    call this%mma%init(this%x, n, 1, 1.0_rp, [0.0_rp], [1000.0_rp], &
+         [1.0_rp], xmin, xmax, bcknd = 'cpu', move_limit = move_limit)
+    deallocate(xmin, xmax)
+
+  end subroutine init_constrained
+
+  !> Initialise the MMA object without constraints, without a0, a, c and d,
+  !! with the box [0, 1].
+  !! @param this The test case, owning the objects.
+  !! @param n The number of design variables on this rank.
+  !! @param offset The global index of the first local design variable,
+  !! from 0.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  !! @param move_limit The move limit, the default if absent.
+  subroutine init_unconstrained(this, n, offset, bcknd, move_limit)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    integer, intent(in) :: n, offset
+    character(len=*), intent(in) :: bcknd
+    real(kind=rp), intent(in), optional :: move_limit
+    real(kind=rp), allocatable :: xmin(:), xmax(:)
+
+    allocate(xmin(n), xmax(n))
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+    if (n .gt. 0) this%x%x = x0
+    call this%x%copy_from(HOST_TO_DEVICE, sync = .true.)
+    call this%mma%init(this%x, n, 0, xmin = xmin, xmax = xmax, &
+         bcknd = bcknd, move_limit = move_limit)
+    deallocate(xmin, xmax)
+
+  end subroutine init_unconstrained
+
+  !> One update without constraints and a check that the design moved down
+  !! within the box, and the KKT residual of the linear objective.
+  !! @param this The test case, owning the objects.
+  subroutine step_and_check(this)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+
+    ! The objective is linear with a positive gradient, so that the design
+    ! moves down, by less than the whole box
+    @assertTrue(maxval(this%x%x) .lt. x0 - 0.01_rp, message = "moved down")
+    @assertTrue(minval(this%x%x) .ge. 0.0_rp, message = "inside the box")
+
+    ! The variables are strictly inside the box and the gradient is 1
+    call this%mma%kkt(this%x, this%df0dx)
+    @assertEqual(1.0_rp, this%mma%get_residumax(), tol_exact, &
+         message = "max-norm, linear objective")
+    @assertEqual(sqrt(real(n_global, rp)), this%mma%get_residunorm(), &
+         tol_exact, message = "2-norm, linear objective")
+
+  end subroutine step_and_check
+
+  !> Initialise, free and initialise again with and without constraints, in
+  !! every order, and take a step each time, all without an error.
+  !! @param this The test case, owning the objects.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  subroutine check_lifecycle(this, bcknd)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    character(len=*), intent(in) :: bcknd
+    integer :: n
+
+    n = n_global / this%getNumProcesses()
+    call build(this, n, 1)
+    throw_error => count_error
+    n_errors = 0
+
+    ! m = 0, without a0, a, c and d
+    call init_unconstrained(this, n, 0, bcknd)
+    @assertEqual(0, this%mma%get_m(), message = "m, first init")
+    @assertEqual(n, this%mma%get_n(), message = "n, first init")
+    call step_and_check(this)
+    call this%mma%free()
+
+    ! m = 0 to m = 1, after a free
+    call init_constrained(this, n)
+    @assertEqual(1, this%mma%get_m(), message = "m, after m = 0")
+    call reset_design(this)
+    call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+    @assertTrue(maxval(this%x%x) .lt. x0 - 0.01_rp, message = "m = 1 moved")
+    call this%mma%free()
+
+    ! m = 1 to m = 0, by initialising over the object, which frees it
+    call init_constrained(this, n)
+    call init_unconstrained(this, n, 0, bcknd)
+    @assertEqual(0, this%mma%get_m(), message = "m, after m = 1")
+    call step_and_check(this)
+
+    ! m = 0 to m = 0 over the object, and a last free
+    call init_unconstrained(this, n, 0, bcknd)
+    call step_and_check(this)
+    call this%mma%free()
+
+    @assertEqual(0, n_errors, message = "errors in the lifecycle")
+
+  end subroutine check_lifecycle
+
+  !> Evaluate the gradient of the quadratic
+  !! \f$ \sum_j 0.5 k_j (x_j - t_j)^2 \f$ over the global indices j. The
+  !! design is copied to the host and the gradient back to the device.
+  !! @param x The design.
+  !! @param offset The global index of the first local design variable, from 0.
+  !! @param df0dx The objective sensitivities.
+  subroutine evaluate(x, offset, df0dx)
+    type(vector_t), intent(inout) :: x, df0dx
+    integer, intent(in) :: offset
+    integer :: j
+
+    call x%copy_from(DEVICE_TO_HOST, sync = .true.)
+    do j = 1, x%size()
+       df0dx%x(j) = curvature(offset + j) * (x%x(j) - goal(offset + j))
+    end do
+    call df0dx%copy_from(HOST_TO_DEVICE, sync = .true.)
+
+  end subroutine evaluate
+
+  !> Run MMA iterations on the quadratic, with the given numbers of design
+  !! variables on the two ranks, and return the final design on every rank
+  !! and the KKT residuals after the last iteration.
+  !! @param this The test case, owning the objects.
+  !! @param n_local The numbers of design variables on ranks 0 and 1.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  !! @param iterations The number of iterations.
+  !! @param move_limit The move limit.
+  !! @param x_global The final design, over the global indices.
+  !! @param kkt The max-norm and the 2-norm of the final KKT residual.
+  !! @param with_constraint Add a constraint that cannot become active, to
+  !! compare with the problem without (default false). Only for the cpu
+  !! backend.
+  subroutine run_mma(this, n_local, bcknd, iterations, move_limit, x_global, &
+       kkt, with_constraint)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    integer, intent(in) :: n_local(2)
+    character(len=*), intent(in) :: bcknd
+    integer, intent(in) :: iterations
+    real(kind=rp), intent(in) :: move_limit
+    logical, intent(in), optional :: with_constraint
+    logical :: constrained
+    real(kind=rp), dimension(n_global), intent(out) :: x_global
+    real(kind=rp), dimension(2), intent(out) :: kkt
+    integer :: n, offset, j, iter, ierr
+
+    n = n_local(pe_rank + 1)
+    offset = 0
+    if (pe_rank .eq. 1) offset = n_local(1)
+
+    ! Created as by the optimiser, so the host arrays of the empty vectors
+    ! are unallocated on a rank without design variables
+    constrained = .false.
+    if (present(with_constraint)) constrained = with_constraint
+
+    if (constrained) then
+       ! The constraint value is -1 and its sensitivity is zero
+       call build(this, n, 1)
+       call init_constrained(this, n, move_limit)
+    else
+       call build(this, n, 0)
+       call init_unconstrained(this, n, offset, bcknd, move_limit)
+    end if
+
+    do iter = 1, iterations
+       call evaluate(this%x, offset, this%df0dx)
+       if (constrained) then
+          this%fval%x = -1.0_rp
+          if (n .gt. 0) this%dfdx%x = 0.0_rp
+          call this%fval%copy_from(HOST_TO_DEVICE, sync = .false.)
+          call this%dfdx%copy_from(HOST_TO_DEVICE, sync = .true.)
+          call this%mma%update(iter, this%x, this%df0dx, this%fval, &
+               this%dfdx)
+          call evaluate(this%x, offset, this%df0dx)
+          call this%mma%kkt(this%x, this%df0dx, this%fval, this%dfdx)
+       else
+          call this%mma%update(iter, this%x, this%df0dx)
+          call evaluate(this%x, offset, this%df0dx)
+          call this%mma%kkt(this%x, this%df0dx)
+       end if
+    end do
+
+    kkt(1) = this%mma%get_residumax()
+    kkt(2) = this%mma%get_residunorm()
+
+    ! Every rank gets the whole design, the other rank adding zeros
+    call this%x%copy_from(DEVICE_TO_HOST, sync = .true.)
+    x_global = 0.0_rp
+    do j = 1, n
+       x_global(offset + j) = this%x%x(j)
+    end do
+    call MPI_Allreduce(MPI_IN_PLACE, x_global, n_global, &
+         MPI_REAL_PRECISION%mpi_val, MPI_SUM, NEKO_COMM%mpi_val, ierr)
+
+    call release(this)
+
+  end subroutine run_mma
+
+  !> Solve the quadratic and compare the design with its minimiser
+  !! \f$ x_j = \min(\max(t_j, 0), 1) \f$ and the KKT residual with zero.
+  !!
+  !! A variable whose minimiser is on a bound gets there exactly, as the
+  !! move bounds are clipped to the box, and its projected residual is zero.
+  !!
+  !! A variable inside the box does not settle on its minimiser to
+  !! round-off, though: the convex approximation reproduces the gradient at
+  !! the current design and curves as \f$ 2 g / (u - x) \f$ for a gradient g
+  !! and an asymptote at a distance \f$ u - x \f$, so that the step to its
+  !! minimiser is about half that distance whatever the gradient. The
+  !! asymptotes close in as the design alternates around the minimiser, down
+  !! to the floor of 0.01 of the move bounds, and the design then runs into
+  !! a two-cycle across the minimiser at that distance. The cycle cannot be
+  !! wider than the floor, since a step stays inside the asymptotes, so the
+  !! design is within asymptote_floor of the minimiser, and the residual
+  !! \f$ k_j |x_j - t_j| \f$ within the largest curvature times that. The
+  !! same cycle, bit for bit, is found with a constraint that cannot become
+  !! active, so it is not a property of the problem without constraints.
+  !! With a move limit of 0.05 the floor is 1e-3, and the observed distance
+  !! is 1.8e-4. The guards below make the tolerances count: the minimiser is
+  !! far from the start and the first residual far from the bound.
+  !! @param this The test case, owning the objects.
+  !! @param n_local The numbers of design variables on ranks 0 and 1.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  subroutine solve_and_check(this, n_local, bcknd)
+    class(test_mma_unconstrained_case), intent(inout) :: this
+    integer, intent(in) :: n_local(2)
+    character(len=*), intent(in) :: bcknd
+    real(kind=rp), dimension(n_global) :: x_final, x_exact
+    real(kind=rp), dimension(2) :: kkt, kkt_first
+    logical, dimension(n_global) :: inside
+    integer :: j
+
+    do j = 1, n_global
+       x_exact(j) = min(max(goal(j), 0.0_rp), 1.0_rp)
+    end do
+    inside = x_exact .gt. 0.0_rp .and. x_exact .lt. 1.0_rp
+
+    ! The residual after one iteration, and after all of them
+    call run_mma(this, n_local, bcknd, 1, solve_move_limit, x_final, &
+         kkt_first)
+    call run_mma(this, n_local, bcknd, n_iter, solve_move_limit, x_final, &
+         kkt)
+
+    ! Guard against a vacuous pass: the minimiser is far from the start, on
+    ! both bounds and inside, and the residual started far from zero
+    @assertTrue(maxval(abs(x_exact - x0)) .gt. 0.4_rp, &
+         message = "minimiser far from the start")
+    ! The minimiser is clipped to the box, so that it is on a bound exactly
+    ! when it is not inside it
+    @assertTrue(count(x_exact .ge. 1.0_rp) .ge. 1, message = "upper bound")
+    @assertTrue(count(x_exact .le. 0.0_rp) .ge. 1, message = "lower bound")
+    @assertTrue(count(inside) .ge. 1, message = "inside the box")
+    @assertTrue(kkt_first(1) .gt. 100.0_rp * tol_kkt, &
+         message = "residual after one step")
+
+    @assertEqual(0.0_rp, maxval(abs(x_final - x_exact), mask = inside), &
+         tol_design, message = "design inside the box")
+    @assertEqual(0.0_rp, maxval(abs(x_final - x_exact), mask = .not. inside), &
+         tol_exact, message = "design on the bounds")
+    @assertEqual(0.0_rp, kkt(1), tol_kkt, message = "KKT max-norm")
+    @assertEqual(0.0_rp, kkt(2), sqrt(real(n_global, rp)) * tol_kkt, &
+         message = "KKT 2-norm")
+
+  end subroutine solve_and_check
+
+end module mma_unconstrained

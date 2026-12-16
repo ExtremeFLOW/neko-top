@@ -25,7 +25,7 @@
 module mapping_finite_difference
   use mpi
   use pfunit
-  use num_types, only: rp
+  use num_types, only: rp, dp
   use mesh, only: mesh_t
   use point, only: point_t
   use space, only: space_t, GLL
@@ -43,6 +43,7 @@ module mapping_finite_difference
   use device, only: device_init, device_finalize, device_memcpy, &
        HOST_TO_DEVICE, DEVICE_TO_HOST
   use field_math, only: field_cfill
+  use logger, only: neko_log
   implicit none
 
   !> Central-difference step sizes.
@@ -64,6 +65,9 @@ module mapping_finite_difference
   real(kind=rp), dimension(5), parameter :: x_test = &
        [0.02_rp, 0.2_rp, 0.5_rp, 0.8_rp, 0.98_rp]
 
+  !> Whether the log has been initialized.
+  logical :: log_initialized = .false.
+
   @TestCase
   type, extends(MPITestCase) :: test_mapping
    contains
@@ -79,6 +83,13 @@ contains
        call device_init
     end if
     call comm_init
+    ! Initialize the log once for the whole suite, such that it
+    ! logs to the file named by NEKO_LOG_FILE. Initializing it in
+    ! every setUp would replace the file each time.
+    if (.not. log_initialized) then
+       call neko_log%init()
+       log_initialized = .true.
+    end if
   end subroutine setUp
 
   subroutine tearDown(this)
@@ -93,29 +104,29 @@ contains
     type(mesh_t), intent(inout) :: msh
     type(point_t) :: p(12)
 
-    call p(1)%init(0d0, 0d0, 0d0)
+    call p(1)%init(0.0_dp, 0.0_dp, 0.0_dp)
     call p(1)%set_id(1)
-    call p(2)%init(1d0, 0d0, 0d0)
+    call p(2)%init(1.0_dp, 0.0_dp, 0.0_dp)
     call p(2)%set_id(2)
-    call p(3)%init(0d0, 1d0, 0d0)
+    call p(3)%init(0.0_dp, 1.0_dp, 0.0_dp)
     call p(3)%set_id(4)
-    call p(4)%init(1d0, 1d0, 0d0)
+    call p(4)%init(1.0_dp, 1.0_dp, 0.0_dp)
     call p(4)%set_id(3)
-    call p(5)%init(2d0, 0d0, 0d0)
+    call p(5)%init(2.0_dp, 0.0_dp, 0.0_dp)
     call p(5)%set_id(5)
-    call p(6)%init(2d0, 1d0, 0d0)
+    call p(6)%init(2.0_dp, 1.0_dp, 0.0_dp)
     call p(6)%set_id(6)
-    call p(7)%init(0d0, 0d0, 1d0)
+    call p(7)%init(0.0_dp, 0.0_dp, 1.0_dp)
     call p(7)%set_id(7)
-    call p(8)%init(1d0, 0d0, 1d0)
+    call p(8)%init(1.0_dp, 0.0_dp, 1.0_dp)
     call p(8)%set_id(8)
-    call p(9)%init(1d0, 1d0, 1d0)
+    call p(9)%init(1.0_dp, 1.0_dp, 1.0_dp)
     call p(9)%set_id(9)
-    call p(10)%init(0d0, 1d0, 1d0)
+    call p(10)%init(0.0_dp, 1.0_dp, 1.0_dp)
     call p(10)%set_id(10)
-    call p(11)%init(2d0, 0d0, 1d0)
+    call p(11)%init(2.0_dp, 0.0_dp, 1.0_dp)
     call p(11)%set_id(11)
-    call p(12)%init(2d0, 1d0, 1d0)
+    call p(12)%init(2.0_dp, 1.0_dp, 1.0_dp)
     call p(12)%set_id(12)
 
     call msh%init(3, 2)

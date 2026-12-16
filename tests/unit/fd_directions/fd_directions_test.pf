@@ -1,0 +1,361 @@
+!> Unit tests of the perturbation directions of the finite-difference check
+!! (tests/shared/fd_directions.f90) and of the extrapolations it asserts on
+!! (tests/shared/fd_criterion.f90).
+!!
+!! Synthetic fields only, no mesh: every design copy is its own node
+!! (`copies = 1`). Each test runs on two ranks and on one, with a global
+!! field split between the ranks, so the reductions are exercised as well.
+!! Tolerances are multiples of `epsilon(1.0_rp)` scaled by the operands, so
+!! the suite holds in any working precision.
+!!
+!! Not covered here, because it needs a mesh and its gather-scatter: that
+!! `local` moves every copy of its node (`fd_local_omega` in
+!! `sensitivity`). The full runs print the copy count of the node.
+!!
+!! The two-rank variant is listed first on purpose: pFUnit runs the variants
+!! in the order listed, and `neko_init`, called by the first `setUp`, is
+!! collective over every rank of the run. Called first from a one-rank
+!! variant it waits for the idle rank and the suite hangs.
+module fd_directions_test
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+  use mpi
+  use pfunit
+  use num_types, only: rp
+  use neko, only: neko_init
+  use comm, only: NEKO_COMM, pe_rank, pe_size
+  use math, only: glsum, glmax, glmin
+  use fd_directions, only: fd_direction_weights, fd_local_select, &
+       fd_normalise, fd_pairing, fd_reporting_sign, fd_smooth_weight, &
+       FD_DIR_VOID, FD_DIR_SOLID, FD_DIR_GRADIENT
+  use fd_criterion, only: fd_extrapolate_two, fd_extrapolate_three
+  implicit none
+
+  @TestCase
+  type, extends(MPITestCase) :: test_fd_directions
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_fd_directions
+
+  !> Number of design copies in the synthetic global field.
+  integer, parameter :: n_global = 12
+
+  logical :: initialized = .false.
+
+contains
+
+  subroutine setUp(this)
+    class(test_fd_directions), intent(inout) :: this
+    integer :: ierr
+
+    if (.not. initialized) then
+       initialized = .true.
+       call neko_init()
+    end if
+    call MPI_Comm_dup(this%getMpiCommunicator(), NEKO_COMM%mpi_val, ierr)
+    pe_rank = this%getProcessRank()
+    pe_size = this%getNumProcesses()
+
+  end subroutine setUp
+
+  subroutine tearDown(this)
+    class(test_fd_directions), intent(inout) :: this
+    integer :: ierr
+
+    call MPI_Comm_free(NEKO_COMM%mpi_val, ierr)
+
+  end subroutine tearDown
+
+  !> The range of global indices this rank holds: an even split.
+  !! @param first First global index held.
+  !! @param n Number held.
+  subroutine local_range(first, n)
+    integer, intent(out) :: first, n
+
+    n = n_global / pe_size
+    first = pe_rank * n + 1
+
+  end subroutine local_range
+
+  !> Synthetic global fields: a design with values on both sides of 0.5,
+  !! including the bounds and 0.5 itself, and a sensitivity of both signs.
+  !! @param x Design.
+  !! @param s Sensitivity.
+  subroutine global_fields(x, s)
+    real(kind=rp), intent(out) :: x(n_global), s(n_global)
+
+    x = [0.0_rp, 1.0_rp, 0.5_rp, 0.2_rp, 0.8_rp, 0.0_rp, 1.0_rp, 0.3_rp, &
+         0.7_rp, 0.0_rp, 1.0_rp, 0.45_rp]
+    s = [0.3_rp, -1.2_rp, 0.7_rp, -0.1_rp, 2.5_rp, 0.05_rp, -0.4_rp, &
+         1.1_rp, -0.9_rp, 0.6_rp, 0.2_rp, -0.25_rp]
+
+  end subroutine global_fields
+
+  !> Every global direction has max norm 1, keeps the design in [0, 1] at a
+  !! step of 0.5, and points to the side of its node; `gradient` pairs with
+  !! the sensitivity with `kappa = 1`.
+  @test(npes=[2, 1])
+  subroutine test_global_directions(this)
+    class(test_fd_directions), intent(inout) :: this
+
+    real(kind=rp) :: xg(n_global), sg(n_global)
+    real(kind=rp), allocatable :: x(:), s(:), sigma(:), a(:), w(:)
+    real(kind=rp), allocatable :: copies(:), omega(:), d(:), moved(:)
+    real(kind=rp) :: pairing, abs_pairing, c_g
+    integer :: first, n, kind, j
+    logical :: empty
+
+    call global_fields(xg, sg)
+    call local_range(first, n)
+    allocate(x(n), s(n), sigma(n), a(n), w(n), copies(n), omega(n), d(n))
+    allocate(moved(n))
+    x = xg(first:first + n - 1)
+    s = sg(first:first + n - 1)
+    sigma = merge(1.0_rp, -1.0_rp, x .le. 0.5_rp)
+    a = sigma * s
+    copies = 1.0_rp
+    do j = 1, n
+       w(j) = 0.5_rp + 0.03_rp * real(first + j - 1, rp)
+    end do
+
+    do kind = FD_DIR_VOID, FD_DIR_GRADIENT
+       call fd_direction_weights(kind, sigma, a, w, copies, n, omega, c_g)
+       @assertTrue(all(omega .ge. 0.0_rp))
+       call fd_normalise(sigma, omega, n, d, empty)
+       @assertFalse(empty)
+       @assertEqual(1.0_rp, glmax(abs(d), n))
+       moved = x + 0.5_rp * d
+       @assertTrue(glmin(moved, n) .ge. 0.0_rp)
+       @assertTrue(glmax(moved, n) .le. 1.0_rp)
+       @assertTrue(all(d * sigma .ge. 0.0_rp))
+    end do
+
+    call fd_direction_weights(FD_DIR_GRADIENT, sigma, a, w, copies, n, &
+         omega, c_g)
+    call fd_normalise(sigma, omega, n, d, empty)
+    call fd_pairing(s, d, n, pairing, abs_pairing)
+    @assertEqual(1.0_rp, abs(pairing) / abs_pairing, 10.0_rp * epsilon(1.0_rp))
+
+  end subroutine test_global_directions
+
+  !> `void` and `solid` cover exactly their side.
+  @test(npes=[2, 1])
+  subroutine test_void_solid_support(this)
+    class(test_fd_directions), intent(inout) :: this
+
+    real(kind=rp) :: xg(n_global), sg(n_global)
+    real(kind=rp), allocatable :: x(:), sigma(:), a(:), w(:), copies(:)
+    real(kind=rp), allocatable :: omega(:)
+    integer :: first, n
+
+    call global_fields(xg, sg)
+    call local_range(first, n)
+    allocate(x(n), sigma(n), a(n), w(n), copies(n), omega(n))
+    x = xg(first:first + n - 1)
+    sigma = merge(1.0_rp, -1.0_rp, x .le. 0.5_rp)
+    a = sigma
+    w = 1.0_rp
+    copies = 1.0_rp
+
+    call fd_direction_weights(FD_DIR_VOID, sigma, a, w, copies, n, omega)
+    @assertEqual(7.0_rp, glsum(omega, n))
+    @assertTrue(all((omega .gt. 0.0_rp) .eqv. (x .le. 0.5_rp)))
+    call fd_direction_weights(FD_DIR_SOLID, sigma, a, w, copies, n, omega)
+    @assertEqual(5.0_rp, glsum(omega, n))
+    @assertTrue(all((omega .gt. 0.0_rp) .eqv. (x .gt. 0.5_rp)))
+
+  end subroutine test_void_solid_support
+
+  !> `gradient` takes the dominant half of `a`, whichever its sign.
+  @test(npes=[2, 1])
+  subroutine test_gradient_sign(this)
+    class(test_fd_directions), intent(inout) :: this
+
+    real(kind=rp), allocatable :: sigma(:), a(:), w(:), copies(:), omega(:)
+    real(kind=rp) :: ag(n_global), c_g
+    integer :: first, n
+
+    call local_range(first, n)
+    allocate(sigma(n), a(n), w(n), copies(n), omega(n))
+    sigma = 1.0_rp
+    w = 1.0_rp
+    copies = 1.0_rp
+
+    ! Positive part dominant: 4 + 4 against 1 + 1 + 1.
+    ag = [2.0_rp, -1.0_rp, 0.0_rp, -1.0_rp, 0.0_rp, 0.0_rp, 2.0_rp, &
+         -1.0_rp, 0.0_rp, 0.0_rp, 0.0_rp, 0.0_rp]
+    a = ag(first:first + n - 1)
+    call fd_direction_weights(FD_DIR_GRADIENT, sigma, a, w, copies, n, &
+         omega, c_g)
+    @assertEqual(1.0_rp, c_g)
+    @assertEqual(4.0_rp, glsum(omega, n))
+
+    ! Negative part dominant.
+    a = -ag(first:first + n - 1)
+    call fd_direction_weights(FD_DIR_GRADIENT, sigma, a, w, copies, n, &
+         omega, c_g)
+    @assertEqual(-1.0_rp, c_g)
+    @assertEqual(4.0_rp, glsum(omega, n))
+
+  end subroutine test_gradient_sign
+
+  !> `local` selects the first copy of the largest |s| on the highest rank
+  !! that holds it, on exactly one rank.
+  @test(npes=[2, 1])
+  subroutine test_local_select(this)
+    class(test_fd_directions), intent(inout) :: this
+
+    real(kind=rp) :: sg(n_global), claim(1)
+    real(kind=rp), allocatable :: s(:)
+    integer :: first, n, i, expected
+
+    ! Exact ties at global indices 3, 5 and 9.
+    sg = 0.1_rp
+    sg(3) = -2.0_rp
+    sg(5) = 2.0_rp
+    sg(9) = 2.0_rp
+    call local_range(first, n)
+    allocate(s(n))
+    s = sg(first:first + n - 1)
+
+    call fd_local_select(s, n, i)
+
+    claim(1) = merge(1.0_rp, 0.0_rp, i .gt. 0)
+    @assertEqual(1.0_rp, glsum(claim, 1))
+    ! One rank: the first index. Two ranks: the first index on rank 1.
+    expected = 3
+    if (pe_size .eq. 2) expected = 9
+    if (i .gt. 0) then
+       @assertEqual(expected, first + i - 1)
+    end if
+
+    ! An all-zero field ties everywhere: still exactly one claim, the first
+    ! index on the highest rank.
+    s = 0.0_rp
+    call fd_local_select(s, n, i)
+    claim(1) = merge(1.0_rp, 0.0_rp, i .gt. 0)
+    @assertEqual(1.0_rp, glsum(claim, 1))
+    if (i .gt. 0) then
+       @assertEqual(n_global - n + 1, first + i - 1)
+    end if
+
+  end subroutine test_local_select
+
+  !> The pairing of a split field equals the serial sum.
+  @test(npes=[2, 1])
+  subroutine test_pairing_rank_independent(this)
+    class(test_fd_directions), intent(inout) :: this
+
+    real(kind=rp) :: sg(n_global), dg(n_global), serial, serial_abs
+    real(kind=rp) :: pairing, abs_pairing
+    integer :: first, n, j
+
+    do j = 1, n_global
+       sg(j) = sin(1.3_rp * real(j, rp)) * 10.0_rp**mod(j, 5)
+       dg(j) = cos(0.7_rp * real(j, rp))
+    end do
+    serial = sum(sg * dg)
+    serial_abs = sum(abs(sg) * abs(dg))
+    call local_range(first, n)
+
+    call fd_pairing(sg(first:first + n - 1), dg(first:first + n - 1), n, &
+         pairing, abs_pairing)
+    @assertEqual(serial, pairing, 100.0_rp * epsilon(1.0_rp) * serial_abs)
+    @assertEqual(serial_abs, abs_pairing, &
+         100.0_rp * epsilon(1.0_rp) * serial_abs)
+
+  end subroutine test_pairing_rank_independent
+
+  !> The reporting sign of a one-node direction is the side of the node,
+  !! and +1 for a direction that sums to zero.
+  @test(npes=[2, 1])
+  subroutine test_reporting_sign(this)
+    class(test_fd_directions), intent(inout) :: this
+
+    real(kind=rp) :: dg(n_global)
+    integer :: first, n
+
+    call local_range(first, n)
+    dg = 0.0_rp
+    dg(n_global) = -1.0_rp
+    @assertEqual(-1.0_rp, fd_reporting_sign(dg(first:first + n - 1), n))
+    dg(n_global) = 1.0_rp
+    @assertEqual(1.0_rp, fd_reporting_sign(dg(first:first + n - 1), n))
+    dg = 0.0_rp
+    dg(1) = 1.0_rp
+    dg(n_global) = -1.0_rp
+    @assertEqual(1.0_rp, fd_reporting_sign(dg(first:first + n - 1), n))
+
+  end subroutine test_reporting_sign
+
+  !> The smooth weight against its closed form. x runs up the global index
+  !! and y down it, each over a box of its own, so swapped axes, a wrong box
+  !! normalisation or equal phases all change the value; z has zero extent
+  !! and must count as 0.
+  @test(npes=[2, 1])
+  subroutine test_smooth_weight(this)
+    class(test_fd_directions), intent(inout) :: this
+
+    real(kind=rp), parameter :: pi = 4.0_rp * atan(1.0_rp)
+    real(kind=rp), allocatable :: cx(:), cy(:), cz(:), w(:)
+    real(kind=rp) :: t, expected
+    integer :: first, n, j
+
+    call local_range(first, n)
+    allocate(cx(n), cy(n), cz(n), w(n))
+    do j = 1, n
+       t = real(first + j - 2, rp) / real(n_global - 1, rp)
+       cx(j) = -1.0_rp + 2.0_rp * t
+       cy(j) = 3.5_rp - 0.5_rp * t
+       cz(j) = 5.0_rp
+    end do
+    call fd_smooth_weight(cx, cy, cz, n, w)
+    do j = 1, n
+       t = real(first + j - 2, rp) / real(n_global - 1, rp)
+       expected = (4.0_rp + cos(2.0_rp * pi * (t - 0.15_rp)) + &
+            cos(2.0_rp * pi * (1.0_rp - t - 0.35_rp)) + &
+            cos(2.0_rp * pi * (-0.60_rp))) / 7.0_rp
+       @assertEqual(expected, w(j), 100.0_rp * epsilon(1.0_rp))
+    end do
+
+  end subroutine test_smooth_weight
+
+  !> The two-point value removes a first-order term exactly and leaves
+  !! \f$-r B h_2^2\f$ of a second-order one; the three-point value removes
+  !! both. Decade and non-decade ladders; a pair closer than the ratio 1.3
+  !! is refused with a NaN.
+  @test(npes=[1])
+  subroutine test_extrapolation(this)
+    class(test_fd_directions), intent(inout) :: this
+
+    real(kind=rp), parameter :: c = 3.0e-6_rp, a = 0.4_rp, b = -0.2_rp
+    real(kind=rp) :: h(3), e(3), two, three, tol, r
+    integer :: ladder
+
+    do ladder = 1, 2
+       if (ladder .eq. 1) then
+          h = [1.0e-2_rp, 1.0e-3_rp, 1.0e-4_rp]
+       else
+          h = [5.0e-2_rp, 1.0e-2_rp, 5.0e-3_rp]
+       end if
+       r = h(2) / h(3)
+
+       e = c + a * h
+       tol = 100.0_rp * epsilon(1.0_rp) * maxval(abs(e))
+       two = fd_extrapolate_two(h(2), h(3), e(2), e(3))
+       @assertEqual(c, two, tol)
+
+       e = c + a * h + b * h**2
+       tol = 100.0_rp * epsilon(1.0_rp) * maxval(abs(e))
+       two = fd_extrapolate_two(h(2), h(3), e(2), e(3))
+       three = fd_extrapolate_three(h, e)
+       @assertEqual(c - r * b * h(3)**2, two, tol)
+       @assertEqual(c, three, tol)
+    end do
+
+    two = fd_extrapolate_two(1.2e-3_rp, 1.0e-3_rp, e(2), e(3))
+    @assertTrue(ieee_is_nan(two))
+
+  end subroutine test_extrapolation
+
+end module fd_directions_test

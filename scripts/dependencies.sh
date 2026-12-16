@@ -5,6 +5,15 @@
 function check_system_dependencies() {
     MISSING=()
 
+    # Default the MPI wrappers as setup.sh does, since the other entry points
+    # run this check without setting them.
+    if [ -z "${MPIFC:-}" ]; then
+        MPIFC=$(command -v mpif90 || command -v mpifort || true)
+    fi
+    if [ -z "${MPICC:-}" ]; then MPICC=$(command -v mpicc || true); fi
+    if [ -z "${MPICXX:-}" ]; then MPICXX=$(command -v mpicxx || true); fi
+    export MPIFC MPICC MPICXX
+
     if ! command -v cmake 2>&1 1>/dev/null; then MISSING+=("CMake"); fi
     if ! command -v make 2>&1 1>/dev/null; then MISSING+=("Make"); fi
     if ! command -v git 2>&1 1>/dev/null; then MISSING+=("Git"); fi
@@ -17,18 +26,10 @@ function check_system_dependencies() {
     [ -z "$MPIFC" ] && MISSING+=("MPIFC Environment Variable")
 
     if [ ! -z "$MISSING" ]; then
-        printf "The following dependencies are not installed:\n"
+        printf "The following dependencies are not installed:\n" >&2
         for dep in "${MISSING[@]}"; do
-            printf "  - $dep\n"
+            printf "  - $dep\n" >&2
         done
-        exit 1
-    fi
-
-    # Check for correct version of cmake executable (>= 3.21)
-    CMAKE_VERSION=$(cmake --version | grep -oP '(?<=version )\d+\.\d+')
-    if [ $(echo "$CMAKE_VERSION < 3.21" | bc) -eq 1 ]; then
-        printf "CMake version >= 3.21 is required.\n"
-        printf "Please update your CMake installation.\n"
         exit 1
     fi
 
@@ -40,12 +41,7 @@ function find_json_fortran() {
     check_environment
 
     # Determine the JSON-Fortran installation directory
-    if [[ $# -ge 1 ]]; then
-        JSON_FORTRAN_DIR="$1"
-    elif [ -z "$JSON_FORTRAN_DIR" ]; then
-        JSON_FORTRAN_DIR="json-fortran"
-    fi
-
+    JSON_FORTRAN_DIR=${JSON_FORTRAN_DIR:-"json-fortran"}
     if [ "${JSON_FORTRAN_DIR:0:1}" != "/" ]; then
         JSON_FORTRAN_DIR="$EXTERNAL_DIR/$JSON_FORTRAN_DIR"
     fi
@@ -68,7 +64,7 @@ function find_json_fortran() {
             -DUSE_GNU_INSTALL_CONVENTION=ON \
             -DSKIP_DOC_GEN=ON
 
-        cmake --build $JSON_FORTRAN_DIR/build --parallel
+        cmake --build $JSON_FORTRAN_DIR/build --parallel $BUILD_JOBS
         cmake --install $JSON_FORTRAN_DIR/build
         rm -fr $JSON_FORTRAN_DIR/build
     fi
@@ -98,13 +94,9 @@ function find_nek5000() {
     check_environment
 
     # Determine the Nek5000 installation directory
-    if [[ $# -ge 1 ]]; then
-        NEK5000_DIR="$1"
-    elif [ -z "$NEK5000_DIR" ]; then
+    if [ -z "$NEK5000_DIR" ]; then
         return
-    fi
-
-    if [ "${NEK5000_DIR:0:1}" != "/" ]; then
+    elif [ "${NEK5000_DIR:0:1}" != "/" ]; then
         NEK5000_DIR="$EXTERNAL_DIR/$NEK5000_DIR"
     fi
 
@@ -120,13 +112,9 @@ function find_gslib() {
     check_environment
 
     # Determine the GSLib installation directory
-    if [[ $# -ge 1 ]]; then
-        GSLIB_DIR="$1"
-    elif [ -z "$GSLIB_DIR" ]; then
+    if [ -z "$GSLIB_DIR" ]; then
         return
-    fi
-
-    if [ "${GSLIB_DIR:0:1}" != "/" ]; then
+    elif [ "${GSLIB_DIR:0:1}" != "/" ]; then
         GSLIB_DIR="$EXTERNAL_DIR/$GSLIB_DIR"
     fi
 
@@ -177,13 +165,9 @@ function find_pfunit() {
     check_environment
 
     # Determine the pFUnit installation directory
-    if [[ $# -ge 1 ]]; then
-        PFUNIT_DIR="$1"
-    elif [ -z "$PFUNIT_DIR" ]; then
+    if [ -z "$PFUNIT_DIR" ]; then
         return
-    fi
-
-    if [ "${PFUNIT_DIR:0:1}" != "/" ]; then
+    elif [ "${PFUNIT_DIR:0:1}" != "/" ]; then
         PFUNIT_DIR="$EXTERNAL_DIR/$PFUNIT_DIR"
     fi
 
@@ -245,17 +229,10 @@ function find_hdf5() {
 
     # Determine the HDF5 installation directory. HDF5_ROOT is the name CMake
     # and the module systems use; HDF5_DIR is accepted as a legacy spelling.
-    if [[ $# -ge 1 ]]; then
-        HDF5_ROOT="$1"
-    elif [ -n "$HDF5_ROOT" ]; then
-        : # already set in the environment
-    elif [ -n "$HDF5_DIR" ]; then
-        HDF5_ROOT="$HDF5_DIR"
-    else
-        return 0
-    fi
-
-    if [ "${HDF5_ROOT:0:1}" != "/" ]; then
+    HDF5_ROOT=${HDF5_ROOT:-$HDF5_DIR}
+    if [ -z "$HDF5_ROOT" ]; then
+        return
+    elif [ "${HDF5_ROOT:0:1}" != "/" ]; then
         HDF5_ROOT="$EXTERNAL_DIR/$HDF5_ROOT"
     fi
 
@@ -287,8 +264,8 @@ function find_hdf5() {
             -DCMAKE_C_COMPILER=$MPICC -DCMAKE_CXX_COMPILER=$MPICXX \
             -DCMAKE_Fortran_COMPILER=$MPIFC -DHDF5_ENABLE_PARALLEL=ON \
             -DHDF5_BUILD_FORTRAN=ON -DHDF5_ENABLE_SZIP_SUPPORT:BOOL=OFF \
-            -DHDF5_BUILD_TOOLS:BOOL=ON
-        cmake --build $HDF5_ROOT/build/ --config Release --parallel
+            -DHDF5_BUILD_TOOLS:BOOL=ON -DHDF5_BUILD_HL_LIB=OFF
+        cmake --build $HDF5_ROOT/build/ --config Release --parallel $BUILD_JOBS
         cmake --install $HDF5_ROOT/build/ --config Release
         rm -fr $HDF5_ROOT/build
     fi
@@ -319,14 +296,9 @@ function find_parmetis() {
     check_environment
 
     # Determine the Parmetis installation directory
-    if [[ $# -ge 1 ]]; then
-        PARMETIS_DIR="$1"
-    elif [ -z "$PARMETIS_DIR" ]; then
-        PARMETIS_DIR="parmetis"
-    fi
-
-    if [[ "${PARMETIS_DIR:0:1}" != "/" && "${PARMETIS_DIR:0:1}" != "~" ]]; then
-        PARMETIS_DIR="$(realpath $EXTERNAL_DIR/$PARMETIS_DIR)"
+    PARMETIS_DIR=${PARMETIS_DIR:-"parmetis"}
+    if [[ "${PARMETIS_DIR:0:1}" != "/" ]]; then
+        PARMETIS_DIR="$EXTERNAL_DIR/$PARMETIS_DIR"
     fi
 
     if [[ -z "$(find $PARMETIS_DIR -name libparmetis.a)" ]]; then
@@ -349,12 +321,12 @@ function find_parmetis() {
         # Compile the bundled metis library
         cd metis
         make config prefix=${PARMETIS_DIR}
-        make -j && make install
+        make -j $BUILD_JOBS && make install
         cd ../
 
         # Compile parmetis
         make config prefix=${PARMETIS_DIR}
-        make -j && make install
+        make -j $BUILD_JOBS && make install
         cd ../
         rm -rf parmetis-4.0.3 parmetis-4.0.3.tar.gz
         CMAKE_GENERATOR=$CMAKE_GENERATOR_OLD
@@ -382,19 +354,14 @@ function find_neko() {
     check_environment
 
     # Find the required dependencies for Neko
-    find_json_fortran $JSON_FORTRAN_DIR
-    find_gslib $GSLIB_DIR
-    find_hdf5 $HDF5_DIR
-    find_parmetis $PARMETIS_DIR
-    [ -n "$PFUNIT_DIR" ] && find_pfunit $PFUNIT_DIR
+    find_json_fortran
+    find_gslib
+    find_hdf5
+    find_parmetis
+    [ -n "$PFUNIT_DIR" ] && find_pfunit
 
     # Determine the Neko installation directory
-    if [[ $# -ge 1 ]]; then
-        NEKO_DIR="$1"
-    elif [ -z "$NEKO_DIR" ]; then
-        NEKO_DIR="neko"
-    fi
-
+    NEKO_DIR=${NEKO_DIR:-"neko"}
     if [ "${NEKO_DIR:0:1}" != "/" ]; then
         NEKO_DIR="$EXTERNAL_DIR/$NEKO_DIR"
     fi
@@ -402,7 +369,17 @@ function find_neko() {
     # Check if Neko is installed, if not install it.
     NEKO_LIB=$(find $NEKO_DIR -type d -name 'lib*' -maxdepth 1 \
         -exec test -f '{}'/libneko.a \; -print 2>/dev/null) || true
-    if [[ ! -d "$NEKO_LIB" || "$CLEAN_NEKO" == true ]]; then
+
+    if [[ $# -ge 1 ]]; then
+        if [[ -d "$NEKO_LIB" && ! -f "$NEKO_DIR/configure.ac" ]]; then
+            BUILD_NEKO="false"
+        elif [ "$1" == "--build" ]; then
+            BUILD_NEKO="true"
+        fi
+    fi
+
+    # Build neko if requested.
+    if [[ "$BUILD_NEKO" == true ]]; then
 
         # Clone Neko from the repository if it does not exist.
         if [[ ! -d "$NEKO_DIR" || $(ls -A $NEKO_DIR | wc -l) -eq 0 ]]; then
@@ -459,7 +436,7 @@ function find_neko() {
             fi
         elif [ "$DEVICE_TYPE" != "CPU" ]; then
             printf "Device type not recognized: $DEVICE_TYPE\n"
-            printf "\tValid options are: CUDA, HIP or NONE\n"
+            printf "\tValid options are: CPU, CUDA or HIP\n"
             printf "\tPlease submit an issue if you would like to see"
             printf " additional options.\n"
             exit 1
@@ -470,33 +447,42 @@ function find_neko() {
 
         [ -z "$CURRENT_DIR" ] && CURRENT_DIR=$(pwd)
         cd $NEKO_DIR
-        if [[ ! -f "configure" || "$CLEAN_NEKO" == true ]]; then
+        NEKO_REBUILD=false
+        if [[ ! -f "configure" || "$NEKO_CLEAN" == true ]]; then
             ./regen.sh
+            NEKO_REBUILD=true
         fi
-        if [[ ! -f Makefile || "$CLEAN_NEKO" == true ]]; then
-            ./configure --prefix="$(realpath ./)" $FEATURES \
-                FC=$FC MPIFC=$MPIFC FCFLAGS="$NEKO_FCFLAGS" \
-                CC=$CC MPICC=$MPICC MPICXX=$MPICXX CFLAGS="$NEKO_CFLAGS" \
-                HIPCC=$HIPCC HIP_HIPCC_FLAGS="$NEKO_HIPCC_FLAGS" \
-                CUDA_CFLAGS="$NEKO_CUDA_CFLAGS"
+        if [[ ! -f Makefile || "$NEKO_REBUILD" == true ]]; then
+
+            # Only apply the user-defined flags if they are set, otherwise use
+            # the default internally.
+            [ "${NEKO_FCFLAGS+set}" ] && export FCFLAGS="$NEKO_FCFLAGS"
+            [ "${NEKO_CFLAGS+set}" ] && export CFLAGS="$NEKO_CFLAGS"
+            [ "${NEKO_HIPCC_FLAGS+set}" ] && export HIP_HIPCC_FLAGS="$NEKO_HIPCC_FLAGS"
+            [ "${NEKO_CUDA_CFLAGS+set}" ] && export CUDA_CFLAGS="$NEKO_CUDA_CFLAGS"
+
+            ./configure --prefix="$(realpath ./)" $FEATURES
+            NEKO_REBUILD=true
         fi
 
         # Update compile dependencies if makedepf90 is installed
-        if command -v makedepf90 2>&1 1>/dev/null; then
-            size_pre=$(stat -c %s src/.depends)
-            cd src/ && make depend && cd ../
-            if [ "$size_pre" != "$(stat -c %s src/.depends)" ]; then
-                automake -a
-                rm -fr autom4te.cache
+        if [[ -n "$(which makedepf90 2>/dev/null)" && "$NEKO_REBUILD" == true ]]; then
+            cp src/.depends src/.depends.bak
+            cd $NEKO_DIR/src/ && make depend && cd $NEKO_DIR
+            if ! diff src/.depends src/.depends.bak > /dev/null; then
+                NEKO_REBUILD=true
             fi
+            rm -f src/.depends.bak
         fi
 
-        [ "$CLEAN_NEKO" == true ] && make clean
-        [ "$QUIET" == true ] && make -s -j || make -j
-        [ "$NEKO_TEST" == true ] && make check -j
-        make install
-
-        cd $CURRENT_DIR
+        if [ "$NEKO_REBUILD" == true ]; then
+            echo "Building and installing Neko, see logs for output"
+            rm -f build.log check.log install.log
+            [ "$NEKO_CLEAN" == true ] && make clean >> build.log
+            make -j $BUILD_JOBS >> build.log
+            [ "$NEKO_TEST" == true ] && make check -j $BUILD_JOBS >> check.log
+            make install >> install.log
+        fi
 
         # Revert the patches to keep the repository clean
         if [[ -n "${CRAYPE_VERSION:-}" || "${PE_ENV:-}" == "CRAY" || -d "/opt/cray" ]]; then
@@ -506,6 +492,7 @@ function find_neko() {
                 fi
             done
         fi
+        cd $CURRENT_DIR
     fi
 
     NEKO_LIB=$(find $NEKO_DIR -type d -name 'lib*' -maxdepth 1 \
@@ -561,7 +548,7 @@ function find_cubit() {
 # ============================================================================ #
 # Ensure ExodusII to Nek5000 is installed, if not install it.
 function find_exo2nek() {
-    find_nek5000 $NEK5000_DIR
+    find_nek5000
 
     # Check if exo2nek is available
     if command -v exo2nek 2>&1 1>/dev/null; then
@@ -587,8 +574,8 @@ function find_exo2nek() {
 # ============================================================================ #
 # Ensure Rea2Nbin is installed.
 function find_rea2nbin() {
-    find_json_fortran $JSON_FORTRAN_DIR
-    find_hdf5 $HDF5_DIR
+    find_json_fortran
+    find_hdf5
 
     # Check if rea2nbin is available
     if command -v rea2nbin 2>&1 1>/dev/null; then
@@ -644,10 +631,9 @@ function error() {
 
 function check_environment() {
     # Check the main directory and source the dependency versions file
-    export MAIN_DIR=${MAIN_DIR:-$(cd $(dirname $0)/.. && pwd)}
+    export MAIN_DIR=${MAIN_DIR:-$(realpath $(dirname $0)/../)}
     export EXTERNAL_DIR=${EXTERNAL_DIR:-$HOME/tmp/external}
 
     source $MAIN_DIR/config/dependency-versions.env
     mkdir -p $EXTERNAL_DIR
-
 }
