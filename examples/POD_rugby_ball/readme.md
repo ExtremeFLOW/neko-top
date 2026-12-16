@@ -122,7 +122,6 @@ iterations is kept as `pod_time_coeffs_001.csv`, and so on. All the files are
 described under [Files in the run directory](@ref pod_files), and the logs under
 [Which log to read](@ref pod_logs).
 
-Not measured: the run time of the full case. The case has no scalar. POD state
-recovery has not been exercised in its present form with a case that has a
-scalar, on a GPU backend, with Cray MPICH or on more than one node; see the
+Not measured: the run time of the full case. POD state recovery has not been
+exercised on a GPU backend, with Cray MPICH or on more than one node; see the
 note in [POD state recovery](@ref unsteady_pod).

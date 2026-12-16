@@ -105,7 +105,6 @@ No mode files and no reconstruction output are written. See
 [Files in the run directory](@ref pod_files) for the details.
 
 Not measured: the run time per iteration and of the whole case, on CPU or on
-LUMI-G. POD state recovery has not been exercised in its present form with a
-case that has a scalar (this case has one), on a GPU backend, with Cray MPICH or
-on more than one node; see the note in
+LUMI-G. POD state recovery has not been exercised on a GPU backend, with Cray
+MPICH or on more than one node; see the note in
 [POD state recovery](@ref unsteady_pod).

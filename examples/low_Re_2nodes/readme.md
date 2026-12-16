@@ -73,5 +73,5 @@ Python driver and the standard error of both programs), `pod_time_coeffs.csv`
 with 21 rows (by arithmetic), and `pod_singular_values.csv`.
 
 Not measured: the run time, local or on LUMI-G. POD state recovery has not been
-exercised in its present form with a case that has a scalar (this case has one),
-on a GPU backend, with Cray MPICH or on more than one node; see the note in [POD state recovery](@ref unsteady_pod).
+exercised on a GPU backend, with Cray MPICH or on more than one node; see the
+note in [POD state recovery](@ref unsteady_pod).
