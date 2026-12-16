@@ -32,7 +32,6 @@ type, are:
 
 | `type` in the case file | File in `sources/source_terms/` |
 |---|---|
-| `simple_brinkman` | `simple_brinkman_source_term.f90` |
 | `adjoint_viscous_dissipation` | `adjoint_viscous_dissipation_source_term.f90` |
 | `adjoint_brinkman_dissipation` | `adjoint_brinkman_dissipation_source_term.f90` |
 | `adjoint_mixing_scalar` | `adjoint_mixing_scalar_source_term.f90` |
