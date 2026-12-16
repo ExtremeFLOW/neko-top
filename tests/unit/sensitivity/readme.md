@@ -1004,7 +1004,14 @@ are read from the `local` block of the CSV file.
   error at the smallest perturbation is `+4.07e-5`, against `+5.25e-4` at
   `1e-3`: the sensitivity is about `2e-7`, so the smallest perturbation is
   near the floor of the finite differences. The tolerance is `1e-4`. The
-  reverse replay gives `-3.15e-1`.
+  reverse replay gives `-3.15e-1`. The pressure solver's
+  `absolute_tolerance` is `1e-15`, which the adjoint pressure solve reads
+  too. At `1e-12` the adjoint pressure stopped at a relative accuracy of
+  only `2.3e-6`, since the exact transpose carries the adjoint at a third of
+  the scale of the reverse replay, and the extrapolated error along `void`
+  stopped falling with the perturbation at `+1.15e-4`, above the tolerance;
+  at `1e-15` it is `6.6e-7`. At `1e-16` the solve stagnates near `1.9e-16`
+  and the run stops under `strict_convergence`.
 - `unsteady_brinkman_dissipation_window_after_run.case`, registered as
   `unsteady_brinkman_dissipation_window_after_run_rejected` — the window case
   with its objective window starting at `0.03`, after the run has ended at
