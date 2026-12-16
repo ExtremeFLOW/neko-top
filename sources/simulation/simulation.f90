@@ -462,14 +462,16 @@ contains
   !! run, built from the coefficients the state recovery records. With
   !! `"reverse"` the adjoint replays the forward steps in reverse with the
   !! coefficients of its own time-step history, which is exact at a fixed
-  !! time step only. The key covers the adjoint scalars as well, which the
-  !! adjoint couples to the fluid. The exact transpose does not support a
-  !! frozen adjoint fluid, which the reset of every run sets from
-  !! `case.adjoint_fluid.freeze_flow`.
+  !! time step only, so it is rejected with a variable time step: there its
+  !! error in the gradient does not converge as the time step is refined.
+  !! The key covers the adjoint scalars as well, which the adjoint couples to
+  !! the fluid. The exact transpose does not support a frozen adjoint fluid,
+  !! which the reset of every run sets from `case.adjoint_fluid.freeze_flow`.
   !! @param this The simulation object.
   subroutine simulation_init_time_transpose(this)
     class(simulation_t), intent(inout) :: this
     character(len=:), allocatable :: time_transpose
+    type(time_step_controller_t) :: dt_controller
     logical :: freeze
 
     call json_get_or_default(this%neko_case%params, &
@@ -480,6 +482,12 @@ contains
        this%exact_adjoint = .true.
     case ('reverse')
        this%exact_adjoint = .false.
+       call this%init_dt_controller(dt_controller)
+       if (dt_controller%is_variable_dt) then
+          call neko_error("case.adjoint_fluid.time_transpose ""reverse"" " // &
+               "requires a fixed time step, case.time.variable_timestep " // &
+               "false; use ""exact""")
+       end if
     case default
        call neko_error("case.adjoint_fluid.time_transpose must be " // &
             "'exact' or 'reverse', not '" // trim(time_transpose) // "'")

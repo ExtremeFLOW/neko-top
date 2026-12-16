@@ -386,6 +386,17 @@ fd_message_test(fd_unknown_injection_rejected volume
     "NEKO_TOP_FD_INJECT = \"sideways\" is not a known injection")
 
 # ============================================================================ #
+# The reverse time transpose is exact at a fixed time step only; with a
+# variable time step its error in the gradient does not converge as the step
+# is refined. The variable timestep case with time_transpose set to "reverse"
+# must therefore stop while the simulation is set up, before the forward run.
+fd_message_test(unsteady_variable_timestep_reverse_rejected
+    unsteady_variable_timestep ""
+    "case\\.adjoint_fluid\\.time_transpose \"reverse\" requires a fixed time step"
+    "\"adjoint_fluid\": {"
+    "\"adjoint_fluid\": {\n            \"time_transpose\": \"reverse\",")
+
+# ============================================================================ #
 # The strict_convergence key of the adjoint scalar. Each case caps the adjoint
 # scalar solver at one iteration, so none of its solves converge. The topology
 # optimisation driver, run for no optimiser iterations, solves the forward and

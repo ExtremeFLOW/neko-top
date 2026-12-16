@@ -7,11 +7,9 @@
         "output_boundary": true,
         "time": {
             "end_time": 0.04,
-            "variable_timestep": true,
-            "exact_output_time": true,
-            "target_cfl": 0.5,
-            "timestep": 1e-3,
-            "max_timestep": 4e-3
+            "variable_timestep": false,
+            "exact_output_time": false,
+            "timestep": 1e-3
         },
         "numerics": {
             "time_order": 3,

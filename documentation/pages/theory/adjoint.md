@@ -400,9 +400,11 @@ keeps every explicit term in the extrapolation. The coupling of
 applies \f$\chi\f$ to \f$\mathbf{u}_n\f$, and by \f$\Delta t_n\f$ at time
 order 2 and 3, where no single weight is exact and \f$\Delta t_n\f$ is the
 closer one. At a constant time step this is the exact discrete adjoint too,
-of the fluid. Under a variable time step it is consistent with the forward run
-but not its exact transpose, and the difference grows with how much the time
-step changes from one step to the next. Its adjoint scalar is advected with
+of the fluid. Under a variable time step it is not the exact transpose, and
+its error in the gradient does not converge as the time step is refined: a
+time-step controller that ramps the step by a fixed factor changes it more
+often on a finer grid. `"reverse"` is therefore rejected with a variable time
+step, and is for a fixed time step only. Its adjoint scalar is advected with
 the restored velocity \f$\mathbf{u}_m\f$ and couples to the adjoint fluid
 through the restored scalar \f$\phi_m\f$, each one state off, so with an
 adjoint scalar it is not exact even at a constant time step; the error is of

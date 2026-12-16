@@ -733,6 +733,22 @@ are read from the `local` block of the CSV file.
   them for their first time step. The test is registered on its own and
   passes only if the run stops with `case.time.variable_timestep needs
   case.time.timestep or case.time.max_timestep`.
+- The rejection of the reverse time transpose with a variable timestep,
+  registered as `unsteady_variable_timestep_reverse_rejected`: a copy of
+  `unsteady_variable_timestep.case` with `case.adjoint_fluid.time_transpose`
+  set to `"reverse"`, which the configuration writes to a directory of its
+  own in the build tree. The reverse replay is exact at a fixed step only;
+  under a variable step its error in the gradient does not converge as the
+  step is refined. On `unsteady_variable_timestep_window_reverse.case` with
+  the variable grid it had before it was made fixed, the error along `solid`
+  extrapolated to `5.50e-3` in magnitude; on the same case with the step
+  sizes halved, `1.38e-1`, and with the step changed at most every third
+  step, `7.43e-2` and, halved again, `5.10e-2`. The exact transpose stayed
+  below `2e-8` on all of them. The test passes only if the run stops before
+  the forward run with
+  `case.adjoint_fluid.time_transpose "reverse" requires a fixed time step`.
+  The errors of the reverse replay quoted for the variable-timestep
+  cases below were measured before this rejection.
 - The other three rejections of a variable timestep in an unsteady problem.
   None is in `test_list`, so a change that drops one still passes the suite;
   each passes only if the run stops with its error. They are checked by
@@ -828,12 +844,12 @@ are read from the `local` block of the CSV file.
   forward runs, and at time order 1 and a fixed step the two transposes
   compute the same terms and differ only in the order they are summed, which
   the probed sensitivity does not see. The case therefore guards the reverse
-  path, not the selection of it, which the variable-timestep cases below show
-  with the reverse transpose. With the reverse replay sampling the sensitivity
-  after the adjoint step instead of before, the error at the smallest
-  perturbation was `+3.62e-2`, and without the adjoint convection in the
-  reverse replay `-4.13e-3`; the moving-start case stayed at `-1.72e-5` with
-  both.
+  path, not the selection of it, which
+  `unsteady_variable_timestep_reverse_rejected` shows. With the reverse
+  replay sampling the sensitivity after the adjoint step instead of before,
+  the error at the smallest perturbation was `+3.62e-2`, and without the
+  adjoint convection in the reverse replay `-4.13e-3`; the moving-start case
+  stayed at `-1.72e-5` with both.
 - `brinkman_dissipation_objective_t`, unsteady with a variable timestep
   (`unsteady_variable_timestep.case`) — time order 3, starting at rest, with
   `exact_output_time`. The step ramps from `timestep` towards `max_timestep`
@@ -875,14 +891,17 @@ are read from the `local` block of the CSV file.
   at the smallest perturbation is `+3.56e-6`, which is first-order truncation
   (`+3.57e-5` at `1e-3`), and the tolerance is `1e-4`. With the gate taken one
   step late, at the time of the next forward state, the error was `+9.41e-3`.
-- `brinkman_dissipation_objective_t`, unsteady with a variable timestep, a time
-  window and the reverse time transpose
-  (`unsteady_variable_timestep_window_reverse.case`) — the windowed case with
-  `case.adjoint_fluid.time_transpose` set to `"reverse"`. The error at the
-  smallest perturbation is `+1.34e-3`, the bias of the replayed adjoint, and
-  the tolerance is `5e-3`, as for the reverse replay without a window. With
-  the forcing scaled but not gated the error was `-1.54e-1`; with the forcing
-  neither gated nor scaled, `+3.62e-2`.
+- `brinkman_dissipation_objective_t`, unsteady with a time window and the
+  reverse time transpose (`unsteady_variable_timestep_window_reverse.case`)
+  — the windowed case with `case.adjoint_fluid.time_transpose` set to
+  `"reverse"`, at a fixed step of `1e-3`, 40 steps at time order 3: the
+  reverse replay is rejected with a variable step (see
+  `unsteady_variable_timestep_reverse_rejected`). It guards the gating and
+  the scaling of the window's forcing on the reverse path. The tolerance is
+  `5e-3`, as it was on the variable grid the case had before. On that grid,
+  with the forcing scaled but not gated the error at the smallest
+  perturbation was `-1.54e-1`; with the forcing neither gated nor scaled,
+  `+3.62e-2`.
 - `brinkman_dissipation_objective_t`, unsteady with a variable timestep and a
   strong convection (`unsteady_variable_timestep_convection.case`) — the
   variable-timestep case with an inflow of `2.0`, `mu` of `5e-4` and `rho` of
