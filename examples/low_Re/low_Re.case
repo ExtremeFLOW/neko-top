@@ -17,8 +17,9 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 300.0,
+            "strict_convergence": true,
             "initial_condition": {
-                "type": "user",
+                "type": "user"
             },
             "velocity_solver": {
                 "type": "cg",
@@ -32,8 +33,7 @@
                 "type": "gmres",
                 "preconditioner": {
                     "type": "phmg",
-                    "pcoarsening_schedule": [3, 1],
-                    "coarse_grid":{"solver": "tamg"}
+                    "pcoarsening_schedule": [ 3, 1 ]
                 },
                 "absolute_tolerance": 1e-4,
                 "max_iterations": 50
@@ -53,8 +53,6 @@
                 }
             ],
             "output_control": "never"
-            //"output_control": "simulationtime",
-            //"output_value": 0.5
         },
         "scalar": {
             "enabled": true,
@@ -146,44 +144,42 @@
                 "name": "bars",
                 "geometry": "combine",
                 "operator": "OR",
-                "subsets":[
-            {
-                "name": "thin_cylinder1",
-                "geometry": "cylinder",
-                "start": [ 0.5, 0.0, 0.0 ],
-                "end": [ 1.0, 2.0, 2.0 ],
-                "radius": 0.2
-            },
-            {
-                "name": "thin_cylinder2",
-                "geometry": "cylinder",
-                "start": [ 2.0, 1.0, -1.0 ],
-                "end": [ 2.0, 1.25, 2.5 ],
-                "radius": 0.15
-            },
-            {
-                "name": "thick_cylinder",
-                "geometry": "cylinder",
-                "start": [ 2.5, 2.5, 0.5 ],
-                "end": [ 2.5, -0.5, 0.5 ],
-                "radius": 0.2
-            },
-                ],
-            },
+                "subsets": [
+                    {
+                        "name": "thin_cylinder1",
+                        "geometry": "cylinder",
+                        "start": [ 0.5, 0.0, 0.0 ],
+                        "end": [ 1.0, 2.0, 2.0 ],
+                        "radius": 0.2
+                    },
+                    {
+                        "name": "thin_cylinder2",
+                        "geometry": "cylinder",
+                        "start": [ 2.0, 1.0, -1.0 ],
+                        "end": [ 2.0, 1.25, 2.5 ],
+                        "radius": 0.15
+                    },
+                    {
+                        "name": "thick_cylinder",
+                        "geometry": "cylinder",
+                        "start": [ 2.5, 2.5, 0.5 ],
+                        "end": [ 2.5, -0.5, 0.5 ],
+                        "radius": 0.2
+                    }
+                ]
+            }
         ]
     },
     "unsteady": true,
     "state_recovery": {
         "type": "pod",
-        "enabled": true,
-        "n_memory": 100,
         "batch_size": 10,
-        "n_modes": 32,
+        "n_modes": 21,
         "i_stream": 250,
         "dtype": "double",
         "output_reconstruction": false,
         "output_format": "vtkhdf",
-        "write_modes": true
+        "write_modes": false
     },
     "optimization": {
         "design": {
@@ -227,19 +223,16 @@
                 "xmax": 1.0
             },
             "checkpoint": {
-                "interval": 1,
-                // To see the transient behavior I was copying and pasting
-                // the neko executable, mesh and case file into a new folder
-                // and restarting from a desired iteration.
-                // "file": "checkpoints/optimizer_checkpoint_00001.h5"
+                "interval": 1
             }
         },
         "objectives": [
             {
                 "type": "scalar_mixing",
                 "mask_name": "objective_domain",
+                "phi_ref": 0.5,
                 "start_time": 10.0,
-                "weight": 120.0,
+                "weight": 120.0
             },
             {
                 "type": "viscous_dissipation",
@@ -249,7 +242,7 @@
             {
                 "type": "brinkman_dissipation",
                 "start_time": 10.0,
-                "weight": 15.0,
+                "weight": 15.0
             }
         ]
     }
