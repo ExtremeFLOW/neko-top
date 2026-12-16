@@ -81,7 +81,7 @@ module state_recover
      !! `t_hist`.
      real(kind=dp), allocatable :: t_sample(:)
      !> Whether the times of the samples are counted in steps from the
-     !! start time, see `time_after_steps`.
+     !! start time, see `time_after_steps`. A reset clears it.
      logical :: count_time = .false.
      !> Time steps that produced the recorded states, \f$ \Delta t_1 \f$ to
      !! \f$ \Delta t_N \f$.
@@ -289,8 +289,9 @@ contains
     nullify(this%neko_case)
   end subroutine state_recover_free_base
 
-  !> Clear the recorded time grid for a new run. The capacity, the
-  !! prescribed grid and whether the times are counted are kept.
+  !> Clear the recorded time grid for a new run. The capacity and the
+  !! prescribed grid are kept. The times are no longer counted in steps,
+  !! so a run that counts them sets `set_count_time` after the reset.
   !! @param[inout] this State recovery instance.
   subroutine state_recover_reset_base(this)
     class(state_recover_t), intent(inout) :: this
@@ -300,6 +301,7 @@ contains
     this%dtlag0 = 0.0_dp
     this%tlag0 = 0.0_dp
     this%initial_time_recorded = .false.
+    this%count_time = .false.
   end subroutine state_recover_reset_base
 
   !> Record the time of the state with the current index, the number of
