@@ -45,12 +45,13 @@
 !! for initializing it. The allocatable `recover` argument is replaced if it
 !! is already allocated.
 module state_recover
-  use num_types, only: dp, rp
+  use num_types, only: dp, rp, i8
   use case, only: case_t
   use json_file_module, only: json_file
   use time_state, only: time_state_t
   use time_scheme_controller, only: time_scheme_controller_t
   use utils, only: neko_error
+  use logger, only: neko_log, LOG_SIZE
   implicit none
   private
 
@@ -315,7 +316,9 @@ contains
   !! replaces the second entry by the first step when the time scheme starts
   !! from order zero. The time the state is sampled at is that of the time
   !! state, or with `count_time` the time counted in steps from that of
-  !! state 0, with the time step of the step.
+  !! state 0, with the time step of the step. Counting assumes a fixed time
+  !! step, so with `count_time` every step must take the first one, bit for
+  !! bit, or the run stops.
   !! @param[inout] this State recovery instance.
   !! @param[in] time The time state of the run.
   !! @param[in] ext_bdf The time scheme of the fluid of the run.
@@ -323,6 +326,7 @@ contains
     class(state_recover_t), intent(inout) :: this
     type(time_state_t), intent(in) :: time
     type(time_scheme_controller_t), intent(in) :: ext_bdf
+    character(len=LOG_SIZE) :: log_buf
     integer :: n
 
     n = this%n_timesteps
@@ -349,6 +353,16 @@ contains
        this%tlag0(1:9) = time%tlag(2:10)
     end if
     if (this%count_time) then
+       if (transfer(time%dt, 0_i8) .ne. transfer(this%dt_hist(1), 0_i8)) then
+          write(log_buf, '(A,I0,A,ES24.17)') 'Time step ', n, ': dt = ', &
+               time%dt
+          call neko_log%message(log_buf)
+          write(log_buf, '(A,ES24.17)') 'Time step 1: dt = ', &
+               this%dt_hist(1)
+          call neko_log%message(log_buf)
+          call neko_error("The state recovery counts the times in " // &
+               "steps, which takes a fixed time step")
+       end if
        this%t_sample(n) = time_after_steps(this%t_sample(0), time%dt, n)
     else
        this%t_sample(n) = time%t
