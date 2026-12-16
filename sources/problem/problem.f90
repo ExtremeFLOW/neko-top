@@ -956,9 +956,10 @@ contains
   !! @param simulation The simulation.
   !! @param fluid_adj The adjoint fluid.
   subroutine exact_adjoint_fluid(simulation, fluid_adj)
-    class(simulation_t), intent(in) :: simulation
+    class(simulation_t), intent(inout) :: simulation
     type(adjoint_fluid_pnpn_t), pointer, intent(out) :: fluid_adj
     character(len=256) :: msg
+    character(len=:), allocatable :: hint
     real(kind=rp) :: terminal
     integer :: i, ndiff, nadv, max_ndiff, max_nadv
 
@@ -981,9 +982,9 @@ contains
          field_glsc2(fluid_adj%w_adj, fluid_adj%w_adj) + &
          field_glsc2(fluid_adj%p_adj, fluid_adj%p_adj)
     if (terminal .gt. 0.0_rp) then
+       call reverse_hint(simulation, hint)
        call neko_error("The exact time transpose of the unsteady adjoint " // &
-            "needs a zero case.adjoint_fluid.initial_condition, or set " // &
-            "case.adjoint_fluid.time_transpose to ""reverse""")
+            "needs a zero case.adjoint_fluid.initial_condition" // hint)
     end if
 
     if (allocated(simulation%adjoint_case%adjoint_scalars)) then
@@ -996,10 +997,10 @@ contains
             end if
             if (field_glsc2(fields(i)%s_adj, fields(i)%s_adj) .gt. &
                  0.0_rp) then
+               call reverse_hint(simulation, hint)
                call neko_error("The exact time transpose of the unsteady " // &
                     "adjoint needs a zero case.adjoint_scalar." // &
-                    "initial_condition, or set case.adjoint_fluid." // &
-                    "time_transpose to ""reverse""")
+                    "initial_condition" // hint)
             end if
          end do
        end associate
@@ -1020,6 +1021,24 @@ contains
        end if
     end do
   end subroutine exact_adjoint_fluid
+
+  !> The end of an error message of the exact time transpose that points to
+  !! the reverse replay, which a case may select at a fixed time step only.
+  !! @param simulation The simulation, whose case file is read.
+  !! @param hint The end of the message, empty with a variable time step.
+  subroutine reverse_hint(simulation, hint)
+    class(simulation_t), intent(inout) :: simulation
+    character(len=:), allocatable, intent(out) :: hint
+    logical :: variable_dt
+
+    call json_get_or_default(simulation%neko_case%params, &
+         'case.time.variable_timestep', variable_dt, .false.)
+    if (variable_dt) then
+       hint = ''
+    else
+       hint = ', or set case.adjoint_fluid.time_transpose to "reverse"'
+    end if
+  end subroutine reverse_hint
 
   !> Make the next steps of the adjoint scalars the exact transpose of a
   !! forward step.

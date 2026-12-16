@@ -794,9 +794,13 @@ are read from the `local` block of the CSV file.
     after the forward run with `The exact time transpose of the unsteady
     adjoint needs a zero case.adjoint_scalar.initial_condition, or set
     case.adjoint_fluid.time_transpose to "reverse"`.
+  - On a copy of `unsteady_variable_timestep.case`, with the nonzero
+    `case.adjoint_fluid.initial_condition` above, the message ends at
+    `initial_condition`: with a variable time step `"reverse"` is
+    rejected, so it is not offered.
 
-  With `"reverse"`, the last two run to the end and fail the
-  finite-difference check instead.
+  With `"reverse"`, the two fixed-step cases with a nonzero initial
+  condition run to the end and fail the finite-difference check instead.
 - The guard against the `steady` simulation component in an unsteady problem
   (`unsteady_steady_component.case`). The component drives a steady problem
   to convergence and freezes the fluid there, so `simulation_t%init` rejects
