@@ -98,7 +98,7 @@ target_link_libraries(neko-top PUBLIC
     PkgConfig::json-fortran
     $<$<BOOL:${HAVE_HDF5}>:HDF5::HDF5>
     MPI::MPI_Fortran
-    OpenMP::OpenMP_Fortran
+    $<$<BOOL:${HAVE_OPENMP}>:OpenMP::OpenMP_Fortran>
     $<$<BOOL:${BLAS_FOUND}>:BLAS::BLAS>
     $<$<BOOL:${LAPACK_FOUND}>:LAPACK::LAPACK>
     $<$<BOOL:${CUDAToolkit_FOUND}>:CUDA::cusolver>

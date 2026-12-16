@@ -30,8 +30,8 @@ Neko library and the Neko-TOP library. The system dependencies are:
 3. Make and Git
 4. A C compiler
 5. A C++ compiler
-6. An MPI library with the Fortran 2008 module (`mpi_f08`), and an OpenMP
-   capable Fortran compiler
+6. An MPI library with the Fortran 2008 module (`mpi_f08`), and, for a build
+   with OpenMP (`--openmp`), an OpenMP capable Fortran compiler
 7. A BLAS/LAPACK library
 8. Autotools (`aclocal`, `autoconf` and `automake`, used to build Neko)
 9. PKG-Config
@@ -90,6 +90,7 @@ cd neko-top
 | `--clean-neko`        | Also clean, reconfigure and rebuild Neko (implies `--clean`).                 |
 | `-q`, `--quiet`       | Suppress output.                                                              |
 | `-d`, `--device TYPE` | Device backend to build for: `CPU` (default), `CUDA` or `HIP`.                |
+| `--openmp`            | Configure Neko with OpenMP (`--enable-openmp`). Off by default.               |
 | `-j`, `--jobs N`      | Number of parallel build jobs.                                                |
 | `-e`, `--examples`    | Build the examples.                                                           |
 | `--docs`              | Build the documentation.                                                      |
@@ -130,6 +131,16 @@ relative to the `external` folder of Neko-TOP.
 `NEKO_DIR` is a Neko source tree, that is it contains `configure.ac`, `setup.sh`
 builds and installs Neko in place, configuring it first if it has no `Makefile`
 (or with `--clean-neko`); see below for already configured trees.
+
+OpenMP is opt-in and is enabled in Neko: `--openmp` adds `--enable-openmp` to
+Neko's `configure`. Neko-TOP has no switch of its own. It uses OpenMP if, and
+only if, the Neko it finds was built with it, which CMake reads from the OpenMP
+flag in the `Cflags` of `neko.pc` and reports as `OpenMP (through Neko)` when
+configuring. As for the device type, `./setup.sh --openmp` stops if an existing
+Neko installation was built without OpenMP; add `--clean-neko` to reconfigure
+and rebuild it. Without `--openmp` an existing Neko is used as it is, with or
+without OpenMP. `run.sh`, `tests/test.sh` and `ctest` use one thread per rank
+unless `OMP_NUM_THREADS` is set.
 
 When Neko-TOP is configured with CMake directly rather than through `setup.sh`,
 an installation found under `NEKO_DIR` or `JSON_FORTRAN_DIR`, including their
