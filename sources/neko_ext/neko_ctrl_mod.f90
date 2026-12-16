@@ -32,7 +32,7 @@
 !
 !> @brief Control stream helpers for POD in-situ coordination.
 module neko_ctrl_mod
-  use, intrinsic :: iso_fortran_env, only: int32, real64
+  use num_types, only: i4, dp
   use comm, only: neko_comm
   use utils, only: neko_error
   use mpi_f08, only: MPI_Bcast, MPI_Comm_rank, MPI_Comm_size, &
@@ -43,13 +43,13 @@ module neko_ctrl_mod
 
   ! Control protocol:
   ! - mode describes the coarse solver stage, while phase describes the
-  !   synchronization point inside that stage.
-  ! - MODE_IDLE + PHASE_INIT is a one-off startup tick used to prove that the
+  !   synchronisation point inside that stage.
+  ! - MODE_IDLE + PHASE_INIT is a one-off start-up tick used to prove that the
   !   control channel is alive. The Python driver may ignore it.
   ! - MODE_FORWARD + PHASE_FWD_RUNNING means Neko is in the forward solve and
   !   is currently streaming snapshots to Python.
   ! - MODE_FORWARD + PHASE_FWD_DONE means the forward window is complete. Neko
-  !   is now blocked at the forward-to-adjoint boundary while Python finalizes
+  !   is now blocked at the forward-to-adjoint boundary while Python finalises
   !   the POD basis, writes outputs, and prepares the adjoint data.
   ! - MODE_ADJOINT + PHASE_ADJ_RUNNING is Python's reply that POD modes and
   !   time coefficients are ready, so Neko may enter adjoint
@@ -60,16 +60,18 @@ module neko_ctrl_mod
   ! - MODE_STOP is a terminal shutdown message. The current implementation
   !   pairs it with PHASE_ADJ_DONE as a placeholder phase, but the phase is not
   !   semantically important once MODE_STOP is seen.
-  integer(int32), public, parameter :: MODE_IDLE = 0_int32
-  integer(int32), public, parameter :: MODE_FORWARD = 1_int32
-  integer(int32), public, parameter :: MODE_ADJOINT = 2_int32
-  integer(int32), public, parameter :: MODE_STOP = 9_int32
+  ! The integers travel as MPI_INTEGER4 and the time as MPI_REAL8, so the
+  ! kinds below are i4 and dp whatever the working precision is.
+  integer(i4), public, parameter :: MODE_IDLE = 0_i4
+  integer(i4), public, parameter :: MODE_FORWARD = 1_i4
+  integer(i4), public, parameter :: MODE_ADJOINT = 2_i4
+  integer(i4), public, parameter :: MODE_STOP = 9_i4
 
-  integer(int32), public, parameter :: PHASE_INIT = 0_int32
-  integer(int32), public, parameter :: PHASE_FWD_RUNNING = 10_int32
-  integer(int32), public, parameter :: PHASE_FWD_DONE = 11_int32
-  integer(int32), public, parameter :: PHASE_ADJ_RUNNING = 20_int32
-  integer(int32), public, parameter :: PHASE_ADJ_DONE = 21_int32
+  integer(i4), public, parameter :: PHASE_INIT = 0_i4
+  integer(i4), public, parameter :: PHASE_FWD_RUNNING = 10_i4
+  integer(i4), public, parameter :: PHASE_FWD_DONE = 11_i4
+  integer(i4), public, parameter :: PHASE_ADJ_RUNNING = 20_i4
+  integer(i4), public, parameter :: PHASE_ADJ_DONE = 21_i4
 
   integer, parameter :: CTRL_TAG_STATE_INT = 4101
   integer, parameter :: CTRL_TAG_STATE_REAL = 4102
@@ -77,19 +79,30 @@ module neko_ctrl_mod
 
   !> Lightweight control channel for coordinating POD streaming phases.
   type, public :: ctrl_stream_t
+     !> Whether the channel has been initialised.
      logical :: inited = .false.
+     !> Whether to print rank-tagged debug messages.
      logical :: debug = .false.
+     !> World rank of the root of the Python peer.
      integer :: peer_root = -1
    contains
+     !> Initialise the channel.
      procedure, pass(this) :: init => ctrl_stream_init
+     !> Release the channel.
      procedure, pass(this) :: free => ctrl_stream_free
+     !> Send the current state to the peer.
      procedure, pass(this) :: send => ctrl_stream_send
+     !> Receive a command from the peer.
      procedure, pass(this) :: receive => ctrl_stream_receive
   end type ctrl_stream_t
 
 contains
 
-  !> Debug print for control stream (rank-tagged).
+  !> Debug print for the control stream, tagged with the rank.
+  !! @details Written by every rank, not through the logger, which prints on
+  !! the root only.
+  !! @param this Control stream.
+  !! @param msg Message to print.
   subroutine ctrl_dbg_print(this, msg)
     class(ctrl_stream_t), intent(in) :: this
     character(len=*), intent(in) :: msg
@@ -101,9 +114,11 @@ contains
     write(*, '(A,I0,A,I0,A,A)') '[neko_ctrl r:', r, '/', s, '] ', trim(msg)
   end subroutine ctrl_dbg_print
 
-  !> Convert mode enum to human-readable name.
+  !> Convert a mode to a human-readable name.
+  !! @param m Mode.
+  !! @return Name of the mode.
   function mode_name(m) result(nm)
-    integer(int32), intent(in) :: m
+    integer(i4), intent(in) :: m
     character(len=16) :: nm
 
     select case (m)
@@ -120,9 +135,11 @@ contains
     end select
   end function mode_name
 
-  !> Convert phase enum to human-readable name.
+  !> Convert a phase to a human-readable name.
+  !! @param p Phase.
+  !! @return Name of the phase.
   function phase_name(p) result(nm)
-    integer(int32), intent(in) :: p
+    integer(i4), intent(in) :: p
     character(len=16) :: nm
 
     select case (p)
@@ -141,7 +158,8 @@ contains
     end select
   end function phase_name
 
-  !> Read the peer root rank from the environment.
+  !> Read the world rank of the peer root from `NEKO_CTRL_PEER_ROOT`.
+  !! @param this Control stream.
   subroutine ctrl_stream_init_peer_root(this)
     class(ctrl_stream_t), intent(inout) :: this
     character(len=32) :: env_val
@@ -149,17 +167,18 @@ contains
     integer :: ios
 
     call get_environment_variable("NEKO_CTRL_PEER_ROOT", env_val, env_len)
-    if (env_len <= 0) then
+    if (env_len .le. 0) then
        call neko_error('NEKO_CTRL_PEER_ROOT must be set for POD MPI control.')
     end if
 
     read(env_val(1:env_len), *, iostat = ios) this%peer_root
-    if (ios /= 0 .or. this%peer_root < 0) then
+    if (ios .ne. 0 .or. this%peer_root .lt. 0) then
        call neko_error('Invalid NEKO_CTRL_PEER_ROOT for POD MPI control.')
     end if
   end subroutine ctrl_stream_init_peer_root
 
-  !> Initialize the MPI control stream.
+  !> Initialise the MPI control stream. A second call does nothing.
+  !! @param this Control stream.
   subroutine ctrl_stream_init(this)
     class(ctrl_stream_t), intent(inout) :: this
 
@@ -169,22 +188,32 @@ contains
     this%inited = .true.
   end subroutine ctrl_stream_init
 
-  !> Finalize the MPI control stream.
+  !> Release the MPI control stream and reset it to its defaults.
+  !! @details Safe before `init` and when called twice.
+  !! @param this Control stream.
   subroutine ctrl_stream_free(this)
     class(ctrl_stream_t), intent(inout) :: this
 
-    if (.not. this%inited) return
-    call ctrl_dbg_print(this, 'ctrl_finalize: MPI control done')
+    if (this%inited) then
+       call ctrl_dbg_print(this, 'ctrl_finalise: MPI control done')
+    end if
     this%inited = .false.
+    this%debug = .false.
     this%peer_root = -1
   end subroutine ctrl_stream_free
 
-  !> Send current mode/phase/step/time over the control stream.
+  !> Send the current mode, phase, step and time over the control stream.
+  !! @details Only the root of `neko_comm` sends; the other ranks return.
+  !! @param this Control stream.
+  !! @param mode Mode to send.
+  !! @param phase Phase to send.
+  !! @param step Time step to send.
+  !! @param time Time to send.
   subroutine ctrl_stream_send(this, mode, phase, step, time)
     class(ctrl_stream_t), intent(inout) :: this
-    integer(int32), intent(in) :: mode, phase, step
-    real(real64), intent(in) :: time
-    integer(int32) :: state_i(3)
+    integer(i4), intent(in) :: mode, phase, step
+    real(dp), intent(in) :: time
+    integer(i4) :: state_i(3)
     character(len=128) :: msg
     integer :: ierr
     integer :: rank
@@ -192,15 +221,15 @@ contains
     if (.not. this%inited) return
 
     call MPI_Comm_rank(neko_comm, rank, ierr)
-    if (rank /= 0) return
+    if (rank .ne. 0) return
 
-    state_i(1) = int(mode, int32)
-    state_i(2) = int(phase, int32)
-    state_i(3) = int(step, int32)
+    state_i(1) = mode
+    state_i(2) = phase
+    state_i(3) = step
 
     write(msg, '(A,A,A,A,A,I0,A,ES12.4)') 'ctrl_send: mode:', &
          trim(mode_name(mode)), ' phase:', trim(phase_name(phase)), &
-         ' step:', int(step), ' t:', real(time, real64)
+         ' step:', step, ' t:', time
     call ctrl_dbg_print(this, msg)
     ! MPI_COMM_WORLD intentionally crosses from the Neko group to Python.
     call MPI_Send(state_i, size(state_i), MPI_INTEGER4, this%peer_root, &
@@ -209,13 +238,16 @@ contains
          CTRL_TAG_STATE_REAL, MPI_COMM_WORLD, ierr)
   end subroutine ctrl_stream_send
 
-  !> Receive a control command and broadcast it to all ranks.
+  !> Receive a control command on the root and broadcast it to all ranks.
+  !! @param this Control stream.
+  !! @param mode_cmd Received mode; on entry only used in debug output.
+  !! @param phase_cmd Received phase; on entry only used in debug output.
   subroutine ctrl_stream_receive(this, mode_cmd, phase_cmd)
     class(ctrl_stream_t), intent(inout) :: this
-    integer(int32), intent(inout) :: mode_cmd, phase_cmd
+    integer(i4), intent(inout) :: mode_cmd, phase_cmd
     integer :: ierr, rank
-    integer(int32) :: mode_i, phase_i
-    integer(int32) :: cmd_i(2)
+    integer(i4) :: mode_i, phase_i
+    integer(i4) :: cmd_i(2)
     character(len=128) :: msg
 
     if (.not. this%inited) return
@@ -226,7 +258,7 @@ contains
          trim(mode_name(mode_cmd)), ' phase:', trim(phase_name(phase_cmd))
     call ctrl_dbg_print(this, msg)
 
-    if (rank == 0) then
+    if (rank .eq. 0) then
        call ctrl_dbg_print(this, 'ctrl_receive: rank0 waiting on MPI cmd')
        ! Only the Neko root receives from Python; the reply is broadcast below.
        call MPI_Recv(cmd_i, size(cmd_i), MPI_INTEGER4, this%peer_root, &
@@ -236,8 +268,8 @@ contains
     else
        call ctrl_dbg_print(this, &
             'ctrl_receive: non-root waiting for Bcast from rank0')
-       mode_i = 0_int32
-       phase_i = 0_int32
+       mode_i = 0_i4
+       phase_i = 0_i4
     end if
 
     call ctrl_dbg_print(this, 'ctrl_receive: MPI_Bcast(mode)')
