@@ -18,10 +18,11 @@
 
 # Time specifications (dd-hh:mm:ss). The example's case file does not set the
 # optimiser's "max_runtime"; if you set it, keep this at least as long. The
-# optimiser stops before that limit and writes its runtime checkpoint, and
-# scripts/functions.sh requeues the job, which resumes the optimisation from
-# that checkpoint. A requeued POD job has not been run. POD state recovery
-# rejects only case.restart_file, a restart of the forward run.
+# optimiser stops before that limit and writes the checkpoint of its last
+# iteration, and scripts/functions.sh requeues the job, which resumes the
+# optimisation from that checkpoint. A requeued POD job has not been run.
+# POD state recovery rejects only case.restart_file, a restart of the forward
+# run.
 #SBATCH --time=00-15:10:00
 
 # Notification options
