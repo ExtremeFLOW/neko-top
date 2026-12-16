@@ -79,6 +79,31 @@ example:
 If a previous run failed, existing log files are archived under `run_XX`
 subfolders and a fresh run state is prepared.
 
+### Logs {#examples-logs}
+
+A Neko-TOP run writes two logs, each with its own environment variables:
+
+| Log                | Content                                                                                        | Variables                                                  |
+|--------------------|------------------------------------------------------------------------------------------------|------------------------------------------------------------|
+| Neko log           | The flow and adjoint solves and the simulation components                                      | `NEKO_LOG_FILE`, `NEKO_LOG_LEVEL`, `NEKO_LOG_TAB_SIZE`     |
+| Neko-TOP log       | The optimizer, problem, objectives and constraints, design, mappings, MMA and checkpoints      | `NEKO_TOP_LOG_FILE`, `NEKO_TOP_LOG_LEVEL`, `NEKO_TOP_LOG_TAB_SIZE` |
+
+`run.sh` (`run()` in `scripts/functions.sh`) writes them to `neko.log` and
+`neko-top.log` in the directory of the case. Variables exported before the
+call to `run.sh` override these defaults, for example
+`NEKO_TOP_LOG_FILE=my-top.log ./run.sh EXAMPLE_NAME`. When a log file name is
+not set at all, e.g. when a driver is started by hand, the corresponding log
+is written to the standard output. Neko's own log behaves in the same way.
+
+The Neko-TOP log starts with the Neko-TOP banner and its version, followed by
+the build information: the git commit (with `-dirty` appended if there were
+uncommitted changes to tracked files at configure time), the build type, the
+compiler and its flags, and the device backend. Next come the version and
+build information of the Neko it was built against, and the job information
+(start time, number of MPI ranks, CPU and backend).
+
+The `status.sh` script reads both logs, using the same variables to find them.
+
 For local Neko-TOP examples, the script also builds the `Examples` target from
 the project build tree (`build/`, if it exists; run `./setup.sh` first) before
 running, with as many parallel jobs as the build
