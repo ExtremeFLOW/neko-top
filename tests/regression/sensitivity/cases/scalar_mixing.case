@@ -415,51 +415,54 @@
     },
     "optimization": {
         "fd_test_strict": true,
-        // MEASURED, then set at ~2x the measured bias, per readme.md's
-        // "Tolerances of the four unit cases" convention. The red half of
-        // red-then-green is on record: this same sweep, at the provisional
-        // 1.0e-6 that used to sit here, returned
-        //
-        //   p_hat 1.0143   C_hat +1.932e-3   branch FIT (estimate)
-        //   3-term cross-check bias +1.926e-3   tol_min 5.018e-5
-        //   BRACKETED, 4 truncation points, 1 sign crossing
-        //   status TOLERANCE_UNREACHABLE, exit 1
-        //
-        // and the Richardson bias agreeing with the independent 3-term
-        // cross-check to 0.3% is what makes C_hat trustworthy here.
-        //
-        // 4.0e-3 is 2.07x C_hat and 80x tol_min: reachable, and still
-        // tight enough to enforce something. The measured bias is 0.19%
-        // relative; a sign error, a missing chain-rule term or a dropped
-        // adjoint forcing shows up as a relative error of order 1, i.e.
-        // ~250x this tolerance. Do NOT read 4.0e-3 as "this gradient is
-        // accurate to 0.4%" -- read it as "this gradient carries a
-        // measured 0.19% bias that nobody has explained yet". The two
-        // dissipation siblings sit at 4.5e-3 and 5.0e-3 over biases of
-        // 2.2e-3 and 2.6e-3, the same order as this one, which is itself
-        // evidence the residue is shared across the suite rather than
-        // specific to scalar_mixing.
-        //
-        // The single sign crossing inside the sweep is exactly why
-        // fd_test_strict is on: the historical assertion reads the error
-        // at the SMALLEST perturbation, which here is +1.563e-3, and would
-        // have certified a number that is not the bias.
+        // fd_test_tolerance. The committed reference and the run that
+        // regenerated it (dp CPU, 2 ranks, 2026-12-10) show the `local` errors
+        // -1.164e-2, -3.808e-3, -1.135e-3 and -3.778e-4 at the steps 3e-1,
+        // 1e-1, 3e-2 and 1e-2: one sign, falling in proportion to the step.
+        // The strict criterion certified `local` on its FIT branch: order
+        // 1.0143 over all four points, estimated bias -7.776e-6 (three-term
+        // cross-check -1.416e-5), smallest reachable tolerance 5.06e-5, no
+        // sign crossing, no round-off upturn in the sweep. The tolerance
+        // below is 514 times that estimated bias and 79 times the smallest
+        // reachable tolerance. It dates from an earlier sweep, whose bias
+        // was +1.932e-3 with one sign crossing; it has not been re-derived
+        // and is left as it was. Do NOT read 4.0e-3 as "this gradient is
+        // accurate to 0.4%": it bounds the bias the check can certify, and
+        // is far above what this sweep measures. A sign error, a missing
+        // chain-rule term or a dropped adjoint forcing gives a relative
+        // error of order 1, about 250 times this tolerance.
         "fd_test_tolerance": 4.0e-3,
-        // Minimal viable sweep for the strict criterion at this case's
-        // cost: 4 points is the floor for the order check ("needs at
-        // least 4 sweep points"), spanning 0.3 down to 0.01 (geometric,
-        // ratio ~3). MEASURED ADEQUATE, not assumed: it lands on the FIT
-        // branch with a single order run covering all four points at
-        // p_hat = 1.0143 -- inside the default 1.0 +- 0.10 band -- and
-        // the harness reports the round-off upturn as BRACKETED, so the
-        // sweep spans truncation and floor rather than sitting on one
-        // side of the minimum. This case therefore behaves like the
-        // FIT-branch siblings (viscous/brinkman_dissipation) and not like
-        // the old unit-tier attempt, which never converged with eps.
-        // Adding points would cost a full forward solve (~260 s) each and
-        // buy this verdict nothing.
+        // Minimal sweep for the strict criterion at this case's cost: four
+        // points is the floor for the order check ("needs at least 4 sweep
+        // points"), spanning 0.3 down to 0.01 (geometric, ratio ~3). It
+        // lands on the FIT branch with a single order run over all four
+        // points, p_hat = 1.0143, inside the default 1.0 +- 0.10 band; the
+        // harness reports no round-off upturn in it (not bracketed, reported
+        // only). A further point costs one more forward solve.
         "fd_test_perturbations": [
             3.0e-1, 1.0e-1, 3.0e-2, 1.0e-2
+        ],
+        // fd_test_directions: `gradient` and `local` only, for cost. One
+        // run of the whole test (dp CPU, 2 ranks, 2026-12-10, one run) took
+        // 3572 s, 50 % of the 7200 s TIMEOUT, for 4 + 4 + 3 = 11
+        // solves. All four directions (4 + 3 x 4 + 3 = 19 solves) were not
+        // run; the estimate made before this measurement, 4970 s for the 11
+        // solves, was 39 % above what the run took, so it is no basis for a
+        // figure for 19. Without `void` and `solid` the check does not see
+        // an error orthogonal to the sensitivity or one confined to the
+        // exterior.
+        "fd_test_directions": ["gradient", "local"],
+        // fd_test_global_perturbations, the steps of `gradient`: the strict
+        // criterion needs at least four points. These are the four-point
+        // geometric ladder (ratio 10^(2/3) = 4.64) between the end points
+        // of the default three-step ladder, 1e-2 and 1e-4. Those end points
+        // were the best or equal-best of the ladders tried on all eleven
+        // cases of the curvature study, where the error along every
+        // direction followed C_T h + C_2 h^2 with |C_2| <= 0.28 from 1e-1
+        // down past 1e-4; keeping them keeps the sweep inside that measured
+        // range, and the one added point costs one forward solve.
+        "fd_test_global_perturbations": [
+            1.0e-2, 2.1544346900318843e-3, 4.6415888336127773e-4, 1.0e-4
         ],
         "domain": {
             "type": "point_zone",

@@ -60,6 +60,7 @@ module simulation_m
        simulation_restart
   use state_recover, only: state_recover_t, state_recover_factory
   use runtime_stats, only: neko_rt_stats
+  use comm, only: is_mpmd
   use utils, only: neko_error
   implicit none
   private
@@ -152,6 +153,11 @@ contains
     character(len=:), allocatable :: output_directory, precision_s, file_format
     integer :: precision
     logical :: unsteady, subdivide, variable_dt, found
+
+    if (is_mpmd()) then
+       call neko_error("Neko-TOP optimisation and sensitivity problems " // &
+            "do not support MPMD runs")
+    end if
 
     ! initialize the primal Neko objects
     call this%neko_case%init(parameters)

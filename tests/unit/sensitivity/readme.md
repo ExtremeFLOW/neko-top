@@ -1,28 +1,167 @@
-# Finite difference Sensitivity Test
+# Finite difference Sensitivity Test {#fd_sensitivity_test}
 
 This test verifies the sensitivity analysis of a design variable using finite
-difference methods. It checks that the computed sensitivities match the
-expected values within a specified tolerance.
-
-The check stops with an error, rather than passing, when it cannot tell a
-correct sensitivity from a missing one:
-
-- when the computed sensitivity is identically zero. The probed design
-  variable is then simply the first one, which need not lie inside the
-  design domain;
-- when the functional does not change, beyond round-off, under the largest
-  perturbation of the sweep, so that the perturbation never reached it.
-
-In either case every finite difference is zero. Compared with a sensitivity
-that is zero too, or nearly so, that gives an error of zero or nearly so, and
-the test would pass without having tested anything. There is no opt-out: the
-driver probes the design variable with the largest sensitivity, and a
-functional that does not depend on it leaves a finite difference nothing to
-check. Both checks are made in `tests/shared/sensitivity.f90`, so the
-regression suite makes them too.
+difference methods. It compares the computed (adjoint) sensitivity of one
+functional with one-sided finite differences of that functional along four
+directions of the design, and asserts that the errors are within a tolerance
+the case sets.
 
 The test is tagged as a `unit` test, which means it is mandatory for the
 build to pass our CI/CD pipeline.
+
+## The directions {#fd_sensitivity_test_directions}
+
+The check perturbs the design `x` along a direction `d` and compares the
+difference quotient `q(h) = (F(x + h d) - F0) / h` with the pairing
+`D = sum_j s_j d_j` of the sensitivity `s` with that direction. Four
+directions are built (`tests/shared/fd_directions.f90`), each of the form
+`d = sigma * omega / max(omega)`: `omega` is non-negative, and `sigma` is `+1`
+where the design, averaged over the copies of a node, is at most 0.5 and `-1`
+elsewhere. A step of at most 0.5 along `d` therefore keeps the design in
+`[0, 1]`.
+
+| id | name       | `omega`                                                  |
+| -- | ---------- | -------------------------------------------------------- |
+| 1  | `void`     | a smooth weight, where `sigma = +1`, zero elsewhere      |
+| 2  | `solid`    | the same weight, where `sigma = -1`, zero elsewhere      |
+| 3  | `gradient` | the dominant half of `sigma G`, `G` the assembled `s`    |
+| 4  | `local`    | one on every copy of one design node, zero elsewhere     |
+
+- `void` and `solid` do not use the sensitivity. They move one side of the
+  whole design by a smooth, positive weight, so an error that is orthogonal
+  to the sensitivity, such as a wrong weighting of shared nodes, shows in
+  them where it would not in `gradient` or `local`. Their weight is
+  `w = (4 + cos 2 pi (xi - 0.15) + cos 2 pi (eta - 0.35)
+  + cos 2 pi (zeta - 0.60)) / 7`, with `xi`, `eta`, `zeta` the coordinates
+  normalised to the bounding box of the design. They are not masked: where
+  a case masks the design, the `void` direction also moves nodes outside the
+  mask, so a sensitivity that is wrongly non-zero there is seen by `void`
+  alone (the `exterior` injection below is built to test that).
+- `gradient` is the part of `sigma G` of one sign, the sign `c_g` chosen so
+  that the sum of `a^2 / copies` over the terms of that sign is the larger of
+  the two, so every term of its pairing has the same sign. It carries the
+  largest coherent signal, and sees a wrong scale or sign of the whole
+  sensitivity.
+- `local` is the one node the historical single-point check probed: the copy
+  with the largest `|s_j|` (first index on a rank; between ranks whose
+  local maxima agree to within `abscmp` of the global one, the highest
+  rank), and every copy of the node it belongs to, so that the direction is
+  single-valued. The run prints the node's global index, rank, local index,
+  coordinates, design value and sensitivity. Its rows carry the signed
+  step, difference quotient and error that the historical check gave, so
+  `local` is the former check.
+
+A direction with an empty support (no void part, say) is an error that
+names the direction; list the directions the case can run in
+`optimization.fd_test_directions` (below). A direction that would leave
+`[0, 1]` at a step of 0.5 is an error too.
+
+### Pairing, normaliser, kappa and K_dir {#fd_sensitivity_test_pairing}
+
+Before the first perturbed solve the run prints, for each direction:
+
+```
+ FD direction void     D = ...  S = ...
+ FD direction void     N = ...  kappa = ...  K_dir = ...
+ FD direction void     active nodes = ...  disagreeing design copies at ...
+```
+
+- `D = sum_j s_j d_j` over every local copy on every rank. `d` is
+  single-valued and `s` holds one partial derivative per copy, so this is
+  the assembled gradient paired with `d`.
+- `S = sum_j |s_j| |d_j|`, and `kappa = |D| / S`: 1 when every term of the
+  pairing has one sign, smaller the more the terms cancel.
+- `N`, the normaliser of the error, which is the `scale` column of the CSV
+  file: `S` for `gradient`; the larger of `S` and the largest `|s_j|` for
+  `void` and `solid`, so that a pairing that cancels needs no guard; and for
+  `local` the historical `max(|D|, NEKO_EPS)`. For `local` `S` and `|D|` agree
+  when the copies of the node have sensitivities of one sign, and `S` would
+  otherwise shrink the error, which is why `local` keeps `|D|`.
+- `K_dir` is printed as `|F0| / N`.
+- The number of nodes the direction moves, and the number of nodes whose
+  design copies disagree.
+
+The inner product is the plain Euclidean one on the nodal design
+coefficients, for the pairing and the direction alike. See "Why B is not applied
+twice" below.
+
+The error of a step is `(q(h) - D) / N`. Every direction carries a reporting
+sign, the sign of `sum_j d_j` (+1 when that is zero); a step `h > 0` along `d`
+is reported as the signed step `t h` along `t d`, and `D` as `t D`. For `local`
+this is the sign of the node's `sigma`, which is the sign the historical check
+gave its step.
+
+### Steps {#fd_sensitivity_test_steps}
+
+There are two ladders of steps, positive magnitudes of at most 0.5 (the
+direction carries the sign), sorted into descending order:
+
+- `optimization.fd_test_perturbations`, the ladder of `local`. Default
+  `[1e-1, 1e-2, 1e-3, 1e-4]`, the historical sweep. With the strict criterion
+  on, the default is nine points, geometric with ratio `sqrt(10)`, from 1e-1 to
+  1e-5.
+- `optimization.fd_test_global_perturbations`, the ladder of `void`, `solid` and
+  `gradient`. Default `[1e-2, 1e-3, 1e-4]`: a step along `void` or `solid`
+  moves the whole of one side of the design, so the ladder starts a decade
+  below that of `local`.
+
+Both can be overridden from the environment, which takes precedence over the
+case file, with a comma- or space-separated list:
+`NEKO_TOP_FD_PERTURBATIONS="1e-1,5e-2,1e-2"` and
+`NEKO_TOP_FD_GLOBAL_PERTURBATIONS`. A ladder that the check cannot use is
+refused before the first solve: fewer than two steps, a step that is not
+positive or is above 0.5, two neighbouring steps closer than a ratio of 1.3
+(too close to extrapolate between), and, with the strict criterion, a ladder
+shorter than four steps.
+
+## What is asserted {#fd_sensitivity_test_assertions}
+
+Every row and verdict is written before any assertion is raised. The check
+stops with an error, rather than passing, when it cannot tell a correct
+sensitivity from a missing one:
+
+- when the computed sensitivity is identically zero
+  (`fd_require_sensitivity`);
+- when, along any direction, the functional does not change, beyond
+  round-off, under the largest step, so that the perturbation never reached
+  it (`fd_require_response`);
+- when the functional is not finite after a step.
+
+In each case every finite difference is zero, and compared with a sensitivity
+that is zero too, or nearly so, that gives an error of zero or nearly so: the
+test would pass without having tested anything. There is no opt-out. These
+guards are made in `tests/shared/sensitivity.f90`, so the regression suite
+makes them too.
+
+For each direction, the error is written for every step together with its
+two-point and three-point Richardson extrapolations to zero step (the
+two-point value removes the term of the error that is linear in the step,
+the three-point value the quadratic one as well). Then:
+
+- **Without `fd_test_strict`.** The two-point extrapolated error and, when
+  the ladder has at least three steps, the three-point one, both at the
+  smallest step, must be within the tolerance, in absolute value. The
+  extrapolation removes the truncation of the one-sided difference, so what
+  is asserted is the bias of the gradient rather than the step it was
+  measured at.
+  - For `void`, `solid` and `gradient` the tolerance is
+    `optimization.fd_test_tolerance`.
+  - For `local` it is `optimization.fd_test_local_tolerance` when the case
+    sets it, otherwise `fd_test_tolerance`. As well as the extrapolated
+    errors, `local` asserts the **first-order** error at its smallest step
+    against the same bound. That is the former single-point check, kept
+    until the bounds are re-derived for the extrapolated errors.
+- **With `fd_test_strict`.** The strict criterion (below) judges the
+  first-order sweep of each direction, each against its own tolerance (the
+  same two as above).
+
+A failing direction prints `FD check FAILED on direction <name>` with the
+reason, and the run ends with an error once every direction has been judged.
+
+`fd_test_tolerance` is required in every unit case (the unit driver stops
+with `optimization.fd_test_tolerance is missing` otherwise); the regression
+driver defaults it to 1e-3. It must be positive, as must
+`fd_test_local_tolerance` when it is given.
 
 ## Test Overview
 
@@ -30,9 +169,12 @@ The test is done through a few common files:
 
 - `prepare.sh`: Script designed to construct a mesh for us to work on.
 - `sensitivity.f90`: The shared finite-difference sensitivity checker module
-  (MPI-safe reduction handling + the tolerance assertion). This same file is
-  also used by `tests/regression/sensitivity/` — it is the single source of
-  truth for both, see that directory's `CMakeLists.txt`.
+  (the settings, the sweeps, the CSV files and the assertions), with
+  `fd_directions.f90` (the directions and their pairings) and
+  `fd_criterion.f90` (the strict criterion and the extrapolations). These
+  files in `tests/shared/` are also used by `tests/regression/sensitivity/`;
+  they are the single source of truth for both, see that directory's
+  `CMakeLists.txt`.
 - `problem_tester.f90`: The generic driver. It checks whichever functionals
   the case names under `fd_test_targets` — the weighted objective total,
   individual constraints, or any mixture — and falls back to the historical
@@ -42,21 +184,20 @@ The test is done through a few common files:
   objective/constraint type. `volume.case` and `volume_filtered.case` run
   the strict criterion (`"fd_test_strict": true`), so their
   `fd_test_tolerance` means "the largest acceptable extrapolated eps->0
-  bias", not "the relative error at the smallest perturbation" — the two
+  bias", not "the error at the smallest perturbation" — the two
   are different quantities and a value derived for one must never be
   carried over to the other. Their tolerances are derived from the measured
   bias, see "Tolerances of the strict unit cases" below.
   `viscous_dissipation.case` and `brinkman_dissipation.case` use the
-  historical assertion. In a case without the strict criterion, the
-  `fd_test_tolerance` key under
-  `optimization` (optional, JSON) overrides the default tolerance on the
-  error at the smallest perturbation — linear/state-independent functionals
-  (e.g. the volume constraint) can use a tight round-off tolerance;
-  PDE-coupled objectives need a looser one
-  matched to the bias their discretisation and unconverged steady state
-  leave, and to their noise floor. Determine it empirically per case, not
-  by guessing, from the FD check's error column `e`,
-  `(FD - adjoint) / |adjoint|` at the probed dof:
+  assertion without the strict criterion. In a case without the strict
+  criterion, `fd_test_tolerance` under `optimization` (required, JSON) bounds
+  the errors above. Linear/state-independent functionals (e.g. the volume
+  constraint) can use a tight round-off tolerance; PDE-coupled objectives
+  need a looser one matched to the bias their discretisation and unconverged
+  steady state leave, and to their noise floor. Determine it empirically per
+  case, not by guessing, from the FD check's error column `e`,
+  `(q - D) / N` at the `local` node (for `local`, `N = |D|`, so this is
+  `(FD - adjoint) / |adjoint|`):
 
   1. The model is `e = C + A m^p` with `m = |eps|` (the perturbation
      magnitude; the harness may use negative perturbations). For two
@@ -82,69 +223,68 @@ The test is done through a few common files:
      the median of `|e - fit| m` over the six smallest points (every
      point, if the sweep has fewer), `fit` being the same model
      refitted to those points.
-  4. Read these from the last `perturbation,F,dFdx,error` block of
-     `FD_check_<case>.csv` (the file is appended per run); the
-     regression suite (`tests/regression/sensitivity`) applies the
-     same rule to its own `FD_check_<case>.csv` or its committed
-     `reference_data/ref_FD_check_<case>.csv`.
+  4. Read these from the `local` rows (direction 4) of the last run in
+     `FD_check_<case>.csv`, which is appended to, not truncated: delete it
+     before a run whose output you intend to read. The regression suite
+     (`tests/regression/sensitivity`) applies the same rule to its own
+     `FD_check_<case>.csv` or its committed
+     `reference_data/ref_FD_check_<case>.csv`. The rule was derived for
+     the first-order error of `local`; the same tolerance also bounds the
+     extrapolated errors of `local`.
 
   Re-derive the tolerance whenever the case's mesh resolution, rank
   count, Neko version, linear-solver tolerance, steady-state tolerance,
   polynomial order or perturbation sweep changes.
 - `CMakeLists.txt`: Defines the build process and, via the `test_list`
-  variable, registers one CTest per case file. Each runs on one rank;
-  `viscous_dissipation_variable_dt` also runs on two ranks
-  (`viscous_dissipation_variable_dt_np2_sensitivity`; one on a device
-  backend), so that the probe selection is exercised under MPI.
+  variable, registers one CTest per case file. Each runs on one rank.
 
-## Configuring the sweep
+## Configuring the check {#fd_sensitivity_test_configuring}
 
-The historical assertion is made on the error at the **smallest**
-perturbation of the sweep: for a one-sided forward difference the error at
-large perturbations is dominated by truncation and must not be asserted
-against. It is still the default for a case that does not ask for the strict
-criterion: `viscous_dissipation` and `brinkman_dissipation` use it, while
-`volume` and `volume_filtered` set `fd_test_strict`, described below.
+All keys are under `optimization` in the case file and optional unless said
+otherwise.
 
-Separately, and for information only, the harness *reports* the minimum
-`|error|` over the sweep and whether that minimum is interior to it
-(`BRACKETED`). A minimum sitting at either end is reported as
-`NOT BRACKETED`: at the smallest perturbation tried it means the round-off
-upturn was never reached (extend the sweep to smaller perturbations), and at
-the largest it means the error was still falling as the perturbation grew
-(extend the sweep to larger perturbations). Either way the number is only a
-bound on the floor, and the run says so explicitly rather than reporting an
-end point as if it were the floor. **Nothing is asserted on it** — which
-point of a sweep a gating assertion should use is an open question, not one
-this change answers.
+- `fd_test_tolerance`: required in a unit case. The bound of the errors, see
+  above.
+- `fd_test_local_tolerance`: the bound of `local`, if it is to differ from
+  `fd_test_tolerance`.
+- `fd_test_perturbations`: the steps of `local`, an array of positive numbers.
+- `fd_test_global_perturbations`: the steps of `void`, `solid` and
+  `gradient`.
+- `fd_test_directions`: which directions run, an array of names.
+- `fd_test_targets`: what is checked, see "Choosing what to check".
+- `fd_test_strict` and its three calibration keys: see "The strict
+  criterion".
+- `fd_test_continuation_iteration`: unit driver only, advances the
+  continuation scheduler to this iteration before differentiating.
 
-The regression driver (`tests/regression/sensitivity/problem_tester.f90`)
-takes three optional keys under `optimization`, alongside
-`fd_test_tolerance`:
+`fd_test_directions` takes any non-empty subset of `void`, `solid`,
+`gradient` and `local`, each at most once, in any order (the directions
+always run in the order of the table above). The default is all four. A
+case lists a subset when a direction has no support in it, or when
+the solves of all four are too expensive: the regression cases
+`passive_scalar` and `scalar_mixing` list `["gradient", "local"]` for that
+reason, see "Cost" below.
 
-- `fd_test_perturbations`: a JSON array of strictly positive perturbation
-  magnitudes, any length and any order. Defaults to
-  `[1e-1, 1e-2, 1e-3, 1e-4]`, exactly the sweep used before it was
-  configurable. Bracketing a floor generally needs a much wider sweep than
-  that, e.g. 1e-1 down to 1e-7 at two points per decade.
-- `fd_test_central_difference`: `true` to use a central difference, whose
-  truncation error is O(eps^2) rather than O(eps), so it reaches the floor at
-  a far larger perturbation and separates floor from truncation much more
-  cleanly. Costs two forward solves per perturbation instead of one, and
-  needs the design variable to sit strictly inside its bounds. Defaults to
-  `false`, the one-sided forward difference.
-- `fd_test_mode`: `dof` (the default) to probe a single design degree of
-  freedom, or `directional` for the Taylor test described below. See
-  "Which direction the sweep differentiates along".
+The environment overrides, which take precedence over the case file, are
+`NEKO_TOP_FD_PERTURBATIONS` and `NEKO_TOP_FD_GLOBAL_PERTURBATIONS` (above),
+and the test-only `NEKO_TOP_FD_INJECT` (below). The keys `fd_test_mode` and
+`fd_test_central_difference`, and the variables `NEKO_TOP_FD_MODE`,
+`NEKO_TOP_FD_PROBE_INDEX` and `NEKO_TOP_FD_CENTRAL`, belonged to the
+single-point check this check replaced. They are refused with an error saying
+so, rather than ignored, because ignoring one would run a different check
+from the one asked for.
 
-All three can also be set from the environment, which overrides the case file
-and lets one sweep be driven across several cases without editing any of them:
-`NEKO_TOP_FD_PERTURBATIONS="1e-1,5e-2,1e-2"`, `NEKO_TOP_FD_CENTRAL=1`
-(strictly `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off` — anything else is
-an error, never a silent false) and `NEKO_TOP_FD_MODE=directional`. The unit
-driver is always in `dof` mode, and keeps its own fixed eight-point sweep
-unless the strict criterion below is switched on, in which case it reads the
-sweep the same way the regression driver does.
+### Cost {#fd_sensitivity_test_cost}
+
+Per target the run takes the forward and adjoint solves at the baseline
+design, one forward solve per step of each direction, and one zero-step solve
+that restores the baseline. With the default ladders and all four directions
+that is 3 + 4 + 3 x 3 = 16 solves; with `gradient` and `local` only,
+3 + 4 + 3 = 10.
+
+The restore solve doubles as a reproducibility check: the run prints the
+re-evaluated functional minus the stored baseline, and nothing is asserted on
+it.
 
 ## Choosing what to check (`fd_test_targets`)
 
@@ -194,19 +334,27 @@ FD_check_<case>__constraint_1.csv
 Both files are **appended** to, not truncated, so delete them before a run
 whose output you intend to compare.
 
+
 ## The strict criterion (`fd_test_strict`)
 
-The assertion on the smallest perturbation is a **false green whenever the
-signed error crosses zero inside the sweep**. The
+The assertion of the first-order error at the smallest perturbation, which
+is what the single-point check made, is a **false green whenever the signed
+error crosses zero inside the sweep**. The
 `unsteady_brinkman_dissipation` sweep is the worked example: its four
 measured rows read `2.3e-6` at the smallest perturbation, while the bias of
 that gradient is `1.46e-5` — the sweep happened to sample near the
 crossing. The error at one point of a sweep is not the bias.
 
-`"fd_test_strict": true` under `optimization` swaps that assertion for one
-that separates the bias from truncation first. It is **off by default**, so
-no existing case changes verdict. Two certificates are computed, and the
-sweep passes if either certifies that `|C| <= fd_test_tolerance`:
+`"fd_test_strict": true` under `optimization` replaces the assertions
+of "What is asserted" (the extrapolated errors are still written to the CSV
+file, but not asserted) by a verdict on the first-order sweep of each
+direction, which separates the bias from truncation first. It is **off by
+default**. A degenerate `local` pairing (`|D|` at most `1e-10` of the largest
+`|s_j|`, or `NEKO_EPS`) is the exception: its first-order error is asserted
+against the tolerance whatever the criterion says, because an absolute bound
+would otherwise let an all-zero analytic sensitivity pass whenever the
+functional's response is below the tolerance. Two certificates are computed,
+and the sweep passes if either certifies that `|C| <= fd_test_tolerance`:
 
 - **BOUNDED** — a window of at least three consecutive points whose signed
   errors span at most `fd_test_plateau_fraction * tolerance`. Truncation is
@@ -220,6 +368,12 @@ sweep passes if either certifies that `|C| <= fd_test_tolerance`:
   Richardson extrapolation and cross-checked against a three-term fit (a
   disagreement warns, it does not fail).
 
+The criterion's refusals of a sweep it cannot read are tested by the
+`fd_criterion_reject_*` group (`tests/unit/fd_criterion/`), which runs the
+criterion on a bad sweep in each of four scenarios, `duplicate_magnitude`,
+`nan`, `mixed_sign` and `order_tolerance`, and passes only if the run fails
+(`WILL_FAIL`).
+
 Anything else is `INCONCLUSIVE`, which is a **loud failure saying the sweep is
 inadequate** — deliberately a different statement from the gradient being
 wrong, because conflating the two is how a bad sweep gets read as a bad
@@ -228,20 +382,21 @@ the smallest tolerance the functional's own reproducibility permits,
 `sqrt(40*N*|A|)`, and a tolerance below it cannot be decided by any sweep of
 any depth. Measured: `unsteady_brinkman_dissipation` 9.9e-6,
 `brinkman_dissipation` 1.1e-4, `viscous_dissipation` 1.4e-4, `volume`
-4.2e-9, `volume_filtered` 1.8e-7 — note that the unit driver's default
-`fd_test_tolerance` of 1e-5 is unreachable for any case with a real
-truncation slope, which is why every case here sets its own. Measured on
-the two dissipation cases: 1e-5 gives `status = TOLERANCE_UNREACHABLE` and
-exit 1, saying explicitly that this is not evidence of a wrong gradient.
-**Never fall back on that default.**
+4.2e-9, `volume_filtered` 1.8e-7 (measured with the single-point check, that
+is, on `local`) — a tolerance of 1e-5 is unreachable for any case with a real
+truncation slope, which is why every case here sets its own and the unit
+driver has no default. Measured on the two dissipation cases: 1e-5 gives
+`status = TOLERANCE_UNREACHABLE` and exit 1, saying explicitly that this is
+not evidence of a wrong gradient.
 
 ### Tolerances of the strict unit cases
 
-Each tolerance below was derived from the case's own measured bias, not
-carried over from the pre-strict assertion. The margin is deliberately
-small: the bias is resolved to only ~10-20%, so a verdict within +-20% of
-the tolerance is a coin flip, and a tolerance far looser than the bias is
-the failure mode this whole criterion exists to remove.
+Each tolerance below was derived from the case's own measured bias, on the
+`local` direction, not carried over from the pre-strict assertion. The global
+directions of the two cases are judged against the same `fd_test_tolerance`. The
+margin is deliberately small: the bias is resolved to only ~10-20%, so a verdict
+within +-20% of the tolerance is a coin flip, and a tolerance far looser than
+the bias is the failure mode this whole criterion exists to remove.
 
 | case | branch | `C_hat` | `tol_min` | tol. | margin |
 | --- | --- | --- | --- | --- | --- |
@@ -275,8 +430,8 @@ reason and never used to exclude points.
 
 Three further optional keys, all under `optimization`:
 
-- `fd_test_order`: the truncation order to expect. Defaults to `1.0`, or
-  `2.0` when `fd_test_central_difference` is on.
+- `fd_test_order`: the truncation order to expect. Defaults to `1.0`, the
+  order of the one-sided difference.
 - `fd_test_order_tolerance`: half-width of the accepted band around that
   order. Defaults to `0.10`. Tightening it from 0.25 to 0.10 trims the
   largest-perturbation points, where the functional is strongly nonlinear,
@@ -286,112 +441,43 @@ Three further optional keys, all under `optimization`:
 - `fd_test_plateau_fraction`: how flat, as a fraction of the tolerance, a
   window must be to bound the bias. Defaults to `0.25`.
 
-With the criterion on, the sweep defaults to nine geometric points from 1e-1
-to 1e-5 (ratio `sqrt(10)`) instead of the historical four. An explicit
-`fd_test_perturbations` still wins. The order estimate is a statement about
-successive *ratios*, so a geometric sweep is what it is calibrated on; a
-non-geometric one (the unit tier's `[5e-1, 1e-1, 5e-2, ...]` alternates 5, 2,
-5, 2) is still handled correctly, because the order is recovered by bisection
-on `R(p) = (m0^p - m1^p)/(m1^p - m2^p)` rather than read off a single ratio.
+With the criterion on, the `local` sweep defaults to nine geometric points
+from 1e-1 to 1e-5 (ratio `sqrt(10)`) instead of the historical four. An
+explicit `fd_test_perturbations` still wins. The order estimate is a
+statement about successive *ratios*, so a geometric sweep is what it is
+calibrated on; a non-geometric one (the unit tier's `[5e-1, 1e-1, 5e-2, ...]`
+alternates 5, 2, 5, 2) is still handled correctly, because the order is
+recovered by bisection on `R(p) = (m0^p - m1^p)/(m1^p - m2^p)` rather than
+read off a single ratio. The default of the *global* ladder stays at three
+steps, which is shorter than the criterion needs: a strict case lists
+`fd_test_global_perturbations` itself, at least four steps, or it is refused
+before the first solve.
 
-Both strict cases here therefore **pin the historical eight-point sweep
-explicitly** in `fd_test_perturbations` rather than inheriting the strict
-nine-point default. It certifies every one of them as it stands, and keeping
-it means the `FD_check_<case>.csv` rows stay byte-identical to the pre-strict
-ones, so switching the criterion on changed no measurement — only the
-verdict drawn from it. Change a sweep only if its case actually fails to
-certify.
+Both strict cases here therefore list the historical eight-point sweep
+explicitly, in both ladders, rather than inheriting the nine-point default.
+It certifies every one of them as it stands. Change a sweep only if its case
+actually fails to certify.
 
-Each strict run appends one row to **`FD_verdict_<case>.csv`**:
-`p_hat, C_hat, branch, status, bracketed, min_abs_error, min_perturbation,
-n_truncation_points, n_sign_crossings, C_hat_kind, tol_min`. `C_hat_kind`
+Each strict run appends one row per direction to
+**`FD_verdict_<case>.csv`**: `direction, p_hat, C_hat, branch, status,
+bracketed, min_abs_error, min_perturbation, n_truncation_points,
+n_sign_crossings, C_hat_kind, tol_min`, with the direction identifier of the
+table above in the first column. `C_hat_kind`
 distinguishes a FIT *estimate* from a BOUNDED *bound* — they are different
 claims and must not be read as the same number. `FD_check_<case>.csv` is
-untouched by all of this, schema and contents both.
+written whether or not the criterion is on, with the same columns.
 
 The criterion refuses a sweep it cannot read rather than analysing it
 anyway: one carrying a NaN, one mixing step signs, or one **repeating a
-perturbation magnitude**. The last is the likely one in practice, because
-the step is clamped against the design bounds and several requested points
-can collapse onto the same bound-limited value; the error message names the
-repeated magnitude. A repeat is one measurement recorded twice, and because
-a plateau is priced by the *spread* of its errors, duplicates would lengthen
-a window at zero spread and certify a bound from a single point.
+perturbation magnitude**. A repeat is one measurement recorded twice, and
+because a plateau is priced by the *spread* of its errors, duplicates would
+lengthen a window at zero spread and certify a bound from a single point.
 
-## A guard that applies whether or not the criterion is on
-
-- **Degenerate sensitivities.** An analytic sensitivity below `1e-10` of the
-  largest in the field is reported as degenerate, together with the
-  **absolute** difference at the smallest perturbation.
-  `max(|b|, NEKO_EPS)` only rules out an exact zero, so for such a
-  sensitivity the logged quotient is not a relative error. The assertion is
-  still the historical one on that quotient, with or without the strict
-  criterion: an absolute bound would let an all-zero analytic sensitivity
-  pass whenever the functional's response is below the tolerance.
-
-## Which direction the sweep differentiates along
-
-### `dof` mode, and why the probed index is now always printed
-
-The default sweep perturbs one design degree of freedom — the one with the
-largest |sensitivity|, `maxloc(abs(sensitivities%x))` on a single rank. Under
-MPI, `fd_argmax_probe_index` nominates it on the one rank holding it (the
-highest such rank on a tie) and every other rank passes `-1`: were each rank
-to nominate its own maximum, `fd_report_probe` would reject the probe. That
-argmax **moves** whenever the sensitivity field moves, so two runs of the same
-case can silently differentiate with respect to two *different* design
-variables, which makes every cross-run comparison unsound. Measured on this
-suite: at one timestep on one problem the relative error spanned 0.42% to 23%
-purely by which dof the lottery selected.
-
-Every run therefore now prints the dof it actually probed, in every mode:
-
-```
- FD probe: mode = dof -- global design index 1276 (rank 1, local index 340)
- FD probe: design value    1.000000, location [   0.410654   0.589346
-   0.160654]
- FD probe: reproduce this exact dof in another run by setting
- NEKO_TOP_FD_PROBE_INDEX to the number above.
-```
-
-(the last two records are each printed as a single line; they are wrapped
-above only to fit the page.)
-
-`NEKO_TOP_FD_PROBE_INDEX=<n>` pins the probe to that exact dof instead of the
-argmax, which is what makes two runs comparable. The index is a 1-based index
-into the globally concatenated design vector (the owning rank's offset plus its
-local index), and is reproducible for a given mesh **and rank count** — the
-scope in which two runs compare anyway. Run the same number on a different
-number of ranks and it names a different dof; check the coordinates printed
-beside it rather than assuming. It is ignored (with a warning) in
-`directional` mode, which probes no single dof.
-
-### `directional` mode: the Taylor test
-
-`NEKO_TOP_FD_MODE=directional` (or `"fd_test_mode": "directional"`) perturbs
-the **whole** design along the normalised sensitivity direction `s = g/||g||`
-and compares the finite difference against the projected analytic value
-`<g, s>`. That validates the entire gradient field in one sweep instead of one
-lottery-selected component of it, and it raises the finite-difference signal by
-roughly `||g||/|g_i|`, which buys back round-off headroom the single-dof probe
-does not have. The single-dof probe is the one-hot special case of the same
-code path (`fd_run_sweep`/`evaluate_perturbed` take a direction vector), so the
-two cannot drift apart.
-
-The step is clamped so that `x ± eps*s` stays in `[0,1]` at every design
-coordinate, and a clamp is reported (`FD sweep: requested step … clamped to
-…`) rather than silently substituted; a clamp below 1/1000 of the requested
-perturbation is an error, since that sweep point is no longer the one that was
-asked for. A design sitting **on** a bound has no room at all, so
-`directional` mode needs a case whose design is initialised strictly inside
-its bounds; the 0/1 indicator designs every case here currently uses will
-error out instead.
-
-### The inner product, and why it is not weighted by B again
+## Why B is not applied twice {#fd_sensitivity_test_ip}
 
 **The design-space inner product used is the plain Euclidean one on the
-assembled nodal design coefficients, for both the normalisation and the
-projection.** This is the crux of the test: an inconsistency here silently
+assembled nodal design coefficients, for the pairing and the
+direction.** This is the crux of the test: an inconsistency here silently
 invalidates it.
 
 The reasoning: both drivers call
@@ -400,11 +486,11 @@ field to this harness, and that routine post-multiplies the adjoint's L2 Riesz
 representative by the mass matrix (`col2(vec, coef%B)`, see
 `sources/design/design_types/design_brinkman.f90`, added in commit `f870a46`
 "Directional derivative vs gradient (#383)"). So what arrives here is already
-`g = B g_L2`: the vector of partial derivatives with respect to the *nodal
+`s = B g_L2`: the vector of partial derivatives with respect to the *nodal
 coefficients*, not a function on the domain. Those coefficients are exactly
 what the finite difference perturbs, so
 
-    <g, s>_2 = s^T B g_L2 = ∫ g_L2 s dΩ
+    <s, d>_2 = d^T B g_L2 = ∫ g_L2 d dΩ
 
 — the Euclidean pairing on coefficients **is** the B-weighted L2 pairing of
 the underlying functions, expressed in the variables being perturbed. Applying
@@ -416,28 +502,125 @@ change of inner product for the optimiser and is not part of this test.)
 
 Two further details make it exact rather than approximately right:
 
-- the direction is built from the **assembled** gradient
-  (`gs_h%op(..., GS_OP_ADD)`), so it is single-valued on shared dofs. A
+- every direction is built from assembled, single-valued fields
+  (`fd_assemble`, a gather-scatter sum over the copies of each node). A
   multi-valued direction would not be a perturbation of any real design
   variable;
-- the projection pairs the *unassembled* per-copy sensitivities with that
+- the pairing sums the *unassembled* per-copy sensitivities against that
   single-valued direction. Since
-  `Σ_j g_j s_j = Σ_I s_I Σ_{j ∈ copies(I)} g_j`,
+  `Σ_j s_j d_j = Σ_I d_I Σ_{j ∈ copies(I)} s_j`,
   this is the assembled Euclidean inner product without ever dividing by a
-  multiplicity — and for a one-hot direction it reduces exactly to the
-  assembled derivative at the single dof, which is what `dof` mode has always
-  compared against. The norm, by contrast, *does* weight by the inverse
-  multiplicity, so each design variable is counted once rather than once per
-  element touching it.
+  multiplicity. For `local` it reduces to the assembled derivative at the
+  one node, which is what the single-point check compared against.
 
-The normalisation is itself a free scaling — any non-zero multiple of `g`
-would do. What is load-bearing is that `<g,s>` uses exactly the same `s` that
-is added to the design, which it does by construction: `s` is built once and
-used for both. The run reports `||g||_2` and `<g,s>` side by side, and with a
-consistent inner product they are the same number, so an inconsistency shows
-up in the log rather than staying silent.
+A direction is scaled to a largest entry of 1, which is free: any non-zero
+multiple would do. What is load-bearing is that `D` uses exactly the `d` that
+is added to the design, which it does by construction: `d` is built once and
+used for both.
 
-Currently, we have added tests for the following components:
+## The CSV files {#fd_sensitivity_test_csv}
+
+A run writes `FD_check_<case>.csv` in its working directory (the names with
+several targets are under "Choosing what to check"). The file has one header
+line and then one block of rows per direction, in the order `void`, `solid`,
+`gradient`, `local`, one row per step, the steps descending in magnitude. The
+file is **appended** to by a second run, with no second header, so delete it
+before a run whose output you intend to read or compare. The ten columns are:
+
+| column | content |
+| --- | --- |
+| `direction` | identifier: 1 `void`, 2 `solid`, 3 `gradient`, 4 `local` |
+| `perturbation` | the signed step `t h` (see the reporting sign above) |
+| `F0` | the functional at the baseline design |
+| `F` | the functional at the perturbed design |
+| `pairing` | `t D`, the sensitivity paired with the direction |
+| `scale` | the normaliser `N` of the direction |
+| `dFdx` | the difference quotient `(F - F0) / (t h)` |
+| `error` | `(dFdx - pairing) / scale`, the first-order error |
+| `error_extrapolated` | the two-point extrapolation of `error` to zero step |
+| `error_extrapolated3` | the three-point extrapolation |
+
+The extrapolations of a row use that row's step and the one or two larger
+steps before it in the block: the first row of a block repeats its `error`
+in both columns, and the second row repeats its two-point value in the
+three-point column. The values asserted are those of the last row of each
+block.
+
+Each row is also printed to the log as `FD row:`, and each direction's
+verdict as `FD verdict:` (extrapolated, three-point and first-order errors
+and the tolerance) without the strict criterion, or by the `FD strict:`
+lines with it.
+
+## Injecting an error {#fd_sensitivity_test_injection}
+
+A check that has only ever passed has not been shown to detect anything. The
+test-only variable `NEKO_TOP_FD_INJECT` adds a known error to the sensitivity
+after the directions have been built, so that the directions are those of the
+true sensitivity and the error is seen only through the pairings. Each value
+sizes the error to three times the bound of the direction it is aimed at:
+
+- `scale`: the sensitivity times 3 `tol`, seen by every direction whose
+  pairing has one sign;
+- `local`: the same on the copies of the `local` node alone, with the bound
+  of `local`;
+- `orthogonal`: an error along `void`, applied only where the assembled
+  sensitivity is non-zero (inside the design domain), with its components
+  along `gradient` and `local` removed, so that those two pairings do not
+  change and `void` has to catch it. Outside the domain the error would be
+  an `exterior` one;
+- `exterior`: an error along `void` where the assembled sensitivity is
+  exactly zero, as outside a design mask. No other direction moves those
+  nodes.
+
+Any other value is an error. A value needs the directions it is aimed at to
+be among those the case runs. The run prints a banner that says the error
+was injected and that the run must fail, and the change of each pairing
+relative to its normaliser. The registered tests (in `CMakeLists.txt`, on
+`unsteady_brinkman_dissipation_masked` and, for the strict criterion,
+`volume`) pass only if the run fails on the direction the error is aimed at:
+
+- `unsteady_brinkman_dissipation_masked_inject_scale_rejected`: must fail on
+  `gradient` and on `local`;
+- `unsteady_brinkman_dissipation_masked_inject_local_rejected`: must fail on
+  `local`;
+- `unsteady_brinkman_dissipation_masked_inject_orthogonal_rejected`: must
+  fail on `void`, and also fails (`FAIL_REGULAR_EXPRESSION`) if `gradient` or
+  `local` goes red, since that would mean the components were not removed;
+- `unsteady_brinkman_dissipation_masked_inject_exterior_rejected`: must fail
+  on `void`;
+- `volume_inject_exterior_rejected`: the strict case; must fail on `void`,
+  and also fails if `solid`, `gradient` or `local` does;
+- `fd_unknown_injection_rejected`: an injection value the hook does not
+  know is refused.
+
+What each of these must and must not see is stated in the comment above it in
+`CMakeLists.txt`, which is the place to look when a direction's role in them
+changes.
+
+The same file registers these tests for the settings the check refuses, each
+before the first perturbed solve, each passing only if the run stops with the
+named message:
+
+- `fd_removed_key_rejected`: the key `fd_test_central_difference`;
+- `fd_removed_environment_rejected`: `NEKO_TOP_FD_PROBE_INDEX`;
+- `fd_missing_tolerance_rejected`: no `fd_test_tolerance`;
+- `fd_step_above_half_rejected`: a step above 0.5;
+- `fd_step_not_positive_rejected`: a step of zero;
+- `fd_step_ratio_rejected`: two steps closer than a ratio of 1.3;
+- `fd_unknown_direction_rejected`, `fd_repeated_direction_rejected` and
+  `fd_no_direction_rejected`: a direction list with an unknown name, a name
+  twice, or no name;
+- `fd_strict_ladder_too_short_rejected`: a strict case (`volume`) with a
+  three-step global ladder;
+- `fd_empty_support_rejected`: a design with no part above 0.5, which gives
+  `solid` nothing to move.
+
+## Components covered {#fd_sensitivity_test_components}
+
+Currently, we have added tests for the following components. The errors
+quoted at "the smallest perturbation" below are first-order errors of the
+single-point check, which the rows of `local` reproduce; the same numbers
+are read from the `local` block of the CSV file.
 
 - `volume_constraint_t` (`volume.case`, `volume_filtered.case`)
 - `viscous_dissipation_objective_t` (`viscous_dissipation.case`) — isolates
@@ -477,17 +660,42 @@ Currently, we have added tests for the following components:
   with identical steps. The flow starts from the inflow velocity rather than
   from rest, because Neko's controller divides by the CFL of the first step,
   and a zero CFL stops a Debug build on a floating-point trap.
-  The finite-difference estimate converges at first order to a limit about
-  0.6% above the adjoint sensitivity. That limit is a bias, not a floor:
-  the forward run has not reached a steady state at `end_time`, while the
-  steady adjoint assumes it has. Starting from rest doubles it to 1.3%; the
-  fixed-timestep `viscous_dissipation.case` has 0.6% too.
+  The case runs the steady adjoint, which is exact only at a steady forward
+  state, so it runs to `end_time = 0.8` (204 steps, the CFL at most 0.13).
+  At the former `end_time = 0.1` the run was mid-transient, and the
+  extrapolated errors along `void` and `solid` were `+1.68e-2` and
+  `+1.09e-2`, above the tolerance of `1e-2`: a bias of the unconverged
+  state, which falls as the run approaches steady state (`+1.14e-3` and
+  `+4.2e-4` at 0.4). At 0.8 the start residuals of the last step are
+  `4.3e-5` (pressure) and `3.3e-6` (x-velocity), against `0.18` and
+  `8.6e-3` at 0.1, and no extrapolated error exceeds `2.3e-5`. Both guards
+  were re-run at 0.8 and fail on every direction. With the driver ignoring
+  `case.time`, the extrapolated errors along `void`, `solid`, `gradient` and
+  `local` are `+0.199`, `+0.274`, `+0.285` and `+0.369`. With the last `dt`
+  leaking into the next run, they are `-0.115`, `+1.05e-2`, `+1.42e-2` and
+  `+0.996`.
 - `viscous_dissipation_variable_dt_weighted.case` — the same case with the
   objective weighted by 1e4. The adjoint equations are linear, so its
-  relative finite-difference error must equal that of the unweighted case.
+  relative finite-difference error must equal that of the unweighted case,
+  up to the tolerances of the linear solvers (at `end_time = 0.8` the
+  extrapolated `void` errors are `+2.28e-5` and `+2.25e-5`).
   It fails if the adjoint sizes its time steps by the adjoint velocity, whose
   amplitude follows the weight, instead of by the primal velocity that
-  convects it.
+  convects it. Re-run at 0.8 with the adjoint velocity sizing the steps, it
+  fails on every direction, the extrapolated errors along `void`, `solid`,
+  `gradient` and `local` being `+9.30e-2`, `+0.173`, `+0.173` and `+0.178`.
+- `adjoint_joblimit_variable_dt.case`, run by its own driver
+  `adjoint_joblimit_tester.f90`. A steady adjoint takes as many steps as the
+  forward run did, with time steps of its own, so its clock can stop short
+  of `end_time`. It must still count as complete and write no job-limit
+  checkpoint. The forward run starts almost at rest, so its first step is
+  the full `timestep`; its later steps follow the CFL of the developing
+  flow. Every adjoint step follows the CFL of the developed flow, which is
+  higher, so the adjoint steps are shorter. `max_timestep` caps every step
+  at 8e-3, which keeps the explicit Brinkman term stable: BDF3/EXT3 needs
+  `chi * dt` below 20/21, and `chi` reaches 100 here. The driver also
+  checks that the adjoint's clock did stop short, so that the check cannot
+  pass vacuously.
 - `adjoint_scalar_capped.case`, `adjoint_scalar_capped_strict.case` and
   `adjoint_scalar_capped_strict_primal.case` check the `strict_convergence`
   key of the adjoint scalar, and compare no sensitivity. Each caps the adjoint
@@ -513,10 +721,12 @@ Currently, we have added tests for the following components:
   does; its finite-difference check passes in its own right, at an error of
   `4.1e-4` at the smallest perturbation against the case's `1e-2`
   tolerance. It does not need `viscous_dissipation_variable_dt.case`'s
-  fixed first step to keep that error small: `Re = 0.1` drives the forward
-  run to a genuine steady state (the `steady` component's `tol = 1e-8`)
-  well inside `end_time = 0.1`, so there is no unconverged, design-dependent
-  tail for the missing cap to leave exposed.
+  fixed first step to keep that error small. The forward run does not reach
+  a steady state by `end_time = 0.1`: the `steady` component (`tol = 1e-8`)
+  never freezes it, every run takes all 25 steps, and at the last step the
+  start residual of the pressure is `0.22` and that of the x-velocity
+  `1.4e-2`. The extrapolated errors are nonetheless at most `6.2e-4`, 0.06 of
+  the tolerance, along every direction.
 - The guard against a variable timestep in an unsteady problem
   (`unsteady_variable_timestep.case`), and the same guard with `timestep`
   also missing (`unsteady_variable_timestep_without_timestep.case`), to
@@ -550,14 +760,15 @@ Currently, we have added tests for the following components:
   (`unsteady_brinkman_dissipation_masked.case`) — the same case with the
   objective masked to the design domain. The PDE filter's transpose carries
   any sensitivity reported outside the mask onto the design variables next to
-  the domain boundary, and the probed variable lies `0.015` inside it. With
+  the domain boundary, and the `local` node lies `0.015` inside it. With
   the sensitivity unmasked the error was `-6.24e-2`; masked it is `+1.13e-5`.
-  The driver probes the variable with the largest |sensitivity|, today number
-  1259 at `y = 0.2155`: `0.0155` inside the mask's `y = 0.2` boundary, so
-  within the filter radius (`0.05`) of the region outside it. The test guards
-  the mask only while its probe stays that close to the boundary. Whenever the
-  case or the driver's probe selection changes, confirm again that the test
-  fails with the mask removed from `update_sensitivity`.
+  The `local` node is the one of the largest |sensitivity|; when this was
+  measured it was number 1259 at `y = 0.2155`: `0.0155` inside the mask's
+  `y = 0.2` boundary, so within the filter radius (`0.05`) of the region
+  outside it. The test guards the mask only while its `local` node stays that
+  close to the boundary. Whenever the case or the selection of the `local`
+  node changes, confirm again that the test fails with the mask removed from
+  `update_sensitivity`.
 - `scalar_mixing_objective_t`, unsteady and unmasked, with `numerics.dealias`
   set to `false` (`unsteady_scalar_mixing_no_dealias.case`) — 80 time steps of
   `2.5e-4` at time order 1 and polynomial order 3, the flow starting at
@@ -624,14 +835,25 @@ Currently, we have added tests for the following components:
   value integrates over the box only, so its gradient carries the flux
   through the box boundary on the cut elements, which an adjoint forcing that
   masks the full weak Laplacian drops. With that forcing the error was
-  `+1.62` (steady) and `+74.7` (unsteady, where the probed sensitivity even
-  had the wrong sign); with the gradient of the value it is `+4.5e-4` and
-  `-2.8e-5`, the latter first-order truncation. The tolerances, `1e-2` (the
-  smallest-perturbation tolerance `viscous_dissipation.case` had before its
-  `end_time` was raised to 5.0) and
-  `1e-3`, lie between the two. Whenever
-  the cases or the driver's probe selection change, confirm again that both
-  fail with the masked full weak Laplacian as the forcing.
+  `+1.62` (steady) and `+74.7` (unsteady, where the sensitivity at the `local`
+  node even had the wrong sign); with the gradient of the value it was
+  `+4.5e-4` and is `-2.8e-5`, the latter first-order truncation. The
+  tolerances, `1e-2` (the smallest-perturbation tolerance
+  `viscous_dissipation.case` had before its `end_time` was raised to 5.0) and
+  `1e-3`, lie between the two. The steady values were measured at an
+  `end_time` of 0.1. The steady case runs the steady adjoint, which is exact
+  only at a steady forward state, so it now runs to `end_time = 0.8`: at 0.1
+  the run was mid-transient and the extrapolated errors along `void` and
+  `solid` were `-1.57e-2` and `-1.02e-2`, above the tolerance. At 0.8 the
+  start residuals of the last step are `1.6e-3` (pressure) and `1.2e-4`
+  (x-velocity), against `1.0` and `6.1e-2` at 0.1, the `local` error is
+  `-1.04e-4` at the smallest step (`-3.1e-6` extrapolated), and no
+  extrapolated error exceeds `2.8e-5`. With the forcing that masks the full
+  weak Laplacian, re-run at 0.8, the steady case fails on every direction,
+  the extrapolated errors along `void`, `solid`, `gradient` and `local`
+  being `+1.08`, `+1.67`, `+1.65` and `+1.62`. Whenever the cases or the
+  selection of the `local` node change, confirm again that both fail with
+  the masked full weak Laplacian as the forcing.
 - `unsteady_restart_sensitivity`, a pFUnit test (`unsteady_restart.pf`) on
   `unsteady_brinkman_dissipation.case`, restarted through `case.restart_file`
   from a Neko checkpoint file. A restarted run starts from the time of the
@@ -660,10 +882,13 @@ of these and other cases (`dissipation`, `dissipation_weights`,
 `passive_scalar`, `scalar_mixing`, unsteady variants) live in
 `tests/regression/sensitivity/` instead. There the unsteady cases take seconds
 and run in a local `ctest` without opt-in, though no CI workflow runs them; the
-rest are opt-in (`NEKO_TOP_RUN_SENSITIVITY_REGRESSION=1`), since each takes
-minutes to half an hour.
+rest are opt-in (`NEKO_TOP_RUN_SENSITIVITY_REGRESSION=1`). Measured wall
+times of the opted-in cases, one run each on a double-precision CPU build with
+two ranks, are given in the "Regression testing" part of the developer guide
+(`documentation/pages/dev_guide/testing.md`): between about 13 minutes (the
+four steady dissipation cases) and about 60 minutes (`scalar_mixing`).
 
-## Adding New Tests
+## Adding New Tests {#fd_sensitivity_test_adding}
 
 Reuse the existing generic driver — you almost never need new Fortran code:
 
@@ -678,8 +903,13 @@ Reuse the existing generic driver — you almost never need new Fortran code:
    5.0` because their `steady` simulation component only freezes around
    `t = 2.25` on the default mesh. Tune `end_time` by running the case and
    confirming the fluid has reached steady state; derive `fd_test_tolerance`
-   from the per-perturbation `error` output using the rule above, not by
-   guessing.
+   from the `error` column of the `local` rows using the rule above, not by
+   guessing. The key is required: a unit case without it stops with an
+   error. Run the case once and read the printed `FD direction` lines: a
+   direction with a small `kappa` (heavy cancellation in its pairing), or
+   with an empty support, is a reason to list a subset in
+   `fd_test_directions` rather than to loosen the tolerance. A strict case
+   also lists both ladders, with at least four steps each.
 2. Add the case file name to the `test_list` variable in `CMakeLists.txt`:
    ```cmake
    set(test_list

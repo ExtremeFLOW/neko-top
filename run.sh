@@ -129,15 +129,19 @@ if [ -n "$CLUSTER" ]; then
     case "$CLUSTER" in
         "MN5")
             export SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-$MN5_ACCOUNT}
-            export SCHEDULER="slurm"
             ;;
         "LUMI-C" | "LUMI-G")
             export SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-$LUMI_ACCOUNT}
-            export SCHEDULER="slurm"
             ;;
-        *)
-            echo "Unknown cluster: $CLUSTER"; exit 1;;
     esac
+
+    if command -v bsub >/dev/null 2>&1; then
+	    SCHEDULER="lsf"
+    elif command -v sbatch >/dev/null 2>&1; then
+	    SCHEDULER="slurm"
+    else
+	    print >&2 "\e[1;31mUnrecognised scheduler\e[m"
+    fi
 fi
 
 if [ "$NEKO" == true ]; then

@@ -10,7 +10,7 @@ information on these settings.
 The overall structure of the case file is the following
 ```json
 {
-    "version": "1.0",
+    "version": 1.0,
     "case": { ... },
     "optimization": { 
         "design": { ... },
@@ -45,6 +45,7 @@ your own can be selected the same way without changing `neko-top`, see
 | `stop_design_change` | Stop once the maximum design change drops strictly below this value.                                                                                                                        | Real, `> 0`                     | machine epsilon |
 | `tolerance`          | Stop once the KKT infinity-norm residual (`residumax`) drops strictly below this value. Only consulted by the `mma` optimizer (see \ref configuration-solver-steepest-descent-convergence). | Real, `> 0`                     | `1.0e-3`        |
 | `max_runtime`        | Maximum wall-clock runtime, as a duration string (e.g. `1-12:00:00` for one day and twelve hours). Empty disables the limit.                                                                | String                          | `""` (disabled) |
+| `continuation_iterations` | Default number of iterations between updates of the parameters registered for \ref continuation "continuation".                                                                  | Integer                         | `1`             |
 
 Restart and checkpoint keys (`restart_file`, `checkpoint.*`) are likewise read
 the same way by every optimizer; see
@@ -504,8 +505,9 @@ its own (see \ref configuration-adjoint-dealias-coupling "Scalar coupling term"
 below). Case files which set `case.numerics.dealias` to `true`, or which
 already set the four keys explicitly, are unaffected by this default change.
 A case file that still sets the now-removed
-`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: it
-stops with an error instead of running with its old behaviour.
+`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: the key
+is no longer read, so it has no effect and the term follows
+`case.numerics.dealias` instead of the old setting.
 
 \note The key controlling the augmented Lagrangian sensitivity was previously
 read from the root-level path `adjoint_fluid.dealias_sensitivity`, a sibling of
@@ -522,8 +524,8 @@ over-integrated exactly when that advection is, that is when
 `case.numerics.dealias` is `true`. Any other choice would make the computed
 sensitivity something other than the gradient of the objective. The key
 `case.adjoint_scalar.dealias_coupling_term`, which used to switch this term
-separately, has therefore been removed, and a case file that still sets it is
-rejected with an error. Delete the key from such a case file.
+separately, has therefore been removed. A case file that still sets it is not rejected:
+the key is not read and has no effect. Delete it from such a case file.
 
 ## Adjoint scalar solver settings {#configuration-adjoint-scalar-solver}
 

@@ -137,6 +137,8 @@ prepend_pkg_config_path("${JSON_FORTRAN_DIR}")
 # Find the JSON-Fortran library
 force_pkg_config_recheck_on_prefix_change(json-fortran "${JSON_FORTRAN_DIR}")
 pkg_check_modules(json-fortran REQUIRED IMPORTED_TARGET json-fortran)
+# Recorded for the installed package configuration
+pkg_get_variable(JSON_FORTRAN_PC_DIR json-fortran pcfiledir)
 restore_pkg_config_path()
 
 # ............................................................................ #
@@ -162,6 +164,8 @@ prepend_pkg_config_path("${NEKO_DIR}")
 force_pkg_config_recheck_on_prefix_change(neko "${NEKO_DIR}")
 pkg_check_modules(neko REQUIRED IMPORTED_TARGET neko)
 pkg_get_variable(DEVICE_TYPE neko backend)
+# Recorded for the installed package configuration
+pkg_get_variable(NEKO_PC_DIR neko pcfiledir)
 restore_pkg_config_path()
 
 # ............................................................................ #

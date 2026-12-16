@@ -252,6 +252,9 @@ contains
          ulag, vlag, wlag, dtlag, &
          tlag, time_scheme, .not. advection, &
          this%s_adj_lag)
+
+    nullify(bc_i)
+
   end subroutine adjoint_scalar_pnpn_init
 
   !> Register this scalar scheme with the checkpoint.
@@ -606,6 +609,8 @@ contains
           end if
        end do
     end if
+
+    nullify(bc_object, bc_i)
   end subroutine adjoint_scalar_pnpn_setup_bcs_
 
 end module adjoint_scalar_pnpn

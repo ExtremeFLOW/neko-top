@@ -155,6 +155,15 @@
         // MPI ranks, Neko 7eeba5e64; re-derive under the conditions listed in
         // tests/unit/sensitivity/readme.md.
         "fd_test_tolerance": 4.0e-5,
+        // fd_test_directions: `gradient` and `local` only, for cost. One run
+        // of the whole test (dp CPU, 2 ranks, 2026-12-10, one run) took
+        // 2473 s, 46 % of the 5400 s TIMEOUT, for 10 solves. All four
+        // directions (16 solves) were not run; the estimate made before this
+        // measurement, 2910 s for the 10 solves, was 18 % above what the run
+        // took, so it is no basis for a figure for 16. Without `void` and
+        // `solid` the check does not see an error orthogonal to the
+        // sensitivity or one confined to the exterior.
+        "fd_test_directions": ["gradient", "local"],
         "design": {
             "type": "brinkman",
             "mapping": [
