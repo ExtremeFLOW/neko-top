@@ -97,10 +97,10 @@ is written to the standard output. Neko's own log behaves in the same way.
 
 The Neko-TOP log starts with the Neko-TOP banner and its version, followed by
 the build information: the git commit (with `-dirty` appended if there were
-uncommitted changes to tracked files at configure time), the build type, the
-compiler and its flags, and the device backend. Next come the version and
-build information of the Neko it was built against, and the job information
-(start time, number of MPI ranks, CPU and backend).
+uncommitted changes to tracked files at configure time), the build type, and
+the compiler and its flags. Next come the version and build information of the
+Neko it was built against, and the job information (start time, number of MPI
+ranks, CPU and backend).
 
 The `status.sh` script reads both logs, using the same variables to find them.
 

@@ -45,10 +45,11 @@ module nekotop_header
   use system, only: system_cpu_name
   use device, only: device_name
   use utils, only: NEKO_FNAME_LEN
-  use neko_config, only: NEKO_VERSION, NEKO_BUILD_INFO, NEKO_BCKND, &
-       NEKO_BCKND_DEVICE
+  use neko_config, only: NEKO_VERSION, NEKO_BUILD_INFO, NEKO_BCKND_SX, &
+       NEKO_BCKND_XSMM, NEKO_BCKND_CUDA, NEKO_BCKND_HIP, NEKO_BCKND_OPENCL, &
+       NEKO_BCKND_METAL, NEKO_BCKND_DEVICE
   use nekotop_config, only: NEKOTOP_VERSION, NEKOTOP_GIT_SHA, &
-       NEKOTOP_BUILD_TYPE, NEKOTOP_FC, NEKOTOP_FC_FLAGS, NEKOTOP_BCKND
+       NEKOTOP_BUILD_TYPE, NEKOTOP_FC, NEKOTOP_FC_FLAGS
   use nekotop_logger, only: nekotop_log, LOG_SIZE, NEKO_LOG_QUIET
   implicit none
   private
@@ -140,8 +141,23 @@ contains
     call system_cpu_name(log_buf(13:))
     call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
 
-    log_buf = 'Bcknd type: ' // trim(NEKO_BCKND) // ' (Neko-TOP: ' // &
-         NEKOTOP_BCKND // ')'
+    ! The same wording as in the job information of the Neko log.
+    log_buf = 'Bcknd type: '
+    if (NEKO_BCKND_SX .eq. 1) then
+       log_buf(13:) = 'SX-Aurora'
+    else if (NEKO_BCKND_XSMM .eq. 1) then
+       log_buf(13:) = 'CPU (libxsmm)'
+    else if (NEKO_BCKND_CUDA .eq. 1) then
+       log_buf(13:) = 'Accelerator (CUDA)'
+    else if (NEKO_BCKND_HIP .eq. 1) then
+       log_buf(13:) = 'Accelerator (HIP)'
+    else if (NEKO_BCKND_OPENCL .eq. 1) then
+       log_buf(13:) = 'Accelerator (OpenCL)'
+    else if (NEKO_BCKND_METAL .eq. 1) then
+       log_buf(13:) = 'Accelerator (Metal)'
+    else
+       log_buf(13:) = 'CPU'
+    end if
     call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
 
     if (NEKO_BCKND_DEVICE .eq. 1) then

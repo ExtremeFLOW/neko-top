@@ -57,9 +57,5 @@ module nekotop_config
   !> Fortran compiler flags of the build type.
   character(len=*), public, parameter :: NEKOTOP_FC_FLAGS = &
        @NEKOTOP_FC_FLAGS_LITERAL@
-  !> Device backend of Neko-TOP, the DEVICE_TYPE read from Neko's pkg-config
-  !! file.
-  character(len=*), public, parameter :: NEKOTOP_BCKND = &
-       "@DEVICE_TYPE@"
 
 end module nekotop_config
