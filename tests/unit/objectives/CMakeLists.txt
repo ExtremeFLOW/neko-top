@@ -287,14 +287,15 @@ set_tests_properties(end_time_step_count
 set_tests_properties(adjoint_sample_steps
     PROPERTIES
         LABELS "objectives;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=adjoint_sample_steps.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=adjoint_sample_steps.log;TIME_TRANSPOSE=exact"
         TIMEOUT 300
 )
 
 set_tests_properties(adjoint_step_time
     PROPERTIES
         LABELS "objectives;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=adjoint_step_time.log"
+        ENVIRONMENT "NEKO_LOG_FILE=adjoint_step_time.log;TIME_TRANSPOSE=exact"
         TIMEOUT 300
 )
 
@@ -303,7 +304,8 @@ set_tests_properties(adjoint_step_time
 # `case.adjoint_fluid.time_transpose` set to "reverse", which samples a
 # forward state before the adjoint step over the forward step that reached
 # it, where the default exact transpose samples it after that step. They run
-# the same binaries on a copy of the case in a directory of their own.
+# the same binaries on a copy of the case in a directory of their own, and
+# TIME_TRANSPOSE tells each run which transpose it must find in effect.
 set(reverse_dir ${CMAKE_CURRENT_BINARY_DIR}/time_transpose_reverse)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/time_window_run_length.case)
@@ -315,6 +317,11 @@ foreach(edit "\"box.nmsh\"" "\"adjoint_fluid\": {")
         message(FATAL_ERROR "'${edit}' is not in time_window_run_length.case")
     endif()
 endforeach()
+string(FIND "${reverse_case}" "\"time_transpose\"" found)
+if (NOT found EQUAL -1)
+    message(FATAL_ERROR
+        "time_window_run_length.case already sets time_transpose")
+endif()
 string(REPLACE "\"box.nmsh\"" "\"../box.nmsh\"" reverse_case
     "${reverse_case}")
 string(REPLACE "\"adjoint_fluid\": {"
@@ -332,7 +339,7 @@ foreach(test_name adjoint_sample_steps adjoint_step_time)
     set_tests_properties(${test_name}_reverse
         PROPERTIES
             LABELS "objectives;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${test_name}.log"
+            ENVIRONMENT "NEKO_LOG_FILE=${test_name}.log;TIME_TRANSPOSE=reverse"
             FAIL_REGULAR_EXPRESSION
                 "Encountered 1 or more failures/errors during testing"
             TIMEOUT 300
