@@ -196,7 +196,10 @@ printf "\tDevice:        $DEVICE_TYPE\n"
 printf "\tTests:         " && [[ "$TEST" == "ON" ]] && printf "YES\n" || printf "NO\n"
 printf "\tExamples:      " && [[ "$EXAMPLES" == "ON" ]] && printf "YES\n" || printf "NO\n"
 printf "\tDocumentation: " && [[ "$DOCS" == "ON" ]] && printf "YES\n" || printf "NO\n"
-printf "\tADIOS2:        " && [[ -d "${ADIOS2_DIR}" ]] && printf "YES\n" || printf "NO\n"
+printf "\tADIOS2:        " \
+    && grep -q '^HAVE_ADIOS2:INTERNAL=TRUE$' "$MAIN_DIR/build/CMakeCache.txt" \
+        2>/dev/null \
+    && printf "YES\n" || printf "NO\n"
 printf "\tHDF5:          " \
     && grep -q '^HAVE_HDF5:INTERNAL=TRUE$' "$MAIN_DIR/build/CMakeCache.txt" \
         2>/dev/null \

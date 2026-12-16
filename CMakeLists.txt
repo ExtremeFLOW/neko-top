@@ -141,10 +141,16 @@ restore_pkg_config_path()
 
 # ............................................................................ #
 # Optional ADIOS2 support
+#
+# Enabled by ADIOS2_DIR (environment or cache): a prefix holding
+# bin/adios2-config, taken under EXTERNAL_DIR when relative. The Neko found
+# below must have been built with ADIOS2 too; that is checked after the Neko
+# lookup.
 
 set(HAVE_ADIOS2 FALSE CACHE INTERNAL "Neko-TOP ADIOS2 support disabled")
 
-if (NOT ADIOS2_DIR AND DEFINED ENV{ADIOS2_DIR})
+reset_cache_if_env_changed(ADIOS2_DIR ADIOS2_DIR)
+if (NOT "$ENV{ADIOS2_DIR}" STREQUAL "")
     set(ADIOS2_DIR $ENV{ADIOS2_DIR} CACHE STRING
         "Path to the ADIOS2 installation")
 endif()
@@ -155,6 +161,8 @@ if(ADIOS2_DIR)
             CACHE STRING "Path to the ADIOS2 installation" FORCE)
     endif()
 
+    # Search again on every configure, so a changed ADIOS2_DIR is honoured.
+    unset(ADIOS2_CONFIG_EXECUTABLE CACHE)
     find_program(ADIOS2_CONFIG_EXECUTABLE
         NAMES adios2-config
         HINTS ${ADIOS2_DIR}/bin
@@ -223,6 +231,48 @@ force_pkg_config_recheck_on_prefix_change(neko "${NEKO_DIR}")
 pkg_check_modules(neko REQUIRED IMPORTED_TARGET neko)
 pkg_get_variable(DEVICE_TYPE neko backend)
 restore_pkg_config_path()
+
+# The POD state recovery streams through Neko's ADIOS2 data streamer, so with
+# ADIOS2 enabled Neko must have been built with ADIOS2 as well; the mismatch
+# otherwise builds and then hangs at run time. Neko compiles its ADIOS2 code
+# (io/nek_adios2.cpp) into libneko.a only when its configure found ADIOS2, so
+# look for that object in the archive, or, without an archive, for an ADIOS2
+# library (-ladios2_* or .../libadios2_*) in neko.pc's Libs; a bare "adios2"
+# would also match directory names.
+if (HAVE_ADIOS2)
+    set(_neko_has_adios2 FALSE)
+    set(_neko_adios2_evidence "")
+    foreach (_neko_lib_dir IN LISTS neko_LIBRARY_DIRS)
+        if (EXISTS "${_neko_lib_dir}/libneko.a")
+            set(_neko_adios2_evidence "${_neko_lib_dir}/libneko.a")
+            execute_process(
+                COMMAND ${CMAKE_AR} t "${_neko_lib_dir}/libneko.a"
+                OUTPUT_VARIABLE _neko_objects
+                RESULT_VARIABLE _neko_ar_result
+                ERROR_QUIET
+            )
+            if (_neko_ar_result EQUAL 0 AND _neko_objects MATCHES "nek_adios2")
+                set(_neko_has_adios2 TRUE)
+            endif()
+            break()
+        endif()
+    endforeach()
+    if (NOT _neko_adios2_evidence)
+        set(_neko_adios2_evidence "the Libs of neko.pc")
+        if ("${neko_LDFLAGS}" MATCHES "(-l|/lib)adios2_")
+            set(_neko_has_adios2 TRUE)
+        endif()
+    endif()
+
+    if (NOT _neko_has_adios2)
+        message(FATAL_ERROR "ADIOS2_DIR is set (${ADIOS2_DIR}), but the Neko "
+            "in ${NEKO_DIR} was built without ADIOS2 (judged from "
+            "${_neko_adios2_evidence}). Rebuild Neko with ADIOS2 (configure "
+            "it --with-adios2, or run ./setup.sh --clean-neko with ADIOS2_DIR "
+            "set), or unset ADIOS2_DIR to build without POD state recovery.")
+    endif()
+    message(STATUS "Neko has ADIOS2 support: ${_neko_adios2_evidence}")
+endif()
 
 # ............................................................................ #
 # HDF5 Support
@@ -336,6 +386,11 @@ if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
         message(STATUS "- HDF5:             Enabled")
     else()
         message(STATUS "- HDF5:             Disabled (not found)")
+    endif()
+    if (HAVE_ADIOS2)
+        message(STATUS "- ADIOS2:           ${ADIOS2_DIR}")
+    else()
+        message(STATUS "- ADIOS2:           Disabled (ADIOS2_DIR not set)")
     endif()
     message(STATUS ${BARRIER})
     message(STATUS "")

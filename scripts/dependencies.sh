@@ -334,51 +334,85 @@ function find_hdf5() {
 
 # ============================================================================ #
 # Ensure ADIOS2 is installed, if not install it.
+#
+# ADIOS2 is optional: nothing happens unless ADIOS2_DIR is set. A missing
+# installation is built from source with MPI, SST and the Python bindings for
+# the active Python (PYTHON_BIN, else python3 or python). Build options:
+#   ADIOS2_VERSION        release tag without the "v" (dependency-versions.env)
+#   ADIOS2_ENABLE_SST     ON (default) or OFF
+#   ADIOS2_ENABLE_PYTHON  ON (default) or OFF
+#   ADIOS2_ENABLE_HDF5    OFF (default) or ON; ON needs HDF5_ROOT. The POD
+#                         stream uses SST only, and the HDF5 this script
+#                         builds (2.x) is newer than ADIOS2 2.10 was written
+#                         for.
+#   ADIOS2_CXXFLAGS       extra C++ flags for the ADIOS2 build, e.g.
+#                         "-include cstdint" for its bundled yaml-cpp with
+#                         GCC 15.
 function find_adios2() {
-    check_external_dir
+    check_environment
     local pyexe
     local pyver
     local cmake_args=()
 
-    if [[ $# -ge 1 && -n "$1" ]]; then
-        ADIOS2_DIR="$1"
-    elif [ -z "${ADIOS2_DIR:-}" ]; then
+    if [ -z "${ADIOS2_DIR:-}" ]; then
         return
     fi
 
     if ! find_python_executable >/dev/null; then
-        echo "Error: could not find python3 or python in PATH." >&2
-        return 1
+        error "Could not find python3 or python in PATH."
+        exit 1
     fi
     pyexe="${PYTHON_EXECUTABLE}"
     pyver=$("${pyexe}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
 
-    if [[ "${ADIOS2_DIR:0:1}" != "/" && "${ADIOS2_DIR:0:1}" != "~" ]]; then
+    if [[ "${ADIOS2_DIR:0:1}" != "/" ]]; then
         ADIOS2_DIR="$EXTERNAL_DIR/$ADIOS2_DIR"
     fi
 
     ADIOS2_CONFIG="$ADIOS2_DIR/bin/adios2-config"
 
     if [[ ! -x "${ADIOS2_CONFIG}" ]]; then
-        [ -z "${ADIOS2_VERSION:-}" ] && ADIOS2_VERSION="2.10.1"
-        [ -z "${ADIOS2_ENABLE_PYTHON:-}" ] && ADIOS2_ENABLE_PYTHON="ON"
-        [ -z "${ADIOS2_ENABLE_SST:-}" ] && ADIOS2_ENABLE_SST="ON"
 
-        if [ ! -d "$ADIOS2_DIR/.git" ]; then
+        # Never try to build into a read-only prefix, such as one provided by
+        # a module system.
+        if [[ -d "$ADIOS2_DIR" && ! -w "$ADIOS2_DIR" ]]; then
+            error "ADIOS2 not found under the read-only prefix:"
+            error "\t$ADIOS2_DIR"
+            error "It looks module-provided. Load a module that supplies"
+            error "bin/adios2-config, or set ADIOS2_DIR to a writable path to"
+            error "have one built there."
+            exit 1
+        fi
+
+        if [[ "${ADIOS2_ENABLE_HDF5:-OFF}" == "ON" ]]; then
+            find_hdf5
+            if [ -z "${HDF5_ROOT:-}" ]; then
+                error "ADIOS2_ENABLE_HDF5=ON needs HDF5_ROOT to be set."
+                exit 1
+            fi
+        fi
+
+        # Clone ADIOS2 from the repository if it does not exist.
+        if [[ ! -d "$ADIOS2_DIR" || $(ls -A "$ADIOS2_DIR" | wc -l) -eq 0 ]]; then
             git clone --depth 1 --branch "v${ADIOS2_VERSION}" \
                 https://github.com/ornladios/ADIOS2.git "$ADIOS2_DIR"
         fi
 
+        # The Python directory is typed PATH so that it stays relative to the
+        # install prefix: an untyped relative value is made absolute against
+        # the current directory, which installs the Python package outside
+        # ADIOS2_DIR.
         cmake_args=(
             -DCMAKE_BUILD_TYPE=RelWithDebInfo
             -DCMAKE_INSTALL_PREFIX="$ADIOS2_DIR"
-            -DCMAKE_INSTALL_PYTHONDIR="lib/python${pyver}/site-packages"
+            -DCMAKE_INSTALL_PYTHONDIR:PATH="lib/python${pyver}/site-packages"
             -DADIOS2_BUILD_EXAMPLES=OFF
             -DADIOS2_USE_MPI=ON
-            -DADIOS2_USE_SST="$ADIOS2_ENABLE_SST"
-            -DADIOS2_USE_Python="$ADIOS2_ENABLE_PYTHON"
+            -DADIOS2_USE_SST="${ADIOS2_ENABLE_SST:-ON}"
+            -DADIOS2_USE_Python="${ADIOS2_ENABLE_PYTHON:-ON}"
             -DADIOS2_USE_Fortran=OFF
             -DADIOS2_USE_BZip2=OFF
+            -DADIOS2_USE_HDF5="${ADIOS2_ENABLE_HDF5:-OFF}"
             -DBUILD_TESTING=OFF
             -DPython3_EXECUTABLE="$pyexe"
             -DPython_EXECUTABLE="$pyexe"
@@ -388,24 +422,17 @@ function find_adios2() {
             -DCMAKE_C_COMPILER="${MPICC:-${CC:-cc}}"
             -DCMAKE_CXX_COMPILER="${MPICXX:-${CXX:-CC}}"
         )
-
-        if [ -n "${HDF5_DIR:-}" ]; then
-            cmake_args+=(
-                -DADIOS2_USE_HDF5=ON
-                -DHDF5_ROOT="$HDF5_DIR"
-            )
-        else
-            cmake_args+=(
-                -DADIOS2_USE_HDF5=OFF
-            )
+        if [[ "${ADIOS2_ENABLE_HDF5:-OFF}" == "ON" ]]; then
+            cmake_args+=(-DHDF5_ROOT="$HDF5_ROOT")
+        fi
+        if [ -n "${ADIOS2_CXXFLAGS:-}" ]; then
+            cmake_args+=(-DCMAKE_CXX_FLAGS="$ADIOS2_CXXFLAGS")
         fi
 
         cmake -S "$ADIOS2_DIR" -B "$ADIOS2_DIR/build" "${cmake_args[@]}"
-        cmake --build "$ADIOS2_DIR/build" --parallel
+        cmake --build "$ADIOS2_DIR/build" --parallel $BUILD_JOBS
         cmake --install "$ADIOS2_DIR/build"
-        rm -rf "$ADIOS2_DIR/build"
-
-        ADIOS2_CONFIG="$ADIOS2_DIR/bin/adios2-config"
+        rm -fr "$ADIOS2_DIR/build"
     fi
 
     if [ ! -x "${ADIOS2_CONFIG}" ]; then
@@ -430,22 +457,15 @@ function find_adios2() {
     [ -d "$ADIOS2_DIR/lib64" ] && \
         export LD_LIBRARY_PATH="$ADIOS2_DIR/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-    if [ -n "${pyver:-}" ] && [ -d "$ADIOS2_DIR/lib/python${pyver}/site-packages" ]; then
+    # The Python bindings live under the prefix (see CMAKE_INSTALL_PYTHONDIR
+    # above); a module-provided ADIOS2 may use lib64 instead.
+    [ -d "$ADIOS2_DIR/lib/python${pyver}/site-packages" ] && \
         export PYTHONPATH="$ADIOS2_DIR/lib/python${pyver}/site-packages${PYTHONPATH:+:$PYTHONPATH}"
-    fi
-    if [ -n "${pyver:-}" ] && [ -d "$ADIOS2_DIR/lib64/python${pyver}/site-packages" ]; then
+    [ -d "$ADIOS2_DIR/lib64/python${pyver}/site-packages" ] && \
         export PYTHONPATH="$ADIOS2_DIR/lib64/python${pyver}/site-packages${PYTHONPATH:+:$PYTHONPATH}"
-    fi
-    if [ -n "${pyver:-}" ] && [ -n "${MAIN_DIR:-}" ] && [ -d "$MAIN_DIR/lib/python${pyver}/site-packages" ]; then
-        export PYTHONPATH="$MAIN_DIR/lib/python${pyver}/site-packages${PYTHONPATH:+:$PYTHONPATH}"
-    fi
-    if [ -n "${pyver:-}" ] && [ -n "${MAIN_DIR:-}" ] && [ -d "$MAIN_DIR/lib64/python${pyver}/site-packages" ]; then
-        export PYTHONPATH="$MAIN_DIR/lib64/python${pyver}/site-packages${PYTHONPATH:+:$PYTHONPATH}"
-    fi
 
     echo "Using ADIOS2_DIR=$ADIOS2_DIR"
-    echo "Using Python=${pyexe:-<not found>}"
-    echo "done"
+    echo "Using Python=$pyexe"
 }
 
 # Return ADIOS2's C++ link flags in a form that libtool keeps in LIBS.  The
@@ -841,10 +861,6 @@ function find_gmsh2nek() {
 
 function error() {
     echo -e "$1" >&2
-}
-
-function check_external_dir() {
-    check_environment
 }
 
 function check_environment() {
