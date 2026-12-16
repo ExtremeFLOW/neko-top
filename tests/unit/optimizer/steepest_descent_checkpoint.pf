@@ -19,9 +19,11 @@
 ! the move-limit update at the first post-restart step (iteration 7 >= 3)
 ! diverges and the final designs no longer match.
 !
-! The last four tests cover the checkpoint written on running out of time,
+! The next four tests cover the checkpoint written on running out of time,
 ! which is named like an interval checkpoint, and the automatic restart from
-! the latest checkpoint, as in a job that a scheduler requeues.
+! the latest checkpoint, as in a job that a scheduler requeues. The last
+! four cover the partial file a checkpoint is written to before it is renamed
+! to its final name.
 module steepest_descent_checkpoint
   use mpi
   use pfunit
@@ -34,7 +36,8 @@ module steepest_descent_checkpoint
   use design, only: design_t
   use objective, only: objective_t
   use problem, only: problem_t
-  use optimizer, only: optimizer_t, optimizer_factory
+  use optimizer, only: optimizer_t, optimizer_factory, &
+       checkpoint_partial_filename
   use continuation_scheduler, only: nekotop_continuation
   use neko, only: neko_init
   use comm, only: pe_rank, pe_size, NEKO_COMM, MPI_REAL_PRECISION
@@ -996,5 +999,206 @@ contains
     call nekotop_continuation%free()
 
   end subroutine runtime_checkpoint_interval_zero
+
+  ! ========================================================================== !
+  ! Checkpoints are written to a partial file and renamed when complete.
+
+  !> Case JSON of one steepest-descent job of the quadratic problem.
+  !! @param max_iterations The maximum number of iterations.
+  !! @param interval The checkpoint interval.
+  !! @param overwrite The checkpoint overwrite flag.
+  !! @param restart_file The file to restart from, or '' for the latest.
+  function job_json(max_iterations, interval, overwrite, restart_file) &
+       result(json_str)
+    integer, intent(in) :: max_iterations, interval
+    logical, intent(in) :: overwrite
+    character(len=*), intent(in) :: restart_file
+    character(len=:), allocatable :: json_str
+    character(len=16) :: max_str, int_str
+
+    write(max_str, '(I0)') max_iterations
+    write(int_str, '(I0)') interval
+    json_str = '{"optimization": {"cont_param": [0.0, 0.02, 0.04, 0.06, ' // &
+         '0.08, 0.10, 0.12, 0.14], "solver": {"type": "steepest_descent", ' // &
+         '"enable_output": false, "max_iterations": ' // trim(max_str) // &
+         ', "checkpoint": {"path": "' // CKPT_PATH // '", "base": "' // &
+         CKPT_BASE // '", "interval": ' // trim(int_str) // &
+         ', "overwrite": '
+    if (overwrite) then
+       json_str = json_str // 'true}'
+    else
+       json_str = json_str // 'false}'
+    end if
+    if (len_trim(restart_file) .gt. 0) then
+       json_str = json_str // ', "restart_file": "' // trim(restart_file) // &
+            '"'
+    end if
+    json_str = json_str // '}}}'
+  end function job_json
+
+  !> Name of the partial file of the checkpoint of an iteration.
+  !! @param iter The iteration.
+  function part_name(iter) result(filename)
+    integer, intent(in) :: iter
+    character(len=:), allocatable :: filename
+
+    filename = checkpoint_partial_filename(ckpt_name(iter))
+  end function part_name
+
+  !> Run one job of the quadratic problem and free it again.
+  !! @param json_str Case JSON of the job.
+  !! @param n_writes Number of design writes of the job.
+  !! @param first_write Index of the first design write, or -1.
+  subroutine run_job(json_str, n_writes, first_write)
+    character(len=*), intent(in) :: json_str
+    integer, intent(out) :: n_writes, first_write
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    integer :: n
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    call des%init(x0)
+    call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+    n_writes = des%n_writes
+    first_write = des%written(1)
+    call free_quadratic_run(des, prob, opt)
+  end subroutine run_job
+
+  !> Write a file that is not an HDF5 file, on rank 0.
+  !! @param filename Name of the file.
+  subroutine write_garbage(filename)
+    character(len=*), intent(in) :: filename
+    integer :: unit, ierr
+
+    if (pe_rank .eq. 0) then
+       open(newunit = unit, file = filename, access = 'stream', &
+            status = 'replace')
+       write(unit) 'not an HDF5 file'
+       close(unit)
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+  end subroutine write_garbage
+
+  !> Add a group to an HDF5 file, or check whether it has one, on rank 0.
+  !! @param filename Name of the file.
+  !! @param group Name of the group.
+  !! @param add Whether to add the group rather than to look for it.
+  !! @return Whether the group exists, on every rank.
+  logical function hdf5_group(filename, group, add) result(found)
+    character(len=*), intent(in) :: filename, group
+    logical, intent(in) :: add
+    integer(hid_t) :: file_id, grp_id
+    integer :: ierr
+
+    found = .false.
+    if (pe_rank .eq. 0) then
+       if (add) then
+          call h5fopen_f(filename, H5F_ACC_RDWR_F, file_id, ierr)
+          call h5gcreate_f(file_id, group, grp_id, ierr)
+          call h5gclose_f(grp_id, ierr)
+       else
+          call h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, ierr)
+       end if
+       call h5lexists_f(file_id, group, found, ierr)
+       call h5fclose_f(file_id, ierr)
+    end if
+    call MPI_Bcast(found, 1, MPI_LOGICAL, 0, NEKO_COMM%mpi_val, ierr)
+  end function hdf5_group
+
+  !> After a save, no partial file is left and the checkpoint loads.
+  @test(npes=[2])
+  subroutine save_leaves_no_partial_file(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write
+
+    call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
+
+    @assertTrue(path_exists(ckpt_name(1)), 'checkpoint 1')
+    @assertTrue(path_exists(ckpt_name(2)), 'checkpoint 2')
+    @assertFalse(path_exists(part_name(1)), 'partial file 1 left behind')
+    @assertFalse(path_exists(part_name(2)), 'partial file 2 left behind')
+
+    call run_job(job_json(3, -1, .false., ''), n_writes, first_write)
+    @assertEqual(1, n_writes, 'restart from 2: number of design writes')
+    @assertEqual(3, first_write, 'restart from 2: first design write')
+  end subroutine save_leaves_no_partial_file
+
+  !> A partial file left by a killed job does not stop the save of the same
+  !! checkpoint, whatever checkpoint.overwrite says, and is replaced.
+  @test(npes=[2])
+  subroutine stale_partial_file_is_replaced(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write, ierr
+
+    if (pe_rank .eq. 0) call execute_command_line('mkdir -p ' // CKPT_PATH)
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+    call write_garbage(part_name(1))
+
+    call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
+
+    @assertTrue(path_exists(ckpt_name(1)), 'checkpoint 1')
+    @assertFalse(path_exists(part_name(1)), 'stale partial file left')
+
+    call run_job(job_json(2, -1, .false., ckpt_name(1)), n_writes, &
+         first_write)
+    @assertEqual(1, n_writes, 'restart from 1: number of design writes')
+    @assertEqual(2, first_write, 'restart from 1: first design write')
+  end subroutine stale_partial_file_is_replaced
+
+  !> A partial file, as a job killed while saving the checkpoint of
+  !! iteration 3 leaves, is not picked by the restart, which uses the
+  !! complete checkpoint of iteration 2.
+  @test(npes=[2])
+  subroutine partial_file_ignored_by_restart(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write
+
+    call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
+    call write_garbage(part_name(3))
+
+    call run_job(job_json(4, -1, .false., ''), n_writes, first_write)
+    @assertEqual(2, n_writes, 'restart from 2: number of design writes')
+    @assertEqual(3, first_write, 'restart from 2: first design write')
+  end subroutine partial_file_ignored_by_restart
+
+  !> With overwrite, an existing checkpoint is replaced as a whole: a group
+  !! added to the old file is gone from the new one, which loads.
+  @test(npes=[2])
+  subroutine overwrite_replaces_checkpoint(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write
+    logical :: found
+
+    call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
+    found = hdf5_group(ckpt_name(2), 'Stale', .true.)
+    @assertTrue(found, 'the group must have been added to checkpoint 2')
+
+    call run_job(job_json(2, 1, .true., ckpt_name(1)), n_writes, &
+         first_write)
+    @assertEqual(2, first_write, 'restart from 1: first design write')
+    found = hdf5_group(ckpt_name(2), 'Stale', .false.)
+    @assertFalse(found, 'checkpoint 2 must have been replaced')
+    @assertFalse(path_exists(part_name(2)), 'partial file 2 left behind')
+
+    call run_job(job_json(3, -1, .false., ''), n_writes, first_write)
+    @assertEqual(1, n_writes, 'restart from 2: number of design writes')
+    @assertEqual(3, first_write, 'restart from 2: first design write')
+  end subroutine overwrite_replaces_checkpoint
 
 end module steepest_descent_checkpoint

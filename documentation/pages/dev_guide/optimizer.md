@@ -101,7 +101,11 @@ shared by every optimizer:
    `simulation%set_design_iteration` for the new iteration; call
    `this%step(current_iteration, problem, design, simulation)`; log with
    `this%write` and `design%write`; save a checkpoint if
-   `checkpoint.interval` divides the iteration count.
+   `checkpoint.interval` divides the iteration count. `save_checkpoint`
+   writes the base state, `save_checkpoint_components` and the design to a
+   partial file (`checkpoint_partial_filename`: `.partial` before the
+   suffix), and rank 0 renames it to the final name only after every writer
+   has closed it.
 6. **Stop checks**, evaluated in this order after each `step`: `step`
    reported convergence (stop reason 0); `current_iteration >=
    max_iterations` (reason 1); `max_design_change < stop_design_change`

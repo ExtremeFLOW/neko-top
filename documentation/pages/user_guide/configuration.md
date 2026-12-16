@@ -383,7 +383,9 @@ checkpoint was emitted, and `extension` is the file extension corresponding to
 the chosen checkpoint format. The checkpoint emitted when the maximum runtime is
 reached follows the same pattern, with the iteration at which the optimization
 stopped. If that iteration also emits a regular checkpoint, only one file is
-written.
+written. Each checkpoint is first written to `path/base_iter.partial.extension`
+and renamed to its final name once complete, so a job killed while saving never
+leaves an incomplete checkpoint that a restart would pick up.
 
 In order to restart an optimization from a checkpoint, the user can specify the
 checkpoint file to restart from in the case file under

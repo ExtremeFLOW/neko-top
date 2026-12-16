@@ -48,7 +48,7 @@ module optimizer
   use mpi_f08, only: MPI_Wtime, MPI_Allreduce, MPI_MAX, MPI_Bcast, &
        MPI_LOGICAL, MPI_Barrier, MPI_INTEGER
   use utils, only: neko_error, filename_path, filename_suffix, read_duration, &
-       mkdir
+       mkdir, filename_suffix_pos, NEKO_FNAME_LEN
   use csv_file, only: csv_file_t
   use vector, only: vector_t
   use json_utils, only: json_get_or_default
@@ -56,6 +56,7 @@ module optimizer
   use continuation_scheduler, only: nekotop_continuation
   use math, only: Neko_EPS
   use, intrinsic :: iso_fortran_env, only : error_unit, output_unit
+  use, intrinsic :: iso_c_binding, only : c_char, c_int, c_null_char
 
   implicit none
   private
@@ -323,8 +324,26 @@ module optimizer
      end subroutine optimizer_load_checkpoint_hdf5
   end interface
 
+  ! -------------------------------------------------------------------------- !
+  ! C library routines
+
+  interface
+     !> ISO C `rename`, which on POSIX replaces `newpath` atomically.
+     !! @param oldpath The null-terminated name of the file to rename.
+     !! @param newpath The null-terminated new name.
+     !! @return Zero on success.
+     function c_rename(oldpath, newpath) bind(C, name = "rename") &
+          result(ierr)
+       import c_char, c_int
+       character(kind=c_char), intent(in) :: oldpath(*)
+       character(kind=c_char), intent(in) :: newpath(*)
+       integer(c_int) :: ierr
+     end function c_rename
+  end interface
+
   public :: optimizer_factory
   public :: optimizer_allocator, register_optimizer, optimizer_allocate
+  public :: checkpoint_partial_filename
 
 contains
 
@@ -952,7 +971,7 @@ contains
     character(len=*), intent(in), optional :: basename
     character(len=*), intent(in), optional :: format
     integer, intent(in), optional :: iteration
-    character(len=:), allocatable :: file_full, file_path
+    character(len=:), allocatable :: file_full, file_path, file_part
     character(len=12) :: suffix
     logical :: exists, overwrite_flag
 
@@ -1004,25 +1023,106 @@ contains
        call MPI_Barrier(NEKO_COMM)
     end if
 
-    call neko_log%message('Save general optimizer components')
     select case (trim(suffix))
     case ('h5', 'hdf5', 'hf5')
-       call optimizer_save_checkpoint_hdf5(this, file_full, overwrite_flag)
     case default
        call neko_error('optimizer: Unsupported checkpoint format: "' // &
             trim(suffix) // '"')
     end select
 
+    ! Everything is written to a partial file, which is renamed to the final
+    ! name once complete. A job killed during the save thus never leaves an
+    ! incomplete file under a name that a restart would pick, and with
+    ! overwrite an existing file stays intact until it is replaced. The
+    ! partial file is always new: one left by a killed job is removed.
+    file_part = checkpoint_partial_filename(file_full)
+    if (pe_rank .eq. 0) call remove_partial_file(file_part)
+    call MPI_Barrier(NEKO_COMM)
+
+    call neko_log%message('Save general optimizer components')
+    call optimizer_save_checkpoint_hdf5(this, file_part, .false.)
+
     call neko_log%message('Saving components of ' // this%optimizer_type)
-    call this%save_checkpoint_components(file_full, overwrite_flag)
+    call this%save_checkpoint_components(file_part, .false.)
 
     call neko_log%message('Save design checkpoint')
-    call design%save_checkpoint(file_full, overwrite_flag)
+    call design%save_checkpoint(file_part, .false.)
+
+    call commit_partial_file(file_part, file_full)
 
     call profiler_end_region('Optimizer save checkpoint')
     call neko_log%end_section()
 
   end subroutine optimizer_save_checkpoint
+
+  !> Name of the partial file that a checkpoint is written to before it is
+  !! renamed to its final name. `.partial` is inserted before the suffix, so
+  !! the file is in the same directory, keeps the suffix that selects the
+  !! format, and never has the `<base>_<iter>.<ext>` form that a restart
+  !! looks for.
+  !! @param file_full The final name of the checkpoint file.
+  !! @return The name of the partial file.
+  function checkpoint_partial_filename(file_full) result(file_part)
+    character(len=*), intent(in) :: file_full
+    character(len=:), allocatable :: file_part
+    integer :: pos
+
+    pos = filename_suffix_pos(file_full)
+    if (pos .gt. 0) then
+       file_part = file_full(1:pos - 1) // '.partial' // trim(file_full(pos:))
+    else
+       file_part = trim(file_full) // '.partial'
+    end if
+  end function checkpoint_partial_filename
+
+  !> Remove a partial checkpoint file, if there is one. Called on one rank.
+  !! @param file_part The name of the partial file.
+  subroutine remove_partial_file(file_part)
+    character(len=*), intent(in) :: file_part
+    character(len=NEKO_FNAME_LEN + 64) :: msg
+    logical :: exists
+    integer :: unit, ios
+
+    inquire(file = file_part, exist = exists)
+    if (.not. exists) return
+
+    open(newunit = unit, file = file_part, status = 'old', &
+         access = 'stream', iostat = ios)
+    if (ios .eq. 0) close(unit, status = 'delete', iostat = ios)
+
+    inquire(file = file_part, exist = exists)
+    if (exists) then
+       write(msg, '(3A)') 'optimizer: Could not remove the partial ' // &
+            'checkpoint file "', trim(file_part), '".'
+       call neko_error(trim(msg))
+    end if
+  end subroutine remove_partial_file
+
+  !> Rename a complete partial checkpoint file to its final name, replacing
+  !! any file of that name. Collective: every rank must have closed the
+  !! file, and all ranks return only once the rename is done.
+  !! @param file_part The name of the partial file.
+  !! @param file_full The final name of the checkpoint file.
+  subroutine commit_partial_file(file_part, file_full)
+    character(len=*), intent(in) :: file_part
+    character(len=*), intent(in) :: file_full
+    character(len=2 * NEKO_FNAME_LEN + 64) :: msg
+    integer :: ierr
+
+    call MPI_Barrier(NEKO_COMM)
+    ierr = 0
+    if (pe_rank .eq. 0) then
+       ierr = int(c_rename(trim(file_part) // c_null_char, &
+            trim(file_full) // c_null_char))
+    end if
+    call MPI_Bcast(ierr, 1, MPI_INTEGER, 0, NEKO_COMM)
+
+    if (ierr .ne. 0) then
+       write(msg, '(5A)') 'optimizer: Could not rename the checkpoint ' // &
+            'file "', trim(file_part), '" to "', trim(file_full), '".'
+       call neko_error(trim(msg))
+    end if
+  end subroutine commit_partial_file
 
   !> Load the optimizer checkpoint from a file based on file suffix.
   !! If `filename` is not given, the file is located from `path`/`basename`/
