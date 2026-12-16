@@ -53,7 +53,7 @@ module problem
   use json_module, only: json_file
   use json_utils, only: json_extract_item, json_get, json_get_or_default
   use simulation_m, only: simulation_t
-  use logger, only: neko_log, LOG_SIZE
+  use logger, only: neko_log
   use math, only: copy
   use time_state, only: time_state_t
   use vector_math, only: vector_add2, vector_cfill
@@ -66,6 +66,7 @@ module problem
   use utils, only: neko_error
   implicit none
   private
+  public :: time_after_steps
 
   !> The abstract problem type.
   type, public :: problem_t
@@ -77,6 +78,9 @@ module problem
      integer :: n_objectives = 0
      !> Number of constraints in the problem.
      integer :: n_constraints = 0
+     !> The time the last unsteady forward run started from: the start time
+     !! of the case, or the time of the checkpoint a restarted run read.
+     real(kind=dp) :: run_start_time = 0.0_dp
      !> Length of the last unsteady forward run. It is summed step by step
      !! as the functionals sum `value_weight`, so that it equals that of a
      !! functional without a time window bit for bit.
@@ -219,6 +223,9 @@ module problem
      procedure, pass(this) :: get_n_objectives => problem_get_num_objectives
      !> Return the number of constraints.
      procedure, pass(this) :: get_n_constraints => problem_get_num_constraints
+     !> Return the name of a constraint.
+     procedure, pass(this), public :: get_constraint_name => &
+          problem_get_constraint_name
 
      !> Return the logfile header
      procedure, pass(this) :: get_log_header => problem_get_log_header
@@ -257,6 +264,7 @@ contains
     this%n_design = 0
     this%n_objectives = 0
     this%n_constraints = 0
+    this%run_start_time = 0.0_dp
     this%run_time = 0.0_xp
     call this%u_initial%free()
     call this%v_initial%free()
@@ -547,6 +555,7 @@ contains
     class(design_t), intent(inout) :: design
     type(time_step_controller_t) :: dt_controller
     real(kind=dp) :: loop_start
+    type(time_state_t) :: sample_time
 
     call dt_controller%init(simulation%neko_case%params)
 
@@ -574,14 +583,20 @@ contains
     loop_start = MPI_WTIME()
     simulation%n_timesteps = 0
     this%run_time = 0.0_xp
+    ! A restart from a checkpoint moves the time, but not the start time
+    this%run_start_time = simulation%neko_case%time%t
     do while (.not. simulation%neko_case%time%is_done())
        simulation%n_timesteps = simulation%n_timesteps + 1
        ! step forward
        call simulation_step(simulation%neko_case, dt_controller, loop_start)
        this%run_time = this%run_time + &
             real(simulation%neko_case%time%dt, kind=xp)
-       ! accumulate objective value
-       call this%accumulate_objectives(design, simulation%neko_case%time)
+       ! accumulate objective value, at the time the adjoint run gives the
+       ! same sample, see `time_after_steps`
+       sample_time = simulation%neko_case%time
+       sample_time%t = time_after_steps(this%run_start_time, &
+            simulation%neko_case%time%dt, simulation%n_timesteps)
+       call this%accumulate_objectives(design, sample_time)
        ! save a checkpoint
        call simulation%state_recover%save()
     end do
@@ -600,16 +615,14 @@ contains
   !! @param this The problem.
   subroutine problem_check_objective_windows(this)
     class(problem_t), intent(inout) :: this
-    character(len=LOG_SIZE) :: log_buf
     integer :: i
 
     do i = 1, this%n_objectives
        if (this%objective_list(i)%objective%value_weight .gt. 0.0_xp) cycle
 
-       write (log_buf, '(A,A,A)') "Objective '", &
-            this%objective_list(i)%objective%get_name(), &
-            "' was never sampled; its time window misses the run."
-       call neko_log%warning(trim(log_buf))
+       call neko_log%warning("Objective '" // &
+            this%objective_list(i)%objective%get_name() // &
+            "' was never sampled; its time window misses the run.")
     end do
   end subroutine problem_check_objective_windows
 
@@ -621,7 +634,6 @@ contains
     type(time_step_controller_t) :: dt_controller
     real(kind=dp) :: loop_start
     real(kind=dp) :: cfl
-    real(kind=dp) :: total_time
     integer :: i, j
     type(time_state_t) :: accumulation_time
     logical :: have_scalar
@@ -661,10 +673,6 @@ contains
        call neko_error("State recovery not initialized.")
     end if
 
-    ! Total time of the forward simulation
-    total_time = real(simulation%n_timesteps, kind=dp) * &
-         simulation%adjoint_case%time%dt
-
     call profiler_start_region("Adjoint simulation")
 
     do i = simulation%n_timesteps, 1, -1
@@ -680,7 +688,10 @@ contains
        call simulation%state_recover%restore(i)
        ! accumulate objective sensitivity
        accumulation_time = simulation%adjoint_case%time
-       accumulation_time%t = total_time - simulation%adjoint_case%time%t
+       ! at the time the forward run sampled the restored state at, after i
+       ! of its steps, rather than one derived from the adjoint's own time
+       accumulation_time%t = time_after_steps(this%run_start_time, &
+            simulation%neko_case%time%dt, i)
        call this%accumulate_objective_sensitivities(design, accumulation_time)
        ! The step's forcings consume the same primal sample, so each
        ! objective gates and scales its forcing by its own window there.
@@ -689,14 +700,14 @@ contains
                accumulation_time, this%run_time)
        end do
        ! Step the adjoint backwards over forward step i, at the time that
-       ! step started from. The steps are all of the same length, so that
-       ! time is counted in steps from zero rather than taken off the length
-       ! of the run: the round-off of that difference can leave the last
-       ! step just before zero, outside the window of every source term
-       ! that starts there.
+       ! step started from. Like the time of a sample, it is counted in
+       ! steps from the time the run started from, rather than taken off the
+       ! length of the run: the round-off of that difference can leave the
+       ! last step just before the start, outside the window of every source
+       ! term that starts there.
        call simulation_adjoint_step(simulation%adjoint_case, dt_controller, &
-            cfl, loop_start, forward_time = &
-            real(i - 1, kind=dp) * simulation%adjoint_case%time%dt)
+            cfl, loop_start, forward_time = time_after_steps( &
+            this%run_start_time, simulation%neko_case%time%dt, i - 1))
     end do
 
     ! Each sample above pairs the restored velocity of step i with the
@@ -713,7 +724,7 @@ contains
     call field_copy(simulation%fluid%v, this%v_initial)
     call field_copy(simulation%fluid%w, this%w_initial)
     accumulation_time = simulation%adjoint_case%time
-    accumulation_time%t = 0.0_dp
+    accumulation_time%t = this%run_start_time
     do j = 1, this%n_objectives
        select type (o => this%objective_list(j)%objective)
        class is (augmented_lagrangian_objective_t)
@@ -1040,13 +1051,33 @@ contains
   !!
   !! This function constructs the sensitivity of the constraint values from the
   !! individual constraints.
+  !!
+  !! **Layout**: row \f$i\f$ of `sensitivity` holds the sensitivity of
+  !! constraint \f$i\f$, so the matrix is `(n_constraints, n_design)` and
+  !! *not* the other way round. That is asserted on below rather than assumed,
+  !! because a transposed allocation is silent at `n_constraints == 1` -- the
+  !! two shapes hold the same number of entries and the single row spans the
+  !! whole allocation -- and becomes memory corruption the moment a second
+  !! constraint is added. A caller got this wrong for exactly that reason.
+  !!
   !! @param[in] this The problem to update the objectives with.
-  !! @param[inout] sensitivity The matrix of all constraint sensitivities.
+  !! @param[inout] sensitivity The matrix of all constraint sensitivities,
+  !!        shaped `(n_constraints, n_design)`.
   subroutine problem_get_constraint_sensitivities(this, sensitivity)
     class(problem_t), intent(inout) :: this
-    type(matrix_t), target, intent(inout) :: sensitivity
-    real(kind=rp), pointer :: row(:)
-    integer :: i
+    type(matrix_t), intent(inout) :: sensitivity
+    character(len=128) :: shape_str
+    integer :: i, j
+
+    if (sensitivity%get_nrows() .ne. this%n_constraints .or. &
+         sensitivity%get_ncols() .ne. this%n_design) then
+       write(shape_str, '(A,I0,A,I0,A,I0,A,I0,A)') &
+            ' expected (', this%n_constraints, ', ', this%n_design, &
+            '), got (', sensitivity%get_nrows(), ', ', &
+            sensitivity%get_ncols(), ')'
+       call neko_error('get_constraint_sensitivities: the destination ' // &
+            'matrix must be (n_constraints, n_design);' // trim(shape_str))
+    end if
 
     ! Copy all constraint sensitivities to host, sync on last one
     do i = 1, this%n_constraints
@@ -1054,11 +1085,14 @@ contains
             DEVICE_TO_HOST, sync = i .eq. this%n_constraints)
     end do
 
+    ! Written element-wise rather than through a contiguous row pointer: a
+    ! row of a column-major matrix is strided, so remapping it onto a
+    ! contiguous array is non-conforming and aliases the neighbouring rows.
     do i = 1, this%n_constraints
-       row(1:this%n_design) => sensitivity%x(i, :)
-
-       call copy(row, this%constraint_list(i)%constraint%sensitivity%x, &
-            this%n_design)
+       do j = 1, this%n_design
+          sensitivity%x(i, j) = &
+               this%constraint_list(i)%constraint%sensitivity%x(j)
+       end do
     end do
 
     call sensitivity%copy_from(HOST_TO_DEVICE, sync = .true.)
@@ -1083,6 +1117,27 @@ contains
 
     n = this%n_constraints
   end function problem_get_num_constraints
+
+  !> Return the name of a constraint.
+  !!
+  !! The constraint list is private, so a caller selecting a constraint by
+  !! the name it was given in the case file has no other way to resolve it.
+  !!
+  !! @param[in] this The problem object.
+  !! @param[in] i 1-based index of the constraint, in case-file order.
+  !! @return The constraint's name.
+  function problem_get_constraint_name(this, i) result(name)
+    class(problem_t), intent(in) :: this
+    integer, intent(in) :: i
+    character(len=25) :: name
+
+    if (i .lt. 1 .or. i .gt. this%n_constraints) then
+       call neko_error('get_constraint_name: constraint index out of range')
+    end if
+
+    name = this%constraint_list(i)%constraint%name
+
+  end function problem_get_constraint_name
 
   !> Return the header for the problem.
   !! @param[in] this The problem object.
@@ -1132,24 +1187,27 @@ contains
   subroutine problem_append_log_headers(buff, functional)
     character(len=:), allocatable, intent(inout) :: buff
     class(base_functional_t), intent(in) :: functional
-    integer, parameter :: width = 256
-    character(len=width), allocatable :: headers(:)
-    integer :: j, n
+    integer, parameter :: min_width = 256
+    integer, parameter :: suffix_len = 32
+    integer :: j, n, width
 
     n = functional%get_log_size()
     if (n .lt. 1) return
 
-    allocate(headers(n))
-    call functional%get_log_headers(headers)
+    width = max(min_width, len(functional%get_name()) + suffix_len)
+    block
+      character(len=width) :: headers(n)
 
-    do j = 1, n
-       if (len_trim(headers(j)) .eq. width) then
-          call neko_log%warning("Log header may be truncated: " // headers(j))
-       end if
-       buff = buff // ", " // trim(headers(j))
-    end do
+      call functional%get_log_headers(headers)
 
-    deallocate(headers)
+      do j = 1, n
+         if (len_trim(headers(j)) .eq. width) then
+            call neko_log%warning("Log header may be truncated: " // &
+                 headers(j))
+         end if
+         buff = buff // ", " // trim(headers(j))
+      end do
+    end block
   end subroutine problem_append_log_headers
 
   !> Return the base log size (excluding iter and optimizer extras).
@@ -1179,4 +1237,30 @@ contains
     end if
 
   end function problem_get_log_size
+
+  !> The time of an unsteady run after a number of its time steps.
+  !!
+  !! The time is counted in steps from the time the run starts from, rather
+  !! than summed step by step as the simulation's own time is. The round-off
+  !! of that sum grows with the number of steps, and after a few hundred
+  !! thousand of them it reaches the tolerance of `1e-6 * dt` that the time
+  !! windows of the functionals allow. A window boundary on a step could then
+  !! be decided differently by the forward run and by the adjoint run, which
+  !! sums a time of its own. Both therefore take the time of a sample from
+  !! here, and the adjoint run the time of each of its steps too.
+  !! @note All the steps are of the same length: `simulation_t` rejects a
+  !! variable time step for an unsteady problem. With a variable one the time
+  !! after each step would have to be recorded instead.
+  !! @param start_time The time the run starts from.
+  !! @param dt The time step.
+  !! @param n_steps The number of time steps taken.
+  !! @return The time after `n_steps` time steps.
+  pure function time_after_steps(start_time, dt, n_steps) result(t)
+    real(kind=dp), intent(in) :: start_time
+    real(kind=dp), intent(in) :: dt
+    integer, intent(in) :: n_steps
+    real(kind=dp) :: t
+
+    t = start_time + real(n_steps, kind=dp) * dt
+  end function time_after_steps
 end module problem

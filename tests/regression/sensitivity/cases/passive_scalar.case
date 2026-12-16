@@ -17,6 +17,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 1.0,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
@@ -27,7 +28,7 @@
                     "type": "jacobi"
                 },
                 "absolute_tolerance": 1e-16,
-                "max_iterations": 50
+                "max_iterations": 130
             },
             "pressure_solver": {
                 "type": "gmres",
@@ -35,7 +36,7 @@
                     "type": "hsmg"
                 },
                 "absolute_tolerance": 1e-12,
-                "max_iterations": 50
+                "max_iterations": 140
             },
             "boundary_conditions": [
                 {
@@ -52,6 +53,7 @@
         "scalar": {
             "enabled": true,
             "Pe": 20.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {
@@ -153,10 +155,15 @@
         // MPI ranks, Neko 7eeba5e64; re-derive under the conditions listed in
         // tests/unit/sensitivity/readme.md.
         "fd_test_tolerance": 4.0e-5,
-        "domain": {
-            "type": "point_zone",
-            "zone_name": "optimization_domain"
-        },
+        // fd_test_directions: `gradient` and `local` only, for cost. One run
+        // of the whole test (dp CPU, 2 ranks, 2026-12-10, one run) took
+        // 2473 s, 46 % of the 5400 s TIMEOUT, for 10 solves. All four
+        // directions (16 solves) were not run; the estimate made before this
+        // measurement, 2910 s for the 10 solves, was 18 % above what the run
+        // took, so it is no basis for a figure for 16. Without `void` and
+        // `solid` the check does not see an error orthogonal to the
+        // sensitivity or one confined to the exterior.
+        "fd_test_directions": ["gradient", "local"],
         "design": {
             "type": "brinkman",
             "mapping": [
@@ -176,6 +183,10 @@
                 "base_value": 0.0,
                 "zone_value": 1.0,
                 "zone_name": "initial_ball"
+            },
+            "domain": {
+                "type": "point_zone",
+                "zone_name": "optimization_domain"
             }
         },
         "solver": {

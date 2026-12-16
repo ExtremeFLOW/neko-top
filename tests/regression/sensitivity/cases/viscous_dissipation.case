@@ -29,6 +29,7 @@
         "fluid": {
             "scheme": "pnpn",
             "Re": 1.0,
+            "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
                 "value": [ 0.0, 0.0, 0.0 ]
@@ -60,8 +61,15 @@
         },
         "simulation_components": [
             {
+                // The tolerance is negative so that it is never met: every
+                // forward solve runs to end_time, and the unperturbed and
+                // perturbed states the finite difference compares are taken
+                // at the same time. With a positive tolerance the unperturbed
+                // and perturbed solves stopped at different steps, or not at
+                // all: the criterion of the unperturbed solve fluctuates near
+                // 1e-10, and the perturbed solves decay more slowly.
                 "type": "steady",
-                "tol": 1e-10,
+                "tol": -1.0,
                 "compute_control": "tsteps",
                 "compute_value": 1
             }
@@ -93,10 +101,6 @@
         // MPI ranks, Neko 7eeba5e64; re-derive under the conditions listed in
         // tests/unit/sensitivity/readme.md.
         "fd_test_tolerance": 5.0e-5,
-        "domain": {
-            "type": "point_zone",
-            "zone_name": "optimization_domain"
-        },
         "design": {
             "type": "brinkman",
             "mapping": [
@@ -116,6 +120,10 @@
                 "base_value": 0.0,
                 "zone_value": 1.0,
                 "zone_name": "initial_ball"
+            },
+            "domain": {
+                "type": "point_zone",
+                "zone_name": "optimization_domain"
             }
         },
         "solver": {

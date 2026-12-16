@@ -211,6 +211,8 @@ contains
     call set_optimization_ic_uniform(fld, base_value)
     call cfill_mask(fld%x, zone_value, size, zone%mask%get(), zone%size)
 
+    nullify(zone)
+
   end subroutine set_optimization_ic_point_zone
 
   !> Set the initial condition of the design based on a field.
@@ -287,9 +289,7 @@ contains
 
           write (log_buf, '(A,ES12.6)') "Tolerance     : ", tolerance
           call neko_log%message(log_buf)
-          write (log_buf, '(A,A)') "Mesh file     : ", &
-               trim(mesh_file_name)
-          call neko_log%message(log_buf)
+          call neko_log%message("Mesh file     : " // trim(mesh_file_name))
 
        end if ! if mesh_file_name .eq. none
 

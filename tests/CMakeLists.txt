@@ -10,7 +10,7 @@ add_custom_target(Tests
     DEPENDS neko-top
 )
 set_target_properties(Tests PROPERTIES
-    EXCLUDE_FROM_ALL $<IF:$<BOOL:BUILD_TESTING>,FALSE,TRUE>
+    EXCLUDE_FROM_ALL $<IF:$<BOOL:${BUILD_TESTING}>,FALSE,TRUE>
     FOLDER "Tests"
 )
 
@@ -19,10 +19,11 @@ set_target_properties(Tests PROPERTIES
 set(SHARED_TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/shared)
 
 # ============================================================================ #
-# Add subdirectories for unit and regression tests.
+# Add subdirectories for unit, regression and install tests.
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/unit)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/regression)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/install)
 
 # ============================================================================ #
 # Lint the registered tests: every DEPENDS entry must name an existing test.

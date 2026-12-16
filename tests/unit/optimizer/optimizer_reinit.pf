@@ -134,7 +134,7 @@ contains
     out_of_time = this%opt%out_of_time(1000.0_rp)
     msg = 'a 1000 s step must be out of a 100 s run time'
     @assertTrue(out_of_time, msg)
-    this%opt%norm2_design_change = 1.0_rp
+    this%opt%norm_design_change = 1.0_rp
 
     ! The second run, from the same settings
     call this%opt%free()
@@ -142,7 +142,7 @@ contains
     call parameters%destroy()
 
     msg = 'the design-change norm of the first run must not carry over'
-    @assertEqual(0.0_rp, this%opt%norm2_design_change, msg)
+    @assertEqual(0.0_rp, this%opt%norm_design_change, msg)
     out_of_time = this%opt%out_of_time(1.0_rp)
     msg = 'the runtime estimate of the first run must not carry over'
     @assertFalse(out_of_time, msg)

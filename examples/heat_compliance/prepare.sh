@@ -4,7 +4,7 @@
 # Define the help function
 
 function help() {
-    echo -e "run.sh [-N#]"
+    echo -e "prepare.sh [-N#]"
     echo -e "  Generate a Gmsh mesh for a 3x3x3 cube."
     echo -e ""
     echo -e "  N is the number of cells per coarse square in x and y."
@@ -15,7 +15,7 @@ function help() {
     echo -e "  All other external boundaries have boundary id 1."
     echo -e ""
     echo -e "  Example usage:"
-    echo -e "    run.sh -N2"
+    echo -e "    prepare.sh -N2"
     echo -e ""
     echo -e " Options:"
     echo -e "  -h, --help  Show this help message and exit."

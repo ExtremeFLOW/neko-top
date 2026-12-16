@@ -1,5 +1,9 @@
 # CMakeLists.txt for the MMA unit tests.
 #
+# mma_device_maxval3: the device maximum that bounds the step length of the
+# device pdip subsolver must equal the same maximum on the host. It checks the
+# device backend only, and passes without checking anything in a CPU build.
+#
 # mma_kkt_nan: a NaN sensitivity on one rank must make the max-norm of the CPU
 # KKT residual NaN on every rank, for both subsolvers, so that the optimiser
 # cannot read a NaN design as converged. It needs two ranks on every backend,
@@ -9,6 +13,14 @@
 # mma_empty_rank: an MMA solve with every design variable on one of the two
 # ranks must match the same solve spread over both, for both subsolvers and
 # both backends. It needs two ranks on every backend, for the same reason.
+#
+# mma_dip_bisection: with the option bisection, the dual subsolver for a
+# single constraint must converge on a subproblem on which the plain Newton
+# iteration on the multiplier cycles between two plateaus of the dual
+# derivative, and must log an epsilon level that ends unconverged. The option
+# must be off by default, and an error with pdip or more than one constraint.
+# The design variables are spread over two ranks, so it is registered here
+# like the other two-rank tests.
 #
 # mma_checkpoint_cpu_backend: saving an HDF5 checkpoint of a cpu-backend MMA
 # must not change its state, which on a device build lives only on the host.
@@ -22,6 +34,29 @@ set(CMAKE_FOLDER "Tests/Unit/MMA")
 
 # ============================================================================ #
 # Define the tests themselves
+
+add_pfunit_ctest(mma_device_maxval3
+    TEST_SOURCES mma_device_maxval3.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+
+add_dependencies(Unit
+    mma_device_maxval3
+)
+
+set_tests_properties(mma_device_maxval3 PROPERTIES
+    LABELS "unit;mma"
+    ENVIRONMENT "NEKO_LOG_FILE=mma_device_maxval3.log"
+    TIMEOUT 120
+)
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(mma_device_maxval3 PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
 
 add_pfunit_ctest(mma_kkt_nan
     TEST_SOURCES mma_kkt_nan.pf
@@ -67,6 +102,29 @@ set_tests_properties(mma_empty_rank PROPERTIES
 
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     target_compile_options(mma_empty_rank PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+add_pfunit_ctest(mma_dip_bisection
+    TEST_SOURCES mma_dip_bisection.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 2
+)
+
+add_dependencies(Unit
+    mma_dip_bisection
+)
+
+set_tests_properties(mma_dip_bisection PROPERTIES
+    LABELS "unit;mma"
+    ENVIRONMENT "NEKO_LOG_FILE=mma_dip_bisection.log"
+    TIMEOUT 120
+)
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(mma_dip_bisection PRIVATE
         $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
     )
 endif()
