@@ -42,6 +42,13 @@ function help() {
     echo -e "\t                  Release (default Release, Testing with -t)"
     echo -e "\tNEKO_FCFLAGS      Override Fortran flags for Neko's own configure"
     echo -e "\tNEKO_CFLAGS       Override C flags for Neko's own configure"
+    echo -e "\tNEKO_CXXFLAGS     Override C++ flags for Neko's own configure"
+    echo -e "\tPYTHON_BIN        Python for the ADIOS2 bindings (default"
+    echo -e "\t                  python3, else python)"
+    echo -e "\tADIOS2_ENABLE_SST     Build ADIOS2's SST engine (default ON)"
+    echo -e "\tADIOS2_ENABLE_PYTHON  Build ADIOS2's Python bindings (default ON)"
+    echo -e "\tADIOS2_ENABLE_HDF5    Build ADIOS2's HDF5 engine (default OFF)"
+    echo -e "\tADIOS2_CXXFLAGS       Extra C++ flags for the ADIOS2 build"
 }
 
 # ============================================================================ #

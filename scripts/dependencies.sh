@@ -444,7 +444,6 @@ function find_adios2() {
     fi
 
     export ADIOS2_DIR="$(realpath "$ADIOS2_DIR")"
-    export ADIOS2_PATH="$ADIOS2_DIR"
     export PATH="$ADIOS2_DIR/bin:$PATH"
 
     [ -d "$ADIOS2_DIR/lib/pkgconfig" ] && \
@@ -868,16 +867,6 @@ function check_environment() {
     export MAIN_DIR=${MAIN_DIR:-$(realpath $(dirname $0)/../)}
     export EXTERNAL_DIR=${EXTERNAL_DIR:-$HOME/tmp/external}
 
-    if [ -f "$MAIN_DIR/config/dependency-versions.env" ]; then
-        source $MAIN_DIR/config/dependency-versions.env
-    fi
-
-    if [ -z "$EXTERNAL_DIR" ]; then
-        echo "Environment EXTERNAL_DIR is not set."
-        echo "Default path will be used: $HOME/tmp/external"
-        EXTERNAL_DIR="$HOME/tmp/external"
-    fi
-
-    mkdir -p "$EXTERNAL_DIR"
-    export EXTERNAL_DIR="$(realpath "$EXTERNAL_DIR")"
+    source $MAIN_DIR/config/dependency-versions.env
+    mkdir -p $EXTERNAL_DIR
 }

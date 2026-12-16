@@ -102,7 +102,7 @@
         "i_stream": 10,
         "dtype": "double",
         "output_reconstruction": false,
-        "write_modes": true
+        "write_modes": false
     },
     "optimization": {
         "design": {

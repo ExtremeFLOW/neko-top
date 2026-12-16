@@ -466,7 +466,7 @@ def check_mode_output_options(cfg: PODConfig) -> None:
 
 
 def load_pod_config(case_path: str) -> tuple[dict, PODConfig]:
-    """Read the case file and validate the ``state_recovery`` block.
+    """Read the case file and validate ``unsteady`` and ``state_recovery``.
 
     Called on every rank before any MPI communication with Neko, so that a
     bad case file stops the launch at once. Keys and defaults match the
@@ -489,6 +489,17 @@ def load_pod_config(case_path: str) -> tuple[dict, PODConfig]:
         With the offending key and value in the message.
     """
     case = load_case_config(case_path)
+
+    # Neko-TOP reads "unsteady" (default false) and creates state recovery,
+    # and so the POD streams, only for unsteady problems.
+    unsteady = case.get("unsteady", False)
+    if unsteady is not True:
+        raise PODConfigError(
+            f"unsteady = {_show(unsteady)} in '{case_path}', but Neko-TOP "
+            "uses state recovery, and opens the POD streams, only for "
+            'unsteady problems. Set "unsteady": true, or run the case '
+            "without the POD driver."
+        )
 
     if "state_recovery" not in case:
         raise PODConfigError(

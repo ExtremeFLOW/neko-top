@@ -20,7 +20,9 @@ set -euo pipefail
 #                       (default 20).
 #   NEKO_GS_COMM        Neko's gather-scatter communication under srun
 #                       (default MPI).
-#   LOG_FILE            output of both programs (default mpmd.log).
+#   LOG_FILE            output of the launch: the Python driver and the
+#                       standard error of both programs, Neko-TOP's log too
+#                       unless NEKO_LOG_FILE is set (default mpmd.log).
 # The launcher variables (NEKO_LAUNCHER, NEKO_LAUNCHER_FLAGS, PY_THREADS,
 # PYTHON_BIN) and NEKO_POD_OPEN_TIMEOUT are described in
 # scripts/mpmd_run_helpers.sh.

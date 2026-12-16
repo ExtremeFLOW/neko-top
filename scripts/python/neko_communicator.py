@@ -39,8 +39,10 @@ rank 0 and rank 0 of the Python communicator:
 - ``MODE_ADJOINT`` + ``PHASE_ADJ_RUNNING`` is Python's reply that the POD
   modes and the time coefficients are ready, so Neko may enter the adjoint
   restore. Neko also sends it once per adjoint run; Python ignores that.
-- ``MODE_ADJOINT`` + ``PHASE_ADJ_DONE`` means the adjoint window is
-  complete: the Python side discards the old POD state and waits for a new
+- ``MODE_ADJOINT`` + ``PHASE_ADJ_DONE`` means the previous window is over.
+  Neko sends it on reset after an adjoint pass, or after a forward run that
+  saved any step, so it also ends a forward window that had no adjoint
+  pass. The Python side discards the old POD state and waits for a new
   forward window.
 - ``MODE_STOP`` is the terminal shutdown message. Neko pairs it with
   ``PHASE_ADJ_DONE`` as a placeholder; the phase carries no meaning once
@@ -288,16 +290,29 @@ def get_peer_root(world_size: Optional[int] = None) -> int:
         raise ValueError(
             f"{PEER_ROOT_ENV}={value!r} is not an integer."
         ) from exc
-    if peer_root < 0:
-        raise ValueError(
-            f"{PEER_ROOT_ENV}={peer_root} must be non-negative."
-        )
-    if world_size is not None and peer_root >= world_size:
-        raise ValueError(
-            f"{PEER_ROOT_ENV}={peer_root} is not a rank of MPI_COMM_WORLD, "
-            f"which has {world_size} rank(s) (valid: 0 to {world_size - 1})."
-        )
+    if peer_root < 0 or (world_size is not None and peer_root >= world_size):
+        raise ValueError(not_in_world_message(peer_root, world_size))
     return peer_root
+
+
+def not_in_world_message(peer_root: int, world_size: Optional[int]) -> str:
+    """Return the error text for a peer root outside the world. Pure.
+
+    Neko-TOP (``neko_ctrl_mod.f90``) applies the same rule and reports it
+    in the same form, so that the two programs report a wrong
+    ``NEKO_CTRL_PEER_ROOT`` alike.
+
+    Parameters
+    ----------
+    peer_root : int
+        World rank from ``NEKO_CTRL_PEER_ROOT``.
+    world_size : int, optional
+        Number of ranks in ``MPI_COMM_WORLD``, if known.
+    """
+    text = f"{PEER_ROOT_ENV} is {peer_root}, not a rank of MPI_COMM_WORLD"
+    if world_size is None:
+        return text + "."
+    return text + f", which has {world_size} rank(s)."
 
 
 def make_local_comm(world: MPI.Comm) -> MPI.Comm:
@@ -362,7 +377,9 @@ def check_peer_root(
     """Check that the control peer is a rank of the other program.
 
     Pure; called on every rank after the communicator split and before any
-    stream is opened.
+    stream is opened. Neko-TOP applies the same rule to its own value: the
+    peer root must be inside the world and not one of the program's own
+    ranks.
 
     Parameters
     ----------
@@ -382,10 +399,7 @@ def check_peer_root(
         part of the launch).
     """
     if not 0 <= peer_root < world_size:
-        raise ValueError(
-            f"{PEER_ROOT_ENV}={peer_root} is not a rank of MPI_COMM_WORLD, "
-            f"which has {world_size} rank(s)."
-        )
+        raise ValueError(not_in_world_message(peer_root, world_size))
     if len(python_world_ranks) >= world_size:
         raise ValueError(
             f"All {world_size} rank(s) of MPI_COMM_WORLD belong to the "
@@ -394,7 +408,7 @@ def check_peer_root(
         )
     if peer_root in python_world_ranks:
         raise ValueError(
-            f"{PEER_ROOT_ENV}={peer_root} is a rank of the Python peer "
+            f"{PEER_ROOT_ENV} is {peer_root}, a rank of the Python peer "
             f"(world ranks {min(python_world_ranks)} to "
             f"{max(python_world_ranks)}), but it must be the world rank of "
             "Neko's rank 0."

@@ -86,8 +86,9 @@ function mpmd_configure_local_runtime() {
     local root_dir=$1
     local repo_root
     local pyexe
-    local pyver
-    local legacy_dir
+    local adios2_lines
+    local name
+    local value
 
     repo_root=$(mpmd_find_repo_root "${root_dir}") || return 1
 
@@ -99,47 +100,28 @@ function mpmd_configure_local_runtime() {
         mpmd_prepend_path_var LD_LIBRARY_PATH "${NEKO_DIR}/lib"
     fi
 
-    if [ -z "${ADIOS2_DIR:-}" ] && [ -d "${repo_root}/external/adios2" ]; then
-        export ADIOS2_DIR="${repo_root}/external/adios2"
+    # The ADIOS2 prefix and the directories of its libraries and Python
+    # bindings come from the runtime validator, which applies the same rule
+    # when it is run by hand. A notice goes to stdout: scripts/functions.sh
+    # treats output on stderr as a failure.
+    pyexe=$(mpmd_python_exe 2>/dev/null || true)
+    if [ -n "${pyexe}" ]; then
+        adios2_lines=$("${pyexe}" -B \
+            "${repo_root}/scripts/python/validate_mpmd_runtime.py" \
+            --adios2-env) || return 1
+        while IFS=$'\t' read -r name value; do
+            case "${name}" in
+                ADIOS2_DIR) export ADIOS2_DIR="${value}" ;;
+                LD_LIBRARY_PATH|PYTHONPATH)
+                    mpmd_prepend_path_var "${name}" "${value}" ;;
+                NOTICE) echo "Notice: ${value}" ;;
+            esac
+        done <<< "${adios2_lines}"
     fi
     if [ -n "${ADIOS2_DIR:-}" ]; then
-        # Resolve a relative prefix as scripts/dependencies.sh does.
-        if [[ "${ADIOS2_DIR:0:1}" != "/" ]]; then
-            ADIOS2_DIR="${EXTERNAL_DIR:-${repo_root}/external}/${ADIOS2_DIR}"
-        fi
-        ADIOS2_DIR=$(realpath "${ADIOS2_DIR}")
-        export ADIOS2_DIR
-        export ADIOS2_PATH="${ADIOS2_DIR}"
         mpmd_prepend_path_var PATH "${ADIOS2_DIR}/bin"
-        mpmd_prepend_path_var LD_LIBRARY_PATH "${ADIOS2_DIR}/lib"
-        mpmd_prepend_path_var LD_LIBRARY_PATH "${ADIOS2_DIR}/lib64"
         mpmd_prepend_path_var PKG_CONFIG_PATH "${ADIOS2_DIR}/lib/pkgconfig"
         mpmd_prepend_path_var PKG_CONFIG_PATH "${ADIOS2_DIR}/lib64/pkgconfig"
-
-        # find_adios2 installs the Python bindings under the prefix.
-        pyexe=$(mpmd_python_exe 2>/dev/null || true)
-        if [ -n "${pyexe}" ]; then
-            pyver=$("${pyexe}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
-            mpmd_prepend_path_var PYTHONPATH \
-                "${ADIOS2_DIR}/lib/python${pyver}/site-packages"
-            mpmd_prepend_path_var PYTHONPATH \
-                "${ADIOS2_DIR}/lib64/python${pyver}/site-packages"
-
-            # Older versions of find_adios2 installed the bindings outside the
-            # prefix, in <repository>/lib/pythonX.Y/site-packages. Keep using
-            # such an install, with a notice on stdout (scripts/functions.sh
-            # treats stderr output as a failure).
-            legacy_dir="${repo_root}/lib/python${pyver}/site-packages"
-            if [ ! -d "${ADIOS2_DIR}/lib/python${pyver}/site-packages" ] &&
-                [ ! -d "${ADIOS2_DIR}/lib64/python${pyver}/site-packages" ] &&
-                [ -d "${legacy_dir}/adios2" ]
-            then
-                echo "Notice: using the ADIOS2 Python bindings in" \
-                    "${legacy_dir}, outside ADIOS2_DIR. Rebuild ADIOS2 with" \
-                    "scripts/dependencies.sh to install them under the prefix."
-                mpmd_prepend_path_var PYTHONPATH "${legacy_dir}"
-            fi
-        fi
     fi
 }
 
@@ -280,7 +262,6 @@ function mpmd_print_runtime_env() {
     echo "CONDA_PREFIX:       ${CONDA_PREFIX:-<unset>}"
     echo "VIRTUAL_ENV:        ${VIRTUAL_ENV:-<unset>}"
     echo "ADIOS2_DIR:         ${ADIOS2_DIR:-<unset>}"
-    echo "ADIOS2_PATH:        ${ADIOS2_PATH:-<unset>}"
     echo "PYTHONPATH:         ${PYTHONPATH:-<unset>}"
     echo "LD_LIBRARY_PATH:    ${LD_LIBRARY_PATH:-<unset>}"
     echo "---------------------------------------------------------"
@@ -322,7 +303,7 @@ function mpmd_report_launch() {
     local log_file=$2
     local launcher=$3
 
-    grep -iE '\*\*\* error' "${log_file}" >&2 || true
+    grep -aiE '\*\*\* error' "${log_file}" >&2 || true
     if [ "${rc}" -ne 0 ]; then
         echo "Error: the MPMD launch through ${launcher} failed with exit" \
             "status ${rc}. See ${log_file}." >&2

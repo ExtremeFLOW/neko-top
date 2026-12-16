@@ -16,10 +16,12 @@
 #SBATCH --gpus-per-node=8
 #SBATCH --mem=480GB
 
-# Time specifications (dd-hh:mm:ss). If the case file sets the optimiser's
-# "max_runtime", keep this at least as long: the optimiser stops itself
-# before max_runtime and the job is then requeued, but a shorter --time
-# lets Slurm kill the job first, with no requeue.
+# Time specifications (dd-hh:mm:ss). The example's case file does not set the
+# optimiser's "max_runtime"; if you set it, keep this at least as long. The
+# optimiser stops before that limit and writes its runtime checkpoint, and
+# scripts/functions.sh requeues the job, which resumes the optimisation from
+# that checkpoint. A requeued POD job has not been run. POD state recovery
+# rejects only case.restart_file, a restart of the forward run.
 #SBATCH --time=00-00:20:00
 
 # Notification options
@@ -76,8 +78,8 @@ export SLURM_KILL_BAD_EXIT=1
 # 2,3,4,5,6,7,10,11,12,13,14,15,18,19,20,21,22,23,26,27,28,29,30,31,\
 # 34,35,36,37,38,39,42,43,44,45,46,47,50,51,52,53,54,55,58,59,60,61,62,63"
 
-# Match the working pySEMTools/checkpointing launch path: the example-local
-# run.sh owns the shared MPMD launch and the delayed select_gpu wrapper.
+# The example's run.sh owns the MPMD launch and the delayed select_gpu
+# wrapper; the settings below are passed to it.
 export CASE_FILE="${CASE_FILE:-low_Re_2nodes.case}"
 export PYTHON_BIN="${PYTHON_BIN:-$(command -v python3 || command -v python)}"
 export PYTHON_SCRIPT="${PYTHON_SCRIPT:-${MAIN_DIR}/scripts/python/pod_state_recover.py}"
