@@ -138,6 +138,12 @@ export CUDA_ARCH=80
 export NEKO_DIR=$HOME/neko
 ```
 
+For CUDA builds, `CUDA_ARCH` must be explicitly specified before running
+`setup.sh` (for example `export CUDA_ARCH=80`).
+
+Additional examples of the preparation script for specific systems can be seen
+in the section on clusters: \subpage clusters.
+
 ### ADIOS2 and Python for POD state recovery {#installation-pod}
 
 POD state recovery (see [Unsteady simulations](@ref unsteady_pod)) streams data
@@ -151,8 +157,9 @@ rest of the installation:
 
 Three pieces have to agree on one MPI library and one Python interpreter:
 `mpi4py`, the ADIOS2 Python bindings and the MPI that launches Neko-TOP. The
-order of the build therefore matters, and a Python environment (a `venv`) made
-first is the single policy of this repository:
+order of the build therefore matters. The steps below use a Python `venv` made
+first; the run scripts use the interpreter named by `PYTHON_BIN`, else the first
+`python3` (then `python`) on the `PATH`:
 
 1. **Select the MPI library and its compiler wrappers** that will build and
    launch everything, for example with `module load` on a cluster. Every
@@ -161,8 +168,9 @@ first is the single policy of this repository:
    `python3 -m venv /path/to/pod-venv` and `source /path/to/pod-venv/bin/activate`.
    The interpreter needs its development headers (`Python.h`, in a package such
    as `python3-dev`), which the build of `mpi4py` and of the ADIOS2 bindings
-   both need. Put the `source` line in your `prepare.env` so that `setup.sh`,
-   `run.sh` and the batch jobs all use the same environment.
+   both need. Put the `source` line in your `prepare.env`, next to the
+   `ADIOS2_DIR` line of step 4, so that `setup.sh`, `run.sh` and the batch jobs
+   all use the same environment.
 3. **Install the Python packages** with the file that pins them:
    ```sh
    MPICC=mpicc python -m pip install --no-cache-dir \
@@ -172,28 +180,71 @@ first is the single policy of this repository:
    `mpi4py` from source (`--no-binary`), because a binary wheel assumes its own
    MPI library, and installs `pySEMTools` from GitHub at a pinned commit, so the
    step needs `git` and network access. `mpi4py` has to be there before ADIOS2 is
-   built: the ADIOS2 Python bindings are built with MPI only if `mpi4py` is found
-   when ADIOS2 is configured. The pinned `numpy` needs Python 3.12 or newer. On
-   Python 3.10 or 3.11, replace the `numpy` line with `numpy>=2,<3`, as the header
-   of the file explains; that combination has not been run. For the optional mode
-   output in `vtkhdf` format on several Python ranks, `h5py` has to be built with
-   MPI; the file gives the command.
+   built: with MPI on, which `setup.sh` selects, ADIOS2's configure fails if
+   `mpi4py` is not installed in that interpreter. The pinned `numpy` needs
+   Python 3.12 or newer. On Python 3.10 or 3.11, replace the `numpy` line with
+   `numpy>=2,<3`, as the header of the file explains; that combination has not
+   been run. For the optional mode output in `vtkhdf` format on several Python
+   ranks, `h5py` has to be built with MPI; the file gives the command.
 4. **Build ADIOS2, Neko and Neko-TOP** with `setup.sh`, in the shell of steps 1
-   and 2:
+   and 2. Put the ADIOS2 prefix in `prepare.env`, with the `source` line of
+   step 2:
    ```sh
    export ADIOS2_DIR=adios2        # a relative value means external/adios2
+   ```
+   and run
+   ```sh
    ./setup.sh -e
    ```
-   `setup.sh` builds ADIOS2 into `ADIOS2_DIR` if there is no
-   `bin/adios2-config` there, configures Neko with `--with-adios2`, and builds
-   Neko-TOP and the examples. A prefix with an `adios2-config` is used as it is;
-   its Python bindings must then match the `venv`. A read-only prefix without one
-   is an error.
-5. **Check the Python side** before the first launch, with the interpreter that
-   will run the driver:
+   `setup.sh` reads `prepare.env`, and so does `run.sh`. `ADIOS2_DIR` has to be
+   in the environment of every `setup.sh` call, and so belongs there and not in
+   the interactive shell only. If it is missing, `setup.sh` configures Neko-TOP
+   without POD state recovery: the CMake output says `ADIOS2_DIR not set; ADIOS2
+   support disabled.`, its summary shows `ADIOS2: Disabled (ADIOS2_DIR not
+   set)`, the closing summary of `setup.sh` shows `ADIOS2: NO`, and a case
+   with `"type": "pod"` stops at start-up with the message `POD state recovery
+   requires ADIOS2`. A build directory configured with ADIOS2 is configured
+   again without it.
+
+   With `ADIOS2_DIR` set, `setup.sh` does the following, in this order, before
+   it builds Neko-TOP (see [below](@ref installation-adios2) for the options):
+
+   - A relative `ADIOS2_DIR` is taken under `external/` of Neko-TOP.
+   - If the prefix holds `bin/adios2-config`, that ADIOS2 is used as it is; its
+     Python bindings must then match the `venv`. Otherwise, a prefix that exists
+     and cannot be written to is an error, and in any other case ADIOS2 is built
+     and installed into the prefix: the release `ADIOS2_VERSION` is cloned
+     there first if the directory is missing or empty (a non-empty directory
+     without `adios2-config` is taken to hold the ADIOS2 source).
+   - The prefix is put on `PATH`, `PKG_CONFIG_PATH` and `LD_LIBRARY_PATH`, and
+     the Python bindings on `PYTHONPATH`, for the rest of that `setup.sh` run.
+   - When Neko is built (see `find_neko` in `scripts/dependencies.sh`:
+     `configure` runs only if there is no `configure` or no `Makefile` in
+     `NEKO_DIR`, or with `--clean-neko`), it is configured with `--with-adios2=<prefix>`, and the
+     ADIOS2 C++ libraries that `adios2-config --cxx-libs` lists, with
+     `-lstdc++`, are passed in `LIBS`. A Neko that is already configured and
+     installed is used as it is, and must have been built with ADIOS2.
+   - Neko-TOP and, with `-e`, the examples are configured and built against it.
+     CMake stops if Neko was built without ADIOS2.
+
+   \note The ADIOS2, Neko and Neko-TOP builds were each done with these options
+   given by hand; this route through `setup.sh` as a whole has not been run end
+   to end.
+5. **Check the Python side** before the first launch. The run scripts of the POD
+   examples do this themselves before every launch, and stop with one `Error:`
+   line per problem; to run the check by hand, from the root of Neko-TOP, with
+   the `venv` active:
    ```sh
    python scripts/python/validate_mpmd_runtime.py
    ```
+   The script does not read `prepare.env`. For an ADIOS2 prefix other than
+   `external/adios2`, run `source prepare.env` first, or set `ADIOS2_DIR` for
+   the command.
+   The script takes the ADIOS2 prefix from `ADIOS2_DIR` (a relative value under
+   `external/`; if the variable is unset, `external/adios2` when it exists),
+   puts `lib` and `lib64` of the prefix on `LD_LIBRARY_PATH` and their
+   `python<X.Y>/site-packages` on `PYTHONPATH`, and restarts itself once to make
+   them take effect, so the command works in a shell in which neither is set.
    It prints the versions and locations of Python, `numpy`, `mpi4py` (and the MPI
    library it is linked with), the ADIOS2 bindings, `pySEMTools` and `h5py`, and
    imports the driver modules. The exit status is 0 if the driver can run, and 1
@@ -218,7 +269,7 @@ the compilers from `MPICC` and `MPICXX`. The variables of the table
 - `ADIOS2_ENABLE_PYTHON` and `ADIOS2_ENABLE_SST` (both `ON`) switch the bindings
   and the SST engine. The POD driver needs both.
 - `ADIOS2_ENABLE_HDF5` is `OFF`. With `ON` ADIOS2's HDF5 engine is built against
-  the HDF5 that `setup.sh` finds; the POD streams use SST only. (Earlier versions switched it on whenever `HDF5_DIR` was set.)
+  the HDF5 that `setup.sh` finds; the POD streams use SST only.
 - `ADIOS2_CXXFLAGS` is passed as the C++ flags of the ADIOS2 build. ADIOS2 2.10.1
   does not compile with GCC 15 as it is, because its bundled `yaml-cpp` misses an
   include; `ADIOS2_CXXFLAGS="-include cstdint"` fixes that without changing the
@@ -234,7 +285,7 @@ contains both; whether a given release of Neko does has not been checked.
 
 \warning Neko has to be built with ADIOS2 too. Neko compiles its streaming code
 into `libneko.a` only if its `configure` found ADIOS2, and a Neko-TOP built for
-POD against a Neko without it used to build and then hang at run time. CMake now
+POD against a Neko without it builds and then hangs at run time. CMake therefore
 stops at configure if `ADIOS2_DIR` is set and the Neko it links was built
 without ADIOS2, and tells you to rebuild Neko (`./setup.sh --clean-neko`, with
 `ADIOS2_DIR` set) or to unset `ADIOS2_DIR`. A Neko you configured yourself
@@ -250,21 +301,16 @@ configured, so apply a change with `./setup.sh --clean-neko`.
 
 The ADIOS2 Python bindings are installed under the prefix, in
 `$ADIOS2_DIR/lib/python<X.Y>/site-packages` (`lib64` for a prefix from a module
-system), for the Python version of the `venv`. `setup.sh` and the run scripts add
-that directory to `PYTHONPATH`, and the ADIOS2 `lib` directories to
-`LD_LIBRARY_PATH`. An ADIOS2 built by an older version of the script put the
-bindings in `lib/python<X.Y>/site-packages` of the Neko-TOP directory, outside
-the prefix. The run scripts still find them there and print a notice; rebuild
-ADIOS2 to move them into the prefix.
+system), for the Python version of the `venv`. `setup.sh`, the run scripts and
+the validator of step 5 add that directory to `PYTHONPATH`, and the ADIOS2 `lib`
+directories to `LD_LIBRARY_PATH`, inside their own processes only; neither
+variable is set in your shell or in the `venv`. Bindings found in
+`lib/python<X.Y>/site-packages` of the Neko-TOP directory, outside the prefix,
+are still used when the prefix has none, and the run scripts and the validator
+print a notice; rebuilding ADIOS2 with `setup.sh` puts them under the prefix.
 
 The CMake summary has an `ADIOS2:` line, and `setup.sh` reports whether ADIOS2
 was enabled after it has configured Neko-TOP.
-
-For CUDA builds, `CUDA_ARCH` must be explicitly specified before running
-`setup.sh` (for example `export CUDA_ARCH=80`).
-
-Additional examples of the preparation script for specific systems can be seen
-in the section on clusters: \subpage clusters.
 
 
 ### Notes on linking against CUDA on WSL.
@@ -279,3 +325,4 @@ Link 1 is the microsoft description of getting started with WSL 2. Link 2 is the
 NVidia guideline to how to correctly use WSL and CUDA together. Link 3 is the
 link to download instructions for CUDA toolkit and drivers to WSL. Remember to
 update NVidia graphics drivers on the windows side as well.
+

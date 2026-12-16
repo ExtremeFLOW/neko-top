@@ -86,8 +86,14 @@ at once.
 
 In `results/low_Re`, once the run has ended without error:
 
-- `mpmd.log`: the output of both programs, with the `POD energy capture` lines of
-  the driver at the end of every forward run.
+- `low_Re.log`: Neko-TOP's log of rank 0, with one line `POD: streaming snapshot
+  at step <n>, t = <time>` per streamed snapshot of every forward run. It is
+  written when `run.sh` or the job runs the example, because
+  `scripts/functions.sh` sets `NEKO_LOG_FILE`.
+- `mpmd.log`: the output of the Python driver, with its `POD energy capture`
+  lines at the end of every forward run, and the standard error of both
+  programs. Without `NEKO_LOG_FILE`, in a direct start of the example's
+  `run.sh`, it holds Neko-TOP's log as well.
 - `pod_time_coeffs.csv`: the header `t,a1,...,a21` and one row per snapshot (21
   by the count above), overwritten at every iteration because `write_modes` is
   off.
@@ -98,6 +104,8 @@ In `results/low_Re`, once the run has ended without error:
 No mode files and no reconstruction output are written. See
 [Files in the run directory](@ref pod_files) for the details.
 
-Not yet measured: the run time per iteration and of the whole case, on CPU or on
-LUMI-G. Not yet verified: that the example completes since the POD code was last
-revised, and anything on a GPU or on LUMI.
+Not measured: the run time per iteration and of the whole case, on CPU or on
+LUMI-G. POD state recovery has not been exercised in its present form with a
+case that has a scalar (this case has one), on a GPU backend, with Cray MPICH or
+on more than one node; see the note in
+[POD state recovery](@ref unsteady_pod).

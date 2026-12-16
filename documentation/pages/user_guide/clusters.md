@@ -117,13 +117,12 @@ Python POD driver on the CPU cores of the same nodes. Read
 [Installation](@ref installation-pod) for the reasons behind the order of the
 build.
 
-\warning **Nothing in this section has been verified on LUMI.** The settings are
-recovered from the environment file of the collaborator who ran the POD example
-on LUMI-G, which survives only in the history of this repository, and from the
-job scripts of this repository. The work that put them here had no access to
-LUMI, to HIP or to Cray MPICH. The table below says, for every setting, where it
-comes from and that it was not verified. Several settings look like the state of
-a debugging session; they are marked, and not claimed to be unnecessary either.
+\warning **Nothing in this section has been confirmed on LUMI with this
+version.** The settings come from the configuration used for earlier POD runs on
+LUMI-G and from the job scripts of this repository. The table below says, for
+every setting, where it comes from and that it has not been confirmed. Several
+settings look like the state of a debugging session; they are marked, and not
+claimed to be unnecessary either.
 
 #### Rank layout {#lumi-pod-layout}
 
@@ -140,15 +139,24 @@ layout whose per-node ranks do not add to 56. The ranks are started with
 `srun --multi-prog`, with Neko-TOP on the lower world ranks of each node and the
 Python driver on the others.
 
+The scripts write the `--multi-prog` file with one line per program and node,
+each with a range of ranks, and not one line per rank. For `low_Re_2nodes` the
+file has the lines `0-7` (Neko-TOP) and `8-55` (the driver) for the first node,
+and `56-63` and `64-111` for the second. The reason is that `srun` refuses a
+file larger than 60000 bytes, which one line per rank reaches at a few nodes, as
+the comment in the scripts says. A job script with more nodes, or a launcher of
+your own, needs a file in the same form.
+
 #### From login to submission {#lumi-pod-steps}
 
 1. **Write `prepare.env`** in the root of Neko-TOP, with the modules, the
    compilers and the settings of the table below. Keep your project account
    in it as `LUMI_ACCOUNT`, which `run.sh --submit` uses for `sbatch`. The
-   recovered file, with placeholders for what is yours:
+   settings, with placeholders for what is yours:
 
    ```bash
-   # Modules (versions as recovered; check them against the current LUMI stack)
+   # Modules (versions of the earlier LUMI-G runs; check them against the
+   # current LUMI stack)
    ml CrayEnv cce/20.0.0 cray-mpich/9.0.1 buildtools 2>> /dev/null
    ml cray-hdf5-parallel/1.14.3.7 2>> /dev/null
    ml craype-accel-amd-gfx90a rocm/6.3.4 2>> /dev/null
@@ -186,10 +194,11 @@ Python driver on the others.
    environment.
 
 2. **Make the Python environment** with the Python of the Cray environment (the
-   recovered file names the `cray-python` module and a source-built `mpi4py`;
-   the version is not recorded). Load the modules of step 1 first, for instance
-   by sourcing `prepare.env` with its `source .../activate` line still commented
-   out, so that the MPI compiler wrapper is the one everything else uses:
+   earlier LUMI-G runs used the `cray-python` module and a source-built
+   `mpi4py`; the version is not known). Load the modules of step 1 first, for
+   instance by sourcing `prepare.env` with its `source .../activate` line still
+   commented out, so that the MPI compiler wrapper is the one everything else
+   uses:
 
    ```bash
    ml cray-python 2>> /dev/null
@@ -212,8 +221,12 @@ Python driver on the others.
    ```
 
    `setup.sh` builds ADIOS2 into `external/adios2`, configures Neko with ADIOS2
-   and the options of the file, and builds the examples. `NEKO_FCFLAGS` takes
-   effect only when Neko is configured; to change it later add `--clean-neko`.
+   and the options of the file, and builds the examples. The validator takes
+   ADIOS2 from `ADIOS2_DIR` (here `external/adios2`) and sets the library and
+   Python paths for itself; the run script of the example, which the job
+   calls, runs the same check before every launch (see [Installation](@ref installation-pod), step 5). `NEKO_FCFLAGS`
+   takes effect only when Neko is configured; to change it later add
+   `--clean-neko`.
    The ADIOS2 build and the C++ flags it may need are described under
    [Installation](@ref installation-adios2).
 
@@ -223,39 +236,43 @@ Python driver on the others.
    ./run.sh --submit LUMI-G low_Re
    ```
 
-   `run.sh` builds the examples (if there is a `build` directory), stages the example in `logs/low_Re`, copies the
-   job script `scripts/jobscripts/LUMI-G/low_Re/default.sh` there as
-   `job_script.sh` and calls `sbatch`. Add `--dry-run` to stage everything
-   without submitting. The job's output is in `logs/low_Re/output.log` and
-   `error.log`, the output of both programs in `logs/low_Re/mpmd.log`; when the
+   `run.sh` builds the examples (if there is a `build` directory), stages the
+   example in `logs/low_Re`, copies the job script
+   `scripts/jobscripts/LUMI-G/low_Re/default.sh` there as `job_script.sh` and
+   calls `sbatch`. Add `--dry-run` to stage everything without submitting. In
+   `logs/low_Re`, `output.log` and `error.log` hold the standard output and
+   error of the job, `low_Re.log` holds Neko-TOP's log of rank 0 (the job calls
+   `scripts/functions.sh`, which sets `NEKO_LOG_FILE`), and `mpmd.log` holds the
+   output of the Python driver and the standard error of both programs. When the
    job has ended without error the files move to `results/low_Re`. The generic
-   options of `run.sh` are described under [Running examples](@ref examples).
+   options of `run.sh` are described under [Running examples](@ref examples),
+   and the logs under [Which log to read](@ref pod_logs).
 
-#### What was recovered and what the job script sets {#lumi-pod-settings}
+#### Where the settings come from {#lumi-pod-settings}
 
-Origin "recovered" means the setting is in the collaborator's environment file,
-"script" that a job script or example script of this repository sets it. The
-column "Verified here" is **No** throughout, because nothing could be run on
-LUMI.
+Origin "earlier LUMI-G run" means the setting comes from the configuration used
+for earlier POD runs on LUMI-G, "script" that a job script or example script of
+this repository sets it. The column "Confirmed" is **No** throughout: none of
+the settings has been confirmed on LUMI with this version.
 
-| Setting | Value | Origin | Verified here | Remark |
+| Setting | Value | Origin | Confirmed | Remark |
 | ------- | ----- | ------ | ------------- | ------ |
-| Modules | `CrayEnv cce/20.0.0 cray-mpich/9.0.1 buildtools`, `cray-hdf5-parallel/1.14.3.7`, `craype-accel-amd-gfx90a`, `rocm/6.3.4` | recovered; the first group and HDF5 also in the Cray recipe above | No | The job script loads `craype-accel-amd-gfx90a` and `rocm` without versions, on top of what `prepare.env` loads. |
-| Compilers | `ftn`, `cc`, `CC` | recovered | No | |
-| `NEKO_FCFLAGS` | `-O0 -m4 -hnocaf` | recovered | No | **Re-examine.** `-O0` switches the optimiser off for the whole of Neko, which looks like a debugging state. The recipe above on this page has `-O0 -m4` without `-hnocaf`; why `-hnocaf` was added is not recorded. |
-| `NEKO_CFLAGS` | `-O3` | recovered | No | |
-| `NEKO_CONFIG_FLAGS` | `--enable-device-mpi` | recovered | No | |
-| HIP | `gfx90a` targets, `NEKO_HIPCC_FLAGS` | recovered | No | |
-| `MPICH_GPU_SUPPORT_ENABLED` | 1 | recovered and script | No | |
-| `MPICH_DMAPP_APP_IS_WORLD` | 1 | recovered and script | No | The job script says it is required for `srun --multi-prog` MPMD launches on Cray MPICH. Whether it is still needed has not been checked. |
-| `NEKO_GS_COMM` | `MPI` | recovered; script (default in `select_gpu` of `low_Re*/run.sh`) | No | **Re-examine.** This selects host-MPI gather-scatter on a GPU run. Without it Neko uses a device-aware variant on accelerator builds (Neko's manual, `NEKO_GS_COMM`). |
-| `NEKO_GS_STRTGY` | 3 | recovered | No | The POD job scripts do not set it; the other LUMI-G job scripts do. |
+| Modules | `CrayEnv cce/20.0.0 cray-mpich/9.0.1 buildtools`, `cray-hdf5-parallel/1.14.3.7`, `craype-accel-amd-gfx90a`, `rocm/6.3.4` | earlier LUMI-G run; the first group and HDF5 also in the Cray recipe above | No | The job script loads `craype-accel-amd-gfx90a` and `rocm` without versions, on top of what `prepare.env` loads. |
+| Compilers | `ftn`, `cc`, `CC` | earlier LUMI-G run | No | |
+| `NEKO_FCFLAGS` | `-O0 -m4 -hnocaf` | earlier LUMI-G run | No | **Re-examine.** `-O0` switches the optimiser off for the whole of Neko, which looks like a debugging state. The recipe above on this page has `-O0 -m4` without `-hnocaf`; why `-hnocaf` was added is not recorded. |
+| `NEKO_CFLAGS` | `-O3` | earlier LUMI-G run | No | |
+| `NEKO_CONFIG_FLAGS` | `--enable-device-mpi` | earlier LUMI-G run | No | |
+| HIP | `gfx90a` targets, `NEKO_HIPCC_FLAGS` | earlier LUMI-G run | No | |
+| `MPICH_GPU_SUPPORT_ENABLED` | 1 | earlier LUMI-G run and script | No | |
+| `MPICH_DMAPP_APP_IS_WORLD` | 1 | earlier LUMI-G run and script | No | The job script says it is required for `srun --multi-prog` MPMD launches on Cray MPICH. Whether it is still needed has not been checked. |
+| `NEKO_GS_COMM` | `MPI` | earlier LUMI-G run; script (default in `select_gpu` of `low_Re*/run.sh`) | No | **Re-examine.** This selects host-MPI gather-scatter on a GPU run. Without it Neko uses a device-aware variant on accelerator builds (Neko's manual, `NEKO_GS_COMM`). |
+| `NEKO_GS_STRTGY` | 3 | earlier LUMI-G run | No | The POD job scripts do not set it; the other LUMI-G job scripts do. |
 | `NEKO_STARTUP_DELAY` | 20 s | script (`low_Re*/run.sh`, job scripts) | No | **Re-examine.** The Neko ranks sleep 20 s before they start, in `select_gpu`. Whether the delay is needed once the open time-out of the stream is set well is not known (see below). |
 | `SLURM_KILL_BAD_EXIT` | 1 | script | No | Slurm's `--kill-on-bad-exit` for `srun`: ends the job step when any rank exits with an error, so that one program failing does not leave the other waiting until the wall-clock limit. |
 | `PY_THREADS` | 1 | script | No | One thread per Python rank (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`), as 48 ranks share the node. |
 | `NEKO_POD_OPEN_TIMEOUT` | commented out (`600`) | script | No | See [Sizing](@ref lumi-pod-sizing). |
-| `NEKO_LAUNCHER` | `srun` | recovered | No | |
-| `NEKO_DISABLE_DEVICE_MPI` | 1 | recovered | No | Not used: nothing in Neko-TOP or in Neko reads it. |
+| `NEKO_LAUNCHER` | `srun` | earlier LUMI-G run | No | |
+| `NEKO_DISABLE_DEVICE_MPI` | 1 | earlier LUMI-G run | No | Not used: nothing in Neko-TOP or in Neko reads it. |
 | CPU binding | commented `--cpu-bind=map_cpu` map in the job scripts | script (disabled) | No | Neko rank `i` on the first core next to GPU `i`, the Python ranks on the other 48 cores; derived from the masks of `standard-g.sh`, not tried. |
 | Slurm | `standard-g`, 1 node, `--time=00-15:10:00` (`low_Re`); `dev-g`, 2 nodes, `--time=00-00:20:00` (`low_Re_2nodes`) | script | No | The whole `#SBATCH` block is LUMI-specific and was not tested. |
 

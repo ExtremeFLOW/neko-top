@@ -2,11 +2,11 @@
 
 This example is the POD state-recovery variant of
 [Unsteady rugby ball](@ref unsteady-rugby-ball). It uses the same setup and
-optimization problem, but replaces checkpoint-based state recovery with POD (see
+optimisation problem, but replaces checkpoint-based state recovery with POD (see
 [POD state recovery](@ref unsteady_pod)). It is the smallest POD example, and
 the one to start with: it runs with `mpirun` on a workstation, with no GPU.
 
-The objective is to minimize the time integral of the dissipation
+The objective is to minimise the time integral of the dissipation
 
 \f[
 \mathcal{F} = \int_0^T \frac{1}{|\Omega_\text{obj}|}\int \frac{1}{2}
@@ -42,7 +42,7 @@ batch of 10:
   "i_stream": 10,
   "dtype": "double",
   "output_reconstruction": false,
-  "write_modes": true
+  "write_modes": false
 }
 ```
 
@@ -55,17 +55,18 @@ iterations. Every iteration is a forward run, a POD update and an adjoint run.
 The example needs the POD software stack of the
 [installation page](@ref installation-pod): ADIOS2, a Neko built with ADIOS2,
 and a Python environment with `mpi4py` and `pySEMTools`. With that in place and
-`ADIOS2_DIR` set, build everything, check the Python side, and run:
+`ADIOS2_DIR` set in `prepare.env`, build everything and run:
 
 ```sh
 ./setup.sh -e
-python scripts/python/validate_mpmd_runtime.py
 ./run.sh POD_rugby_ball
 ```
 
 `run.sh` stages the example in `logs/POD_rugby_ball`, generates the mesh and
-calls the example's own `run.sh`, which starts Neko-TOP and the Python driver
-in one MPI launch (`mpirun` outside a Slurm job). When the run has ended without
+calls the example's own `run.sh`, which checks the Python side
+(`scripts/python/validate_mpmd_runtime.py`, which stops the run with one
+`Error:` line per problem) and then starts Neko-TOP and the Python driver in
+one MPI launch (`mpirun` outside a Slurm job). When the run has ended without
 error the files move to `results/POD_rugby_ball`. Activate the Python
 environment first, or set `PYTHON_BIN`.
 
@@ -98,21 +99,30 @@ listed under [Environment variables](@ref pod_env).
 
 In `results/POD_rugby_ball`:
 
-- `mpmd_POD_rugby_ball.log`: the output of both programs. It holds Neko-TOP's
-  log, and at the end of every forward run the Python driver's `POD energy
-  capture` lines.
+- `POD_rugby_ball.log`: Neko-TOP's log of rank 0, with one line `POD: streaming
+  snapshot at step <n>, t = <time>` per streamed snapshot of every forward run.
+  `scripts/functions.sh` sets `NEKO_LOG_FILE` to this name when `run.sh` runs
+  the example.
+- `mpmd_POD_rugby_ball.log`: the output of the Python driver, with its `POD
+  energy capture` lines at the end of every forward run, and the standard error
+  of both programs. If the example's own `run.sh` is started directly, without
+  `NEKO_LOG_FILE`, this file holds Neko-TOP's log as well.
 - `pod_time_coeffs.csv`: the header `t,a1,...,a5` and one row per snapshot (121
-  by the count above). With `write_modes` on, the file of an earlier iteration is
-  kept as `pod_time_coeffs_001.csv`, and so on.
+  by the count above), overwritten at every iteration because `write_modes` is
+  off.
 - `pod_singular_values.csv`: one row of singular values per iteration.
-- `POD_modes0.f00000`, `POD_modes0.f00001`, ... and `POD_modes0.nek5000`: the
-  five modes of every iteration, in fld format, since `write_modes` is on. The
-  clean-up of `run.sh` collects them in the subfolder `POD_modes`.
 
-No reconstruction output is written: `output_reconstruction` is off, and the
-case has `output_control` `never`. All the files are described under
-[Files in the run directory](@ref pod_files).
+No mode files and no reconstruction output are written: `write_modes` and
+`output_reconstruction` are off, and the case has `output_control` `never`.
+Writing the modes needs `h5py` in the Python environment (set `write_modes` to
+true); the files are then `POD_modes0.f00000`, `POD_modes0.f00001`, ... and
+`POD_modes0.nek5000` (which the clean-up of `run.sh` collects in the
+subfolder `POD_modes`), one per iteration, and `pod_time_coeffs.csv` of earlier
+iterations is kept as `pod_time_coeffs_001.csv`, and so on. All the files are
+described under [Files in the run directory](@ref pod_files), and the logs under
+[Which log to read](@ref pod_logs).
 
-Not yet measured: the run time of the full case. Not yet verified: that the
-example completes since the POD code was last revised; see the status note in
-[POD state recovery](@ref unsteady_pod).
+Not measured: the run time of the full case. The case has no scalar. POD state
+recovery has not been exercised in its present form with a case that has a
+scalar, on a GPU backend, with Cray MPICH or on more than one node; see the
+note in [POD state recovery](@ref unsteady_pod).

@@ -64,10 +64,19 @@ In short:
 ```sh
 python3 -m venv /path/to/pod-venv && source /path/to/pod-venv/bin/activate
 MPICC=mpicc python -m pip install -r scripts/python/requirements-pod.txt
-export ADIOS2_DIR=adios2
+echo 'source /path/to/pod-venv/bin/activate' >> prepare.env
+echo 'export ADIOS2_DIR=adios2' >> prepare.env
 ./setup.sh -e
-python scripts/python/validate_mpmd_runtime.py
 ```
+
+This route through `setup.sh` as a whole has not been run end to end; the ADIOS2,
+Neko and Neko-TOP builds were each done with these options given by hand.
+
+`ADIOS2_DIR` and the `source` line belong in `prepare.env`, which `setup.sh` and
+`run.sh` read: a `setup.sh` run without `ADIOS2_DIR` configures Neko-TOP without
+POD state recovery (the configure summary then shows `ADIOS2: Disabled`). The
+run scripts of the POD examples check the Python side before every launch;
+`python scripts/python/validate_mpmd_runtime.py` runs the same check by hand.
 
 ## Example execution
 

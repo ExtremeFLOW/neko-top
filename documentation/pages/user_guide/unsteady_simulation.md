@@ -183,16 +183,15 @@ recomputation of the checkpoint recovery is what you want to avoid. How close
 the POD adjoint comes to the checkpoint adjoint has not been measured yet, so
 compare the two on a smaller case of your problem before relying on POD.
 
-\note Status at the time of writing. The tree with POD state recovery builds
-with and without ADIOS2 and passes the same test tier as the development branch
-(101 of 101 tests with ADIOS2, where the development branch has 99 of 99). The
-opt-in test of the control channel passes (see [Testing](@ref testing-mpmd)), and
-a launch of two programs with Open MPI works with the workaround described under
-[Environment variables](@ref pod_env). Not yet run: any complete POD example
-since the POD code was merged with the development branch and revised, the
-restore of the lagged scalar, anything on a GPU and anything on LUMI. Where this
-page describes behaviour it describes what the code does as read, and it says
-"not yet verified" or "not measured" where that is all there is.
+\note POD state recovery has been exercised on the CPU backend with Open MPI on
+one node, with the POD_rugby_ball case (no scalar). It has not been exercised
+in its present form with a case that has a scalar (the restore of the scalar
+and of its lag), on a GPU backend, with Cray MPICH or on more than one node. What this page and
+[POD on LUMI-G](@ref lumi-pod) say about those cases describes what the code
+does as read, and the pages say "not verified" or "not measured" where that is
+all there is. The test of the control
+channel between the two programs is described under
+[Testing](@ref testing-mpmd).
 
 ### What is rebuilt and what it means for accuracy {#pod_accuracy}
 
@@ -256,20 +255,23 @@ Both programs read the same case file: Neko-TOP reads the whole of it, and the
 Python driver reads the `state_recovery` block, and from the rest only the
 number of scalars and the time step. The table lists every key, which side reads
 it, and what is checked. The Python driver checks its keys before it opens any
-stream, so a bad value stops the launch at once. Strings are compared in lower
-case.
+stream, so a bad value stops the launch at once; it also refuses a case in which
+`unsteady` is not `true`, because Neko-TOP creates state recovery, and so opens
+the POD streams, only for unsteady problems. The values of `dtype`,
+`output_precision` and `output_format` are compared in lower case; `type` must
+be written exactly `"pod"`.
 
 | Parameter | Type | Required / default | Read by | Description |
 | --------- | ---- | ------------------ | ------- | ----------- |
 | `type` | string | `"checkpoint"` | Neko-TOP, Python | `"pod"` selects POD recovery. The driver refuses a case whose type is not `"pod"`. |
 | `n_modes` | integer | required, at least 1 | both | Number of POD modes kept and sent back to Neko-TOP. |
 | `i_stream` | integer | required, at least 1 | both | A snapshot is streamed every `i_stream` time steps. |
-| `batch_size` | integer | required, at least 1 | Python; Neko-TOP checks it | Snapshots collected before the Python side updates the POD. |
+| `batch_size` | integer | required, at least 1 | both; Neko-TOP only checks it | Snapshots collected before the Python side updates the POD. |
 | `dtype` | string | `"double"` | both | Must be `"double"`, and Neko-TOP must be a double-precision build. `"single"` is rejected on both sides: the driver always streams the modes back in double precision. |
-| `write_modes` | boolean | `false` | Python | Write the modes to disk after every forward run, and keep older `pod_time_coeffs.csv` files (see [Files](@ref pod_files)). |
+| `write_modes` | boolean | `false` | Python; Neko-TOP stops on a value of the wrong type | Write the modes to disk after every forward run, and keep older `pod_time_coeffs.csv` files (see [Files](@ref pod_files)). |
 | `output_precision` | string | `"sp"` | both | Precision of the mode files (Python), and the default precision of the reconstruction output (Neko-TOP). `"sp"`, `"dp"`, `"single"` or `"double"`. Checked even when `write_modes` is off. |
 | `output_format` | string | `"fld"` | both | Format of the mode files (Python): `"fld"`, `"nek5000"` or `"vtkhdf"`; checked only when `write_modes` is on. Also the default format of the reconstruction output (Neko-TOP). |
-| `output_file_name` | string | `"POD_modes"` | Python | Base name of the mode files. |
+| `output_file_name` | string | `"POD_modes"` | Python; Neko-TOP stops on a value of the wrong type | Base name of the mode files. |
 | `output_reconstruction` | boolean | `false` | Neko-TOP | Write the rebuilt state during the adjoint run, at the times given by the fluid output control (below). |
 | `reconstruction_output_precision` | string | see text | Neko-TOP | Precision of the reconstruction output. If absent, `output_precision` when it is given, else `case.output_precision`, else single. |
 | `reconstruction_output_format` | string | `output_format` | Neko-TOP | Format of the reconstruction output. |
@@ -309,7 +311,8 @@ passes, in reverse order.
   by measurement.
 - **Mode output** (`write_modes`). `"fld"` and `"nek5000"` hold at most 99
   fields per file, one per mode and field: `n_modes` is at most 33 for a case
-  without a scalar and 24 with one, and the name must not contain a dot, except for one trailing extension, which is dropped.
+  without a scalar and 24 with one, and the name must not contain a dot, except
+  for one trailing extension, which is dropped.
   `"vtkhdf"` on more than one Python rank needs an `h5py` built with MPI; the
   default install of `h5py` is serial. A `"vtkhdf"` file name must not contain a
   directory, because every file after the first links to the mesh in the first
@@ -403,8 +406,11 @@ The sequence of one optimisation iteration is:
    table on rank 0 and shares it.
 4. **Adjoint run.** For each state, Neko-TOP interpolates the coefficients in
    time and sums the modes.
-5. **Next iteration.** When the adjoint run is over, Neko-TOP tells the driver,
-   which discards its POD and starts again from the initial state.
+5. **Next iteration.** When Neko-TOP resets its state recovery, which it does
+   after an adjoint run and also after a forward run that saved any step without
+   an adjoint run following, it tells the driver, which discards its POD and
+   starts again from the initial state. A second reset with nothing in between
+   sends no message.
 6. **End.** Neko-TOP sends a stop message; the driver closes the streams and
    exits.
 
@@ -413,11 +419,20 @@ Python ranks first, and the LUMI-G scripts the Neko ranks first. This does not
 matter to the programs, because each is told the world rank of the other's
 rank 0 in `NEKO_CTRL_PEER_ROOT`.
 
+With `srun`, the launch scripts write the `--multi-prog` file with one line per
+program, or per program and node, each with a range of ranks such as `0-7` for
+Neko-TOP and `8-55` for the driver, and not one line per rank. The scripts
+state the reason in a comment: `srun` refuses a file larger than 60000 bytes,
+which one line per rank reaches at a few nodes. A launcher of your own for
+more nodes needs to keep its file below that size.
+
 #### Files in the run directory {#pod_files}
 
 | File | Written by | Content |
 | ---- | ---------- | ------- |
-| `mpmd.log`, or `mpmd_<case>.log` for the rugby ball | the launch script | the output of both programs in one file (standard output and error); `LOG_FILE` renames it. |
+| `<case>.log` (for instance `low_Re.log`) | Neko-TOP rank 0, when `NEKO_LOG_FILE` is set | Neko-TOP's own log. The top-level `run.sh` and the LUMI-G job scripts set `NEKO_LOG_FILE` through `scripts/functions.sh` to the name of the case file with `.log`; Neko's logger then writes rank 0's log there and not to standard output. |
+| `mpmd.log`, or `mpmd_<case>.log` for the rugby ball | the launch script | the standard output and standard error of the launch; `LOG_FILE` renames it. Without `NEKO_LOG_FILE`, the log of Neko-TOP rank 0 is in it. With `NEKO_LOG_FILE`, it holds the output of the Python driver and the standard error of both programs. |
+| `output.log`, `error.log` | `run.sh`, the job | `output.log` is what the example's run script prints (the Python, launcher and search paths in use, the launch line); `error.log` is its standard error, which includes the error lines of Neko-TOP and a failed launch. |
 | `pod_time_coeffs.csv` | driver, every forward run | header `t,a1,...,a<n_modes>`; one row per snapshot, the first at `t = 0` (the initial condition), then the time of each streamed state, measured as time steps times `dt` from the start of the forward run. With `write_modes`, the previous file is kept as `pod_time_coeffs_001.csv`, `_002`, and so on; otherwise it is overwritten. |
 | `pod_singular_values.csv` | driver, every forward run | header `iteration,total_energy,sigma1,...`; one row per forward run, `total_energy` being the sum of the squares of the kept singular values. The first forward run of a process keeps an existing file under a numbered name; later runs append. |
 | mode files | driver, if `write_modes` | `fld` and `nek5000`: `<name>0.f00000`, `<name>0.f00001`, ... one per forward run, and the index `<name>0.nek5000`; `vtkhdf`: `<name>_00000.vtkhdf`, ... . The modes are stored in stream order, mode 1 (u, v, w, scalar), mode 2, ..., and in an fld file under the standard field names (`p`, `u`, ...), whatever they hold. The numbering starts at 0 in every job, so a second job overwrites the files of the first. |
@@ -426,8 +441,25 @@ rank 0 in `NEKO_CTRL_PEER_ROOT`.
 
 #### Which log to read {#pod_logs}
 
-Start with `mpmd.log` (or `mpmd_<case>.log`), which has the output of both
-programs. A failure of the Python side appears there as a traceback with every
+Which file holds what depends on how the run was started, because Neko's
+logger writes rank 0's log to the file named by `NEKO_LOG_FILE` when that
+variable is set, and to standard output otherwise.
+
+- **`./run.sh <example>`, and a LUMI-G job** (`./run.sh --submit LUMI-G
+  <example>`). The example is staged in `logs/<example>`, and
+  `scripts/functions.sh` sets `NEKO_LOG_FILE` to `<case>.log` before it calls
+  the example's `run.sh`. Neko-TOP's log of rank 0 is then in `<case>.log`
+  (`POD_rugby_ball.log`, `low_Re.log`, `low_Re_2nodes.log`). The file
+  `mpmd.log`, or `mpmd_<case>.log` for the rugby ball, holds the output of the
+  Python driver and the standard error of both programs. `output.log` and
+  `error.log` are as in the table above. When the run ends without error,
+  `run.sh` moves the files to `results/<example>`.
+- **The example's own `run.sh` started directly**, with `NEKO_LOG_FILE` unset:
+  `mpmd.log`, or `mpmd_<case>.log`, holds the output of both programs,
+  Neko-TOP's log included, and the run script prints on its own standard
+  output.
+
+A failure of the Python side appears in `mpmd*.log` as a traceback with every
 line prefixed by `[py world r=<rank>/<size>]`; one of Neko-TOP as `*** ERROR:`
 followed by the message. With `mpirun` every line also carries the rank and the
 stream (`--tag-output`). When a script of this repository launched the run, the
@@ -438,15 +470,18 @@ results. The driver prints one line at start with its settings (ranks, modes,
 batch size, `i_stream`, fields per snapshot and the stream-open timeout in
 effect), which is the quickest check that it read the case file you meant. The run
 script itself prints, before the launch, the Python, the MPI launcher and the
-search paths it uses; that goes to `output.log` in the staging folder
-`logs/<example>`.
+search paths it uses.
 
-A healthy run shows, in `mpmd.log`, a `Streaming fields` banner of Neko-TOP at
-every snapshot of the forward run, and `POD energy capture` lines of the driver
-at the end of each forward run, followed by the reconstruction of the adjoint
-run. If neither the banners nor the file size of the log move for much longer
-than the time of a snapshot interval, the run is waiting: see
-[Failure behaviour](@ref pod_failure).
+A healthy run shows one line of Neko-TOP per snapshot streamed in the forward
+run, of the form `POD: streaming snapshot at step <n>, t = <time>`, in
+`<case>.log` (in `mpmd*.log` for a direct start), and `POD energy capture` lines
+of the driver in `mpmd*.log` at the end of each forward run, followed by the
+reconstruction of the adjoint run. In `mpmd*.log` the pySEMTools log of the driver adds a
+line `Loaded snapshot in buffer in pos: <n>` per snapshot (unless
+`PYSEMTOOLS_HIDE_LOG=1` is set); Neko-TOP's own lines per time step and per
+snapshot are in `<case>.log`. If neither those lines nor the file
+size of the logs move for much longer than the time of a snapshot interval, the
+run is waiting: see [Failure behaviour](@ref pod_failure).
 
 ### Failure behaviour {#pod_failure}
 
@@ -472,9 +507,11 @@ What can still leave a job waiting:
   does when one rank exits with an error.
 - The first stream opens. Each side waits for the other, up to a time-out (see
   `NEKO_POD_OPEN_TIMEOUT`). On the Neko side the time-out is set inside Neko and
-  cannot be changed from Neko-TOP; a defect in how Neko hands it to its C++ layer
-  was found in the review of this branch and has not been fixed; it is a matter
-  for Neko itself.
+  cannot be changed from Neko-TOP. Neko's Fortran interface to its C++ layer
+  declares the argument without `value`, while the C++ function takes it by
+  value (`src/io/data_streamer.F90`, `src/io/nek_adios2.cpp`), so the C++ layer
+  need not receive the number of seconds Neko means; this has not been tested,
+  and it is a matter for Neko itself.
 - The two sides disagreeing on the number of fields per snapshot. The driver
   counts the scalars from the case file in the way Neko does, so this should not
   happen with an unmodified case file.
@@ -507,7 +544,7 @@ The example run scripts read, in addition:
 | `NEKO_RANKS`, `PY_RANKS` | rugby ball 6 and 6; `low_Re` 8 and 48 | Ranks of Neko-TOP and of the driver. |
 | `RUN_NODES`, `NEKO_RANKS_PER_NODE`, `PY_RANKS_PER_NODE` | `SLURM_NNODES` (else 2), 8, 48 | Layout of `low_Re_2nodes`; with `srun` the two per-node counts must add to 56. |
 | `NEKO_BIN` | `./neko`, else `../neko` (rugby ball) | The Neko-TOP executable. |
-| `LOG_FILE` | `mpmd.log` or `mpmd_<case>.log` | The combined log. |
+| `LOG_FILE` | `mpmd.log` or `mpmd_<case>.log` | The log of the launch: output of the Python driver and standard error of both programs, and Neko-TOP's own log too if `NEKO_LOG_FILE` is not set (see [Which log to read](@ref pod_logs)). |
 | `CASE_FILE`, `PYTHON_SCRIPT` | the example case, `scripts/python/pod_state_recover.py` | `low_Re*` only. |
 | `NEKO_GS_COMM` | `MPI` | `low_Re*` under `srun` only: Neko's gather-scatter communication, which the script sets for the Neko ranks. |
 

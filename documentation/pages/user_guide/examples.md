@@ -137,7 +137,11 @@ and [Low-Re POD, two nodes](@ref low-re-pod-2nodes) start Neko-TOP and a Python
 program in one launch, and need the software of
 [POD state recovery](@ref installation-pod) (ADIOS2, a Neko built with it, and a
 Python environment). They are built with every Neko-TOP, but they stop with an
-error when that software is missing, and `--all` queues them with the others.
+error naming what is missing when that software is missing. With `--all`, they
+are queued only if the CMake cache of `build/` records ADIOS2 as enabled;
+otherwise `run.sh` prints one line `Skipping <example>: it needs a Neko-TOP
+build with ADIOS2.` for each and queues the others, so that `./run.sh --all` on
+a Neko-TOP built without ADIOS2 does not fail on them.
 
 ## Adding examples. {#examples-new}
 
