@@ -74,6 +74,9 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/IO)
 # Build information for the header of the Neko-TOP log. The module is
 # generated in the binary directory, out of the source tree.
 
+# The commit is read at configure time, with "-dirty" appended when tracked
+# files have uncommitted changes. Configure runs again when HEAD or the
+# branch it points to moves. A source tree outside git keeps "unknown".
 set(NEKOTOP_GIT_SHA "unknown")
 find_package(Git QUIET)
 if (GIT_FOUND)
@@ -87,15 +90,53 @@ if (GIT_FOUND)
     )
     if (git_result EQUAL 0 AND git_sha)
         set(NEKOTOP_GIT_SHA ${git_sha})
+
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} status --porcelain --untracked-files=no
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+            OUTPUT_VARIABLE git_changes
+            ERROR_QUIET
+        )
+        if (git_changes)
+            string(APPEND NEKOTOP_GIT_SHA "-dirty")
+        endif()
+
+        # The files that move with a commit or a checkout: HEAD, the ref of
+        # the branch and the packed refs.
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} symbolic-ref -q HEAD
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+            OUTPUT_VARIABLE git_branch_ref
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+        foreach(git_ref HEAD ${git_branch_ref} packed-refs)
+            execute_process(
+                COMMAND ${GIT_EXECUTABLE} rev-parse --git-path ${git_ref}
+                WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+                OUTPUT_VARIABLE git_ref_path
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET
+            )
+            get_filename_component(git_ref_path "${git_ref_path}" ABSOLUTE
+                BASE_DIR ${PROJECT_SOURCE_DIR})
+            if (EXISTS "${git_ref_path}")
+                set_property(DIRECTORY APPEND PROPERTY
+                    CMAKE_CONFIGURE_DEPENDS "${git_ref_path}")
+            endif()
+        endforeach()
     endif()
 endif()
 
-# The flags of the build type, with the options added by the compiler file
-# in cmake/ stripped of their language generator expressions.
+# The flags of the build type, with the Fortran options added by the
+# compiler file in cmake/ stripped of their language generator expressions.
 string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)
 get_directory_property(fc_options COMPILE_OPTIONS)
 string(REGEX REPLACE "\\$<\\$<COMPILE_LANGUAGE:Fortran>:([^>]*)>" "\\1"
     fc_options "${fc_options}")
+# Options for other languages, such as HIP, are dropped.
+string(GENEX_STRIP "${fc_options}" fc_options)
+list(REMOVE_ITEM fc_options "")
 string(REPLACE ";" " " fc_options "${fc_options}")
 string(STRIP "${CMAKE_Fortran_FLAGS} ${CMAKE_Fortran_FLAGS_${build_type}} \
 ${fc_options}" fc_flags)

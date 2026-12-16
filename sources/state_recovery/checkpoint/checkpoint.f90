@@ -300,7 +300,7 @@ contains
     msg = "Algorithm:                    " // trim(this%algorithm)
     call nekotop_log%message(msg)
     write(msg, '(A,I0)') "Number of checkpoints in RAM: ", this%n_saves_memory
-    call nekotop_log%message(trim(msg))
+    call nekotop_log%message(msg)
     fname_msg = "Checkpoint file path:         " // trim(this%path)
     call nekotop_log%message(fname_msg)
     fname_msg = "Checkpoint file name:         " // trim(this%filename)

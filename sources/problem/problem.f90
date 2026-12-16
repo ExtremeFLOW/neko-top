@@ -53,7 +53,7 @@ module problem
   use json_module, only: json_file
   use json_utils, only: json_extract_item, json_get, json_get_or_default
   use simulation_m, only: simulation_t
-  use nekotop_logger, only: nekotop_log, LOG_SIZE
+  use nekotop_logger, only: nekotop_log
   use math, only: copy
   use time_state, only: time_state_t
   use vector_math, only: vector_add2, vector_cfill
@@ -63,7 +63,7 @@ module problem
   use simulation, only: simulation_init, simulation_step, simulation_finalize
   use mpi_f08, only: MPI_WTIME
   use profiler, only: profiler_start_region, profiler_end_region
-  use utils, only: neko_error
+  use utils, only: neko_error, NEKO_FNAME_LEN
   implicit none
   private
   public :: time_after_steps
@@ -615,14 +615,15 @@ contains
   !! @param this The problem.
   subroutine problem_check_objective_windows(this)
     class(problem_t), intent(inout) :: this
-    character(len=LOG_SIZE) :: log_buf
+    character(len=NEKO_FNAME_LEN) :: log_buf
     integer :: i
 
     do i = 1, this%n_objectives
        if (this%objective_list(i)%objective%value_weight .gt. 0.0_xp) cycle
 
-       log_buf = "Window misses the run, objective never sampled: '" // &
-            this%objective_list(i)%objective%get_name() // "'"
+       log_buf = "Objective '" // &
+            this%objective_list(i)%objective%get_name() // &
+            "' was never sampled; its time window misses the run."
        call nekotop_log%warning(log_buf)
     end do
   end subroutine problem_check_objective_windows
@@ -1190,7 +1191,7 @@ contains
     class(base_functional_t), intent(in) :: functional
     integer, parameter :: min_width = 256
     integer, parameter :: suffix_len = 32
-    character(len=LOG_SIZE) :: log_buf
+    character(len=NEKO_FNAME_LEN) :: log_buf
     integer :: j, n, width
 
     n = functional%get_log_size()

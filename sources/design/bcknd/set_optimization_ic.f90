@@ -336,8 +336,8 @@ contains
           if (.not. ft%dp_precision) then
              call neko_warning("The coordinates read from the field file " // &
                   "are in single precision.")
-             log_buf = "It is recommended to use a mesh " // &
-                  "in double precision for interpolation."
+             log_buf = "Use a mesh in double precision for better " // &
+                  "interpolation results."
              call nekotop_log%message(log_buf)
              log_buf = "If the interpolation does not " // &
                   "work, you can try to increase the tolerance."

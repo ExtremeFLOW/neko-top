@@ -558,6 +558,7 @@ contains
     real(kind=rp) :: iteration_time
     real(kind=dp) :: iteration_start
     character(len=LOG_SIZE) :: msg
+    character(len=10) :: clock
     logical :: converged
     integer :: stop_flag
 
@@ -607,7 +608,16 @@ contains
        this%current_iteration = this%current_iteration + 1
        write(msg, '(A,I0,A,I0)') 'Iteration ', this%current_iteration, &
             ' of ', this%max_iterations
-       call nekotop_log%section(trim(msg))
+       call nekotop_log%section(msg)
+
+       ! A section header is only written with the first message in it. Log
+       ! the start time and flush, so that the iteration shows in the log
+       ! while it runs.
+       call date_and_time(time = clock)
+       write(msg, '(A,A,A,A,A,A)') 'Start time: ', clock(1:2), ':', &
+            clock(3:4), ':', clock(5:6)
+       call nekotop_log%message(msg)
+       call nekotop_log%flush()
 
        call profiler_start_region('Optimizer iteration')
        iteration_start = MPI_Wtime()
@@ -1098,11 +1108,11 @@ contains
 
     ! Set the current iteration to the loaded iteration
     write(msg, '(A)') 'Restarted simulation from checkpoint.'
-    call nekotop_log%message(trim(msg))
+    call nekotop_log%message(msg)
     write(msg, '(A,A,A)') '    Checkpoint file: "', trim(file_full), '"'
-    call nekotop_log%message(trim(msg))
+    call nekotop_log%message(msg)
     write(msg, '(A,I0)') '    Iteration      : ', this%current_iteration
-    call nekotop_log%message(trim(msg))
+    call nekotop_log%message(msg)
 
     call profiler_end_region('Optimizer load checkpoint')
     call nekotop_log%end_section()

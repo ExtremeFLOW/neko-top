@@ -44,7 +44,8 @@ module nekotop_config
   !> Version of Neko-TOP.
   character(len=*), public, parameter :: NEKOTOP_VERSION = &
        "@PROJECT_VERSION@"
-  !> Git commit of the source tree at configure time, or "unknown".
+  !> Git commit at configure time, with "-dirty" for uncommitted changes to
+  !! tracked files, or "unknown" outside git.
   character(len=*), public, parameter :: NEKOTOP_GIT_SHA = &
        "@NEKOTOP_GIT_SHA@"
   !> CMake build type.
@@ -56,7 +57,8 @@ module nekotop_config
   !> Fortran compiler flags of the build type.
   character(len=*), public, parameter :: NEKOTOP_FC_FLAGS = &
        @NEKOTOP_FC_FLAGS_LITERAL@
-  !> Device backend of the Neko installation built against.
+  !> Device backend of Neko-TOP, the DEVICE_TYPE read from Neko's pkg-config
+  !! file.
   character(len=*), public, parameter :: NEKOTOP_BCKND = &
        "@DEVICE_TYPE@"
 

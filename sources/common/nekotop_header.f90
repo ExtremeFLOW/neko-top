@@ -44,6 +44,7 @@ module nekotop_header
   use comm, only: pe_size
   use system, only: system_cpu_name
   use device, only: device_name
+  use utils, only: NEKO_FNAME_LEN
   use neko_config, only: NEKO_VERSION, NEKO_BUILD_INFO, NEKO_BCKND, &
        NEKO_BCKND_DEVICE
   use nekotop_config, only: NEKOTOP_VERSION, NEKOTOP_GIT_SHA, &
@@ -62,10 +63,16 @@ contains
   !> Write the header and the job information to the Neko-TOP log.
   !! @details
   !! Call once, right after `nekotop_log%init`. Only rank 0 writes.
-  subroutine nekotop_log_header()
+  !! @param date Start date of the job, as from `date_and_time`. Defaults
+  !! to the time of the call, as does `time`.
+  !! @param time Start time of the job, as from `date_and_time`.
+  subroutine nekotop_log_header(date, time)
+    character(len=8), intent(in), optional :: date
+    character(len=10), intent(in), optional :: time
     character(len=LOG_SIZE) :: log_buf
-    character(len=8) :: date
-    character(len=10) :: time
+    character(len=NEKO_FNAME_LEN) :: info_buf
+    character(len=8) :: start_date
+    character(len=10) :: start_time
     integer :: nthrds, i
 
     call nekotop_log%newline(NEKO_LOG_QUIET)
@@ -100,16 +107,18 @@ contains
     end do
     log_buf = ' (built against Neko ' // trim(NEKO_VERSION) // ')'
     call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
-    log_buf = ' ' // trim(NEKO_BUILD_INFO)
-    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+    info_buf = ' ' // trim(NEKO_BUILD_INFO)
+    call nekotop_log%message(info_buf, NEKO_LOG_QUIET)
     call nekotop_log%newline(NEKO_LOG_QUIET)
 
     call nekotop_log%section('Job Information')
 
-    call date_and_time(date = date, time = time)
+    call date_and_time(date = start_date, time = start_time)
+    if (present(date)) start_date = date
+    if (present(time)) start_time = time
     write(log_buf, '(A,A,A,A,1X,A,1X,A,A,A,A,A)') 'Start time: ', &
-         time(1:2), ':', time(3:4), '/', date(1:4), '-', date(5:6), '-', &
-         date(7:8)
+         start_time(1:2), ':', start_time(3:4), '/', start_date(1:4), '-', &
+         start_date(5:6), '-', start_date(7:8)
     call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
 
     nthrds = 1
@@ -118,11 +127,14 @@ contains
     !$ nthrds = omp_get_num_threads()
     !$omp end master
     !$omp end parallel
-    if (nthrds .gt. 1) then
-       write(log_buf, '(A,I0,A,I0,A)') 'Running on: ', pe_size, &
-            ' MPI ranks, using ', nthrds, ' thrds each'
+    if (pe_size .eq. 1) then
+       write(log_buf, '(A,I0,A)') 'Running on: ', pe_size, ' MPI rank'
     else
        write(log_buf, '(A,I0,A)') 'Running on: ', pe_size, ' MPI ranks'
+    end if
+    if (nthrds .gt. 1) then
+       write(log_buf(len_trim(log_buf) + 1:), '(A,I0,A)') ', using ', &
+            nthrds, ' thrds each'
     end if
     call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
 
@@ -147,6 +159,8 @@ contains
        log_buf = 'Real type : double precision'
     case (real128)
        log_buf = 'Real type : quad precision'
+    case default
+       log_buf = 'Real type : unknown'
     end select
     call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
 

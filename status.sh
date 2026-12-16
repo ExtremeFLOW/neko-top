@@ -38,6 +38,21 @@ function step_progress() {
         }'
 }
 
+# Print the last optimizer iteration in a log: the section header
+# "Iteration N of M", or "Iteration : N" when restarting from a checkpoint.
+# Iteration 0 is the evaluation of the initial design. Two matches cover a
+# partly written last line.
+# Usage: optimizer_iteration <log file>
+function optimizer_iteration() {
+    tac "$1" 2>/dev/null |
+        LC_ALL=C grep -a -m 2 -E -e 'Iteration +:' \
+            -e 'Iteration [0-9]+ of [0-9]+' |
+        LC_ALL=C awk '/Iteration +:[ \t]+[0-9]+[ \t]*$/ { print $NF; exit }
+            /Iteration [0-9]+ of [0-9]+/ {
+                sub(/.*Iteration /, ""); sub(/ .*/, ""); print; exit
+            }'
+}
+
 # Print the progress of a running example. A flow solve gives the percentage
 # of its last step, e.g. "[ 73.63% ]". An optimization gives the optimizer
 # iteration, the phase (F: forward, A: adjoint) and the completed fraction of
@@ -55,17 +70,8 @@ function example_progress() {
         return
     fi
 
-    # The iteration is in the Neko-TOP log, or in output.log without one:
-    # the section header "Iteration N of M", or "Iteration : N" when
-    # restarting from a checkpoint. Iteration 0 is the evaluation of the
-    # initial design. Two matches cover a partly written last line.
-    iter=$(tac "$top" 2>/dev/null |
-        LC_ALL=C grep -a -m 2 -E -e 'Iteration +:' \
-            -e 'Iteration [0-9]+ of [0-9]+' |
-        LC_ALL=C awk '/Iteration +:[ \t]+[0-9]+[ \t]*$/ { print $NF; exit }
-            /Iteration [0-9]+ of [0-9]+/ {
-                sub(/.*Iteration /, ""); sub(/ .*/, ""); print; exit
-            }')
+    # The iteration is in the Neko-TOP log, or in output.log without one.
+    iter=$(optimizer_iteration "$top")
 
     # The phase is that of the last solve started, "Starting simulation" or
     # "Adjoint Starting simulation"; the forward steps the adjoint re-runs
@@ -176,9 +182,10 @@ for test in ${tests[@]}; do
 
     # If the last entry of the output file is a requeue report that.
     if $(tail -n 1 $LPATH/$test/output.log | xargs | grep -qe "Job"); then
-        iter=$(tac "$LPATH/$test/output.log" 2>/dev/null |
-            LC_ALL=C grep -a -m 2 -F -e 'Iteration      :' |
-            LC_ALL=C awk '/(Iteration +:)[ \t]+[0-9]+[ \t]*$/ { print $NF; exit }')
+        # The iteration is in the Neko-TOP log, or in output.log without one.
+        toplogfile=$(log_path "$NEKO_TOP_LOG" "$LPATH/$test")
+        [ -f "$toplogfile" ] || toplogfile=$LPATH/$test/output.log
+        iter=$(optimizer_iteration "$toplogfile")
 
         printf '\t%-12s [ %3d ] %-s\n' "Requeued:" "$iter" "$test"
         continue

@@ -74,7 +74,7 @@ program topopt
   call neko_job_info(date, time)
   call neko_top_register_types()
   call nekotop_log%init(env_prefix = "NEKO_TOP")
-  call nekotop_log_header()
+  call nekotop_log_header(date, time)
 
   ! -------------------------------------------------------------------------- !
   ! Read the parameters file as the first terminal argument
