@@ -668,6 +668,10 @@ contains
     end do
     call nekotop_log%end_section()
 
+    ! A loop that ran no iteration, as with max_iterations = 0 or a restart
+    ! at the iteration limit, stopped at max_iterations.
+    if (stop_flag .eq. -1) stop_flag = 1
+
     ! Check that the final design is valid
     call this%validate(problem, design)
     call this%print_status(stop_flag, this%current_iteration)
