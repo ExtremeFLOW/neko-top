@@ -182,11 +182,12 @@ contains
     character(len=256) :: msg
 
     tol = this%neko_case%time%tolerance()
-    if (abs(this%neko_case%time%t - this%get_time(k)) .gt. tol .or. &
+    if (abs(this%neko_case%time%t - this%get_summed_time(k)) .gt. tol .or. &
          abs(this%neko_case%time%dtlag(1) - this%get_dt(k)) .gt. tol) then
        write(msg, '(A,I0,A,3(ES24.16,A),ES24.16)') &
             "Checkpoint file of step ", k, " has t = ", &
-            this%neko_case%time%t, ", recorded ", this%get_time(k), &
+            this%neko_case%time%t, ", recorded ", &
+            this%get_summed_time(k), &
             ", and dt = ", this%neko_case%time%dtlag(1), ", recorded ", &
             this%get_dt(k)
        call neko_error(trim(msg))

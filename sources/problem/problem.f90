@@ -66,6 +66,8 @@ module problem
        simulation_adjoint_step, simulation_adjoint_finalize
   use simulation, only: simulation_init, simulation_step, simulation_finalize
   use neko_ext, only: start_time_history
+  ! Exported for the unit test of the time of a sample
+  use state_recover, only: time_after_steps
   use mpi_f08, only: MPI_WTIME
   use profiler, only: profiler_start_region, profiler_end_region
   use utils, only: neko_error
@@ -545,10 +547,10 @@ contains
   !> Run the unsteady forward simulation and save its states for the adjoint.
   !! @details A time grid frozen in the state recovery is replayed step by
   !! step; otherwise the time-step controller of the case sets the steps.
-  !! At a fixed time step the time of a sample is counted in steps, see
-  !! `time_after_steps`, and the state recovery records that time, so that
-  !! the adjoint run takes its samples and steps at exactly the same times.
-  !! With a variable time step it is the time the simulation sums.
+  !! Every objective is sampled after a step at the time the state recovery
+  !! records for the state, which the adjoint run samples it at too. At a
+  !! fixed time step that time is counted in steps, see `time_after_steps`;
+  !! with a variable time step it is the time the simulation sums.
   !! @param this The problem, whose objectives are accumulated over the run.
   !! @param simulation The simulation to run. Its state recovery is handed
   !! the initial state and the state after every step.
@@ -559,8 +561,8 @@ contains
     class(design_t), intent(inout) :: design
     type(time_step_controller_t) :: dt_controller, case_dt_controller
     type(time_state_t) :: sample_time
-    real(kind=dp) :: loop_start, dt_first, start_time
-    logical :: replay, seeded, counted
+    real(kind=dp) :: loop_start, dt_first
+    logical :: replay, seeded
     character(len=LOG_SIZE) :: log_buf
 
     if (.not. allocated(simulation%state_recover)) then
@@ -573,11 +575,12 @@ contains
     replay = simulation%state_recover%has_prescribed_grid()
     call simulation%init_dt_controller(case_dt_controller)
     if (.not. replay) dt_controller = case_dt_controller
-    ! A replay of a grid recorded at a fixed time step has the same step
-    ! throughout, so it counts the time of its samples as that run did.
-    counted = .not. case_dt_controller%is_variable_dt
 
     call simulation%reset()
+    ! A replay of a grid recorded at a fixed time step has the same step
+    ! throughout, so it counts the time of its samples as that run did.
+    call simulation%state_recover%set_count_time( &
+         .not. case_dt_controller%is_variable_dt)
     if (replay) then
        simulation%neko_case%time%dt = &
             simulation%state_recover%get_prescribed_dt(1)
@@ -600,8 +603,6 @@ contains
     loop_start = MPI_WTIME()
     simulation%n_timesteps = 0
     this%run_time = 0.0_xp
-    ! A restart from a checkpoint moves the time, but not the start time
-    start_time = simulation%neko_case%time%t
     ! save the initial state
     call simulation%state_recover%save()
     do while (.not. simulation%neko_case%time%is_done())
@@ -631,20 +632,14 @@ contains
        end if
        this%run_time = this%run_time + &
             real(simulation%neko_case%time%dt, kind=xp)
+       ! save a checkpoint
+       call simulation%state_recover%save()
        ! accumulate objective value, at the time the state recovery records
        ! for the adjoint run's sample of the same state
        sample_time = simulation%neko_case%time
-       if (counted) then
-          sample_time%t = time_after_steps(start_time, &
-               simulation%neko_case%time%dt, simulation%n_timesteps)
-       end if
+       sample_time%t = simulation%state_recover%get_time( &
+            simulation%state_recover%get_n_timesteps())
        call this%accumulate_objectives(design, sample_time)
-       ! save a checkpoint
-       call simulation%state_recover%save()
-       if (counted) then
-          call simulation%state_recover%set_time(simulation%n_timesteps, &
-               sample_time%t)
-       end if
     end do
     call profiler_end_region("Forward simulation")
 
@@ -1537,31 +1532,4 @@ contains
     end if
 
   end function problem_get_log_size
-
-  !> The time of an unsteady run after a number of its time steps.
-  !!
-  !! The time is counted in steps from the time the run starts from, rather
-  !! than summed step by step as the simulation's own time is. The round-off
-  !! of that sum grows with the number of steps, and after a few hundred
-  !! thousand of them it reaches the tolerance of `1e-6 * dt` that the time
-  !! windows of the functionals allow.
-  !! A window boundary on a step could then fall on the wrong side of it.
-  !! At a fixed time step the forward run therefore takes the time of a
-  !! sample from here and the state recovery records it, and the adjoint
-  !! run takes the time of a sample, and that of each of its steps, from
-  !! that record.
-  !! @note With a variable time step no time is counted in steps, and the
-  !! record holds the time the simulation sums.
-  !! @param start_time The time the run starts from.
-  !! @param dt The time step.
-  !! @param n_steps The number of time steps taken.
-  !! @return The time after `n_steps` time steps.
-  pure function time_after_steps(start_time, dt, n_steps) result(t)
-    real(kind=dp), intent(in) :: start_time
-    real(kind=dp), intent(in) :: dt
-    integer, intent(in) :: n_steps
-    real(kind=dp) :: t
-
-    t = start_time + real(n_steps, kind=dp) * dt
-  end function time_after_steps
 end module problem

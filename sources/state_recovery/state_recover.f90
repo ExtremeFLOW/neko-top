@@ -73,8 +73,16 @@ module state_recover
      class(case_t), pointer, public :: neko_case => null()
      !> Number of states recorded by this recovery strategy.
      integer :: n_timesteps = 0
-     !> Times of the recorded states, \f$ t_0 \f$ to \f$ t_N \f$.
+     !> Times of the recorded states, \f$ t_0 \f$ to \f$ t_N \f$, as the
+     !! time state of the run held them, summed step by step.
      real(kind=dp), allocatable :: t_hist(:)
+     !> Times the recorded states are sampled at, \f$ t_0 \f$ to
+     !! \f$ t_N \f$: counted in steps with `count_time`, otherwise those of
+     !! `t_hist`.
+     real(kind=dp), allocatable :: t_sample(:)
+     !> Whether the times of the samples are counted in steps from the
+     !! start time, see `time_after_steps`.
+     logical :: count_time = .false.
      !> Time steps that produced the recorded states, \f$ \Delta t_1 \f$ to
      !! \f$ \Delta t_N \f$.
      real(kind=dp), allocatable :: dt_hist(:)
@@ -117,12 +125,15 @@ module state_recover
      !> Record the time of the state with the current index.
      procedure, pass(this), public, non_overridable :: record_time => &
           state_recover_record_time
-     !> Replace the recorded time of a state.
-     procedure, pass(this), public, non_overridable :: set_time => &
-          state_recover_set_time
-     !> Time of a recorded state.
+     !> Count the times of the samples in steps from the start time.
+     procedure, pass(this), public, non_overridable :: set_count_time => &
+          state_recover_set_count_time
+     !> Time a recorded state is sampled at.
      procedure, pass(this), public, non_overridable :: get_time => &
           state_recover_get_time
+     !> Time of a recorded state as the time state of the run held it.
+     procedure, pass(this), public, non_overridable :: get_summed_time => &
+          state_recover_get_summed_time
      !> Time step that produced a recorded state.
      procedure, pass(this), public, non_overridable :: get_dt => &
           state_recover_get_dt
@@ -228,6 +239,7 @@ module state_recover
   end interface
 
   public :: state_recover_factory
+  public :: time_after_steps
 
 contains
 
@@ -261,6 +273,7 @@ contains
     class(state_recover_t), intent(inout) :: this
 
     if (allocated(this%t_hist)) deallocate(this%t_hist)
+    if (allocated(this%t_sample)) deallocate(this%t_sample)
     if (allocated(this%dt_hist)) deallocate(this%dt_hist)
     if (allocated(this%bdf_hist)) deallocate(this%bdf_hist)
     if (allocated(this%ext_hist)) deallocate(this%ext_hist)
@@ -272,11 +285,12 @@ contains
     this%dtlag0 = 0.0_dp
     this%tlag0 = 0.0_dp
     this%initial_time_recorded = .false.
+    this%count_time = .false.
     nullify(this%neko_case)
   end subroutine state_recover_free_base
 
-  !> Clear the recorded time grid for a new run. The capacity and the
-  !! prescribed grid are kept.
+  !> Clear the recorded time grid for a new run. The capacity, the
+  !! prescribed grid and whether the times are counted are kept.
   !! @param[inout] this State recovery instance.
   subroutine state_recover_reset_base(this)
     class(state_recover_t), intent(inout) :: this
@@ -297,7 +311,9 @@ contains
   !! run starts from. The history the first step used is taken from the
   !! time state after it, which is the history before it except that Neko
   !! replaces the second entry by the first step when the time scheme starts
-  !! from order zero.
+  !! from order zero. The time the state is sampled at is that of the time
+  !! state, or with `count_time` the time counted in steps from that of
+  !! state 0, with the time step of the step.
   !! @param[inout] this State recovery instance.
   !! @param[in] time The time state of the run.
   !! @param[in] ext_bdf The time scheme of the fluid of the run.
@@ -312,6 +328,7 @@ contains
     this%t_hist(n) = time%t
 
     if (n .eq. 0) then
+       this%t_sample(0) = time%t
        this%dt0 = time%dt
        this%dtlag0 = time%dtlag
        this%tlag0 = time%tlag
@@ -325,8 +342,14 @@ contains
     this%order_hist(:, n) = [ext_bdf%ndiff, ext_bdf%nadv]
     if (n .eq. 1) then
        this%t_hist(0) = time%tlag(1)
+       this%t_sample(0) = time%tlag(1)
        this%dtlag0(1:9) = time%dtlag(2:10)
        this%tlag0(1:9) = time%tlag(2:10)
+    end if
+    if (this%count_time) then
+       this%t_sample(n) = time_after_steps(this%t_sample(0), time%dt, n)
+    else
+       this%t_sample(n) = time%t
     end if
   end subroutine state_recover_record_time
 
@@ -336,7 +359,7 @@ contains
   subroutine state_recover_ensure_capacity(this, n)
     class(state_recover_t), intent(inout) :: this
     integer, intent(in) :: n
-    real(kind=dp), allocatable :: t_tmp(:), dt_tmp(:)
+    real(kind=dp), allocatable :: t_tmp(:), ts_tmp(:), dt_tmp(:)
     real(kind=rp), allocatable :: bdf_tmp(:,:), ext_tmp(:,:)
     integer, allocatable :: order_tmp(:,:)
     integer :: capacity, old_capacity
@@ -344,11 +367,13 @@ contains
     if (.not. allocated(this%dt_hist)) then
        capacity = max(TIME_GRID_INITIAL_CAPACITY, n)
        allocate(this%t_hist(0:capacity))
+       allocate(this%t_sample(0:capacity))
        allocate(this%dt_hist(capacity))
        allocate(this%bdf_hist(4, capacity))
        allocate(this%ext_hist(4, capacity))
        allocate(this%order_hist(2, capacity))
        this%t_hist = 0.0_dp
+       this%t_sample = 0.0_dp
        this%dt_hist = 0.0_dp
        this%bdf_hist = 0.0_rp
        this%ext_hist = 0.0_rp
@@ -361,21 +386,25 @@ contains
 
     capacity = max(2 * old_capacity, n)
     allocate(t_tmp(0:capacity))
+    allocate(ts_tmp(0:capacity))
     allocate(dt_tmp(capacity))
     allocate(bdf_tmp(4, capacity))
     allocate(ext_tmp(4, capacity))
     allocate(order_tmp(2, capacity))
     t_tmp = 0.0_dp
+    ts_tmp = 0.0_dp
     dt_tmp = 0.0_dp
     bdf_tmp = 0.0_rp
     ext_tmp = 0.0_rp
     order_tmp = 0
     t_tmp(0:old_capacity) = this%t_hist
+    ts_tmp(0:old_capacity) = this%t_sample
     dt_tmp(1:old_capacity) = this%dt_hist
     bdf_tmp(:, 1:old_capacity) = this%bdf_hist
     ext_tmp(:, 1:old_capacity) = this%ext_hist
     order_tmp(:, 1:old_capacity) = this%order_hist
     call move_alloc(t_tmp, this%t_hist)
+    call move_alloc(ts_tmp, this%t_sample)
     call move_alloc(dt_tmp, this%dt_hist)
     call move_alloc(bdf_tmp, this%bdf_hist)
     call move_alloc(ext_tmp, this%ext_hist)
@@ -403,40 +432,53 @@ contains
     end if
   end subroutine state_recover_check_index
 
-  !> Replace the recorded time of a state, which `record_time` took from
-  !! the time state of the run.
-  !! @details At a fixed time step the unsteady runs of a problem take the
-  !! time of a state counted in steps from the start time, rather than the
-  !! time Neko sums step by step, and record that time instead.
+  !> Count the times of the samples of the states recorded from now on in
+  !! steps from the start time, or take them from the time state.
+  !! @details At a fixed time step the unsteady runs of a problem count the
+  !! time of a sample in steps, see `time_after_steps`, rather than take the
+  !! time Neko sums step by step. With a variable time step no time is
+  !! counted in steps.
   !! @param[inout] this State recovery instance.
-  !! @param[in] i Index of the state, from 1.
-  !! @param[in] t The time of state `i`.
-  subroutine state_recover_set_time(this, i, t)
+  !! @param[in] count_time Whether to count the times in steps.
+  subroutine state_recover_set_count_time(this, count_time)
     class(state_recover_t), intent(inout) :: this
-    integer, intent(in) :: i
-    real(kind=dp), intent(in) :: t
+    logical, intent(in) :: count_time
 
-    call state_recover_check_index(this, i, 1)
-    this%t_hist(i) = t
-  end subroutine state_recover_set_time
+    this%count_time = count_time
+  end subroutine state_recover_set_count_time
 
-  !> Time of a recorded state.
+  !> Time a recorded state is sampled at.
   !! @param[in] this State recovery instance.
   !! @param[in] i Index of the state, 0 for the initial condition.
-  !! @return \f$ t_i \f$.
+  !! @return \f$ t_i \f$, counted in steps with `count_time`.
   function state_recover_get_time(this, i) result(t)
     class(state_recover_t), intent(in) :: this
     integer, intent(in) :: i
     real(kind=dp) :: t
 
     call state_recover_check_index(this, i, 0)
-    t = this%t_hist(i)
+    t = this%t_sample(i)
   end function state_recover_get_time
+
+  !> Time of a recorded state as the time state of the run held it, summed
+  !! step by step, which is the time a checkpoint of the state holds.
+  !! @param[in] this State recovery instance.
+  !! @param[in] i Index of the state, 0 for the initial condition.
+  !! @return \f$ t_i \f$ as Neko summed it.
+  function state_recover_get_summed_time(this, i) result(t)
+    class(state_recover_t), intent(in) :: this
+    integer, intent(in) :: i
+    real(kind=dp) :: t
+
+    call state_recover_check_index(this, i, 0)
+    t = this%t_hist(i)
+  end function state_recover_get_summed_time
 
   !> Time step that produced a recorded state.
   !! @param[in] this State recovery instance.
   !! @param[in] i Index of the state, from 1.
-  !! @return \f$ \Delta t_i = t_i - t_{i-1} \f$, as the run took it.
+  !! @return \f$ \Delta t_i \f$, as the run took it. The recorded times
+  !! differ by it up to round-off only.
   function state_recover_get_dt(this, i) result(dt)
     class(state_recover_t), intent(in) :: this
     integer, intent(in) :: i
@@ -595,7 +637,9 @@ contains
   !! of `time`, leaving its start and end time as they are. After step
   !! \f$ i \f$ the histories are \f$ \Delta t_{i-j+1} \f$ and
   !! \f$ t_{i-j} \f$ for \f$ j \le i \f$ and the history before the first
-  !! step beyond that.
+  !! step beyond that. The times are those the states are sampled at, see
+  !! `get_time`, so with `count_time` they are counted in steps, `tlag`
+  !! included, where the time state of the run held summed ones.
   !! @param[in] this State recovery instance.
   !! @param[in] i Index of the state, 0 for the state before the first step.
   !! @param[inout] time The time state to fill.
@@ -612,7 +656,7 @@ contains
     end if
 
     time%tstep = i
-    time%t = this%t_hist(i)
+    time%t = this%t_sample(i)
     if (i .eq. 0) then
        time%dt = this%dt0
     else
@@ -622,7 +666,7 @@ contains
     do j = 1, size(time%dtlag)
        if (j .le. i) then
           time%dtlag(j) = this%dt_hist(i - j + 1)
-          time%tlag(j) = this%t_hist(i - j)
+          time%tlag(j) = this%t_sample(i - j)
        else
           time%dtlag(j) = this%dtlag0(j - i)
           time%tlag(j) = this%tlag0(j - i)
@@ -697,4 +741,29 @@ contains
     dt = this%prescribed_dt(n)
   end function state_recover_get_prescribed_dt
 
+  !> The time of an unsteady run after a number of its time steps.
+  !!
+  !! The time is counted in steps from the time the run starts from, rather
+  !! than summed step by step as the simulation's own time is. The round-off
+  !! of that sum grows with the number of steps, and after a few hundred
+  !! thousand of them it reaches the tolerance of `1e-6 * dt` that the time
+  !! windows of the functionals allow, so a window boundary on a step could
+  !! fall on the wrong side of it. At a fixed time step the state recovery
+  !! therefore records the time of each sample counted here, and the
+  !! forward and the adjoint run both take the time of a sample, and the
+  !! adjoint run that of each of its steps, from that record.
+  !! @note With a variable time step no time is counted in steps, and the
+  !! record holds the time the simulation sums.
+  !! @param start_time The time the run starts from.
+  !! @param dt The time step.
+  !! @param n_steps The number of time steps taken.
+  !! @return The time after `n_steps` time steps.
+  pure function time_after_steps(start_time, dt, n_steps) result(t)
+    real(kind=dp), intent(in) :: start_time
+    real(kind=dp), intent(in) :: dt
+    integer, intent(in) :: n_steps
+    real(kind=dp) :: t
+
+    t = start_time + real(n_steps, kind=dp) * dt
+  end function time_after_steps
 end module state_recover
