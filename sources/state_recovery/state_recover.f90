@@ -117,6 +117,9 @@ module state_recover
      !> Record the time of the state with the current index.
      procedure, pass(this), public, non_overridable :: record_time => &
           state_recover_record_time
+     !> Replace the recorded time of a state.
+     procedure, pass(this), public, non_overridable :: set_time => &
+          state_recover_set_time
      !> Time of a recorded state.
      procedure, pass(this), public, non_overridable :: get_time => &
           state_recover_get_time
@@ -399,6 +402,23 @@ contains
        call neko_error(trim(msg))
     end if
   end subroutine state_recover_check_index
+
+  !> Replace the recorded time of a state, which `record_time` took from
+  !! the time state of the run.
+  !! @details At a fixed time step the unsteady runs of a problem take the
+  !! time of a state counted in steps from the start time, rather than the
+  !! time Neko sums step by step, and record that time instead.
+  !! @param[inout] this State recovery instance.
+  !! @param[in] i Index of the state, from 1.
+  !! @param[in] t The time of state `i`.
+  subroutine state_recover_set_time(this, i, t)
+    class(state_recover_t), intent(inout) :: this
+    integer, intent(in) :: i
+    real(kind=dp), intent(in) :: t
+
+    call state_recover_check_index(this, i, 1)
+    this%t_hist(i) = t
+  end subroutine state_recover_set_time
 
   !> Time of a recorded state.
   !! @param[in] this State recovery instance.

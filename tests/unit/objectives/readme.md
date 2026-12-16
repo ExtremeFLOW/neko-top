@@ -185,14 +185,18 @@ a long run, is checked by `tests/unit/problem/sample_time.pf` instead, which
 needs no simulation for its million steps.
 
 The times are compared too, bit for bit: both runs must sample step `n`, held
-by the window or not, at exactly `start_time + n * dt`. The objectives record
-the forward run's time where they accumulate their value, and the adjoint's
-where it gates their forcing, which it does at the time it accumulates their
-sensitivity at. Ten steps are far too few for the round-off of a time summed
-step by step to move a sample across a boundary half a step away, so the
-steps alone cannot tell such a time from one counted in steps. With the
-forward run put back on the simulation's own summed time the steps all pass,
-and the test fails at seven of the ten steps with
+by the window or not, at exactly `start_time + n * dt`. At the fixed time step
+of this case the forward run counts the time of a sample in steps and the
+state recovery records that time, from which the adjoint takes the time of
+each sample and of each step; with a variable time step there is no time
+counted in steps, and all three take the time the simulation sums. The
+objectives record the forward run's time where they accumulate their value,
+and the adjoint's where it gates their forcing, which it does at the time it
+accumulates their sensitivity at. Ten steps are far too few for the round-off
+of a time summed step by step to move a sample across a boundary half a step
+away, so the steps alone cannot tell such a time from one counted in steps.
+With the forward run put back on the simulation's own summed time the steps
+all pass, and the test fails at seven of the ten steps with
 
 ```
 The forward run sampled step 2 at t =  2.25000000000000026E-02 instead of  2.24999999999999992E-02
