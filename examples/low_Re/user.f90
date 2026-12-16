@@ -7,6 +7,7 @@ module user
   use num_types, only : rp
   use field, only : field_t
   use field_list, only : field_list_t
+  use field_math, only : field_cfill
   use field_dirichlet, only : field_dirichlet_t
   use time_state, only : time_state_t
   use registry, only : neko_registry
@@ -110,13 +111,14 @@ contains
   subroutine initial_conditions(scheme_name, fields)
     character(len=*), intent(in) :: scheme_name
     type(field_list_t), intent(inout) :: fields
-    type(field_t), pointer :: u, v, w, s
+    type(field_t), pointer :: u, v, w, p, s
     integer :: i
 
     if (scheme_name .eq. 'fluid') then
        u => fields%get("u")
        v => fields%get("v")
        w => fields%get("w")
+       p => fields%get("p")
 
        do i = 1, u%dof%size()
           u%x(i, 1, 1, 1) = inflow_velocity(u%dof%y%x(i, 1, 1, 1), &
@@ -130,6 +132,9 @@ contains
           call device_memcpy(v%x, v%x_d, v%size(), HOST_TO_DEVICE, sync=.false.)
           call device_memcpy(w%x, w%x_d, w%size(), HOST_TO_DEVICE, sync=.false.)
        end if
+
+       ! Neko requires the user initial condition to set the pressure too
+       call field_cfill(p, 0.0_rp)
 
        return
     end if
