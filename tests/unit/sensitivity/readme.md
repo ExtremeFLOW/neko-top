@@ -1011,18 +1011,24 @@ are read from the `local` block of the CSV file.
   adjoint scalar of the only level is advected by nothing. The moving start
   makes the sensitivity depend on the design through the advection of the
   first scalar step; from rest the case would not see the design at all. The
-  error at the smallest perturbation is `+4.07e-5`, against `+5.25e-4` at
-  `1e-3`: the sensitivity is about `2e-7`, so the smallest perturbation is
-  near the floor of the finite differences. The tolerance is `1e-4`. The
-  reverse replay gave `-3.15e-1` before that change and gives `+3.49e-5`
-  after it. The pressure solver's
-  `absolute_tolerance` is `1e-15`, which the adjoint pressure solve reads
-  too. At `1e-12` the adjoint pressure stopped at a relative accuracy of
-  only `2.3e-6`, since the exact transpose carries the adjoint at a third of
-  the scale of the reverse replay, and the extrapolated error along `void`
-  stopped falling with the perturbation at `+1.15e-4`, above the tolerance;
-  at `1e-15` it is `6.6e-7`. At `1e-16` the solve stagnates near `1.9e-16`
-  and the run stops under `strict_convergence`.
+  sensitivity is about `2e-7`, so the smallest perturbation is near the
+  floor of the finite differences. The errors at the smallest perturbation
+  are first-order truncation, at most `+5.02e-5` (`gradient`, `+5.25e-4` at
+  `1e-3`), and the extrapolated errors at most `-1.96e-5` (`local`); the
+  tolerance is `1e-4`. The pressure solver's `absolute_tolerance` is
+  `1e-15`, which the adjoint pressure solve reads too. At `1e-12` the
+  adjoint pressure stopped at a relative accuracy of only `2.3e-6`, since
+  the exact transpose carries the adjoint at a third of the scale of the
+  reverse replay, and the extrapolated error along `void` stopped falling
+  with the perturbation at `+1.15e-4`, above the tolerance; at `1e-15` it is
+  `6.6e-7`. At `1e-16` the solve stagnates near `1.9e-16` and the run stops
+  under `strict_convergence`. The reverse replay gave `-3.15e-1` before the
+  adjoint scalar took the problem's velocity and coupling scalar. Since,
+  both transposes are the discrete adjoint of this step, and their
+  sensitivities differ only through the solver tolerances: by `1.97e-5`
+  relative with a pressure tolerance of `1e-12`, `6.8e-9` with `1e-15` and
+  `2.1e-9` with `3e-16`, where what is left comes from the tolerances of the
+  velocity and scalar solves.
 - `unsteady_brinkman_dissipation_window_after_run.case`, registered as
   `unsteady_brinkman_dissipation_window_after_run_rejected` — the window case
   with its objective window starting at `0.03`, after the run has ended at

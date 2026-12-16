@@ -406,10 +406,16 @@ time-step controller that ramps the step by a fixed factor changes it more
 often on a finer grid. `"reverse"` is therefore rejected with a variable time
 step, and is for a fixed time step only. At a constant time step its
 adjoint scalar is advected with the same velocity and coupled to the adjoint
-fluid through the same scalar as in the exact transpose, and the two agree to
-round-off for the fluid at time order 3 and for the scalar at time order 1.
-For the scalar at time order 3 they differ by an end effect that shrinks with
-the number of steps, `3.5e-9` over 80 steps.
+fluid through the same scalar as in the exact transpose, and both are the
+discrete adjoint of the forward scheme, fluid and scalar alike, at every
+time order. What separates their results is the tolerances of the adjoint
+solves, which the adjoint shares with the forward run: the adjoint pressure
+solve, for one, stops at `case.fluid.pressure_solver.absolute_tolerance`.
+The two carry the adjoint at different scales, a factor of about 3 apart at
+time order 3, so an absolute tolerance truncates them at different relative
+accuracies. On a scalar case of 80 steps at time order 3 the two
+sensitivities differ by `3.5e-9` relative with a pressure tolerance of
+`1e-12`, and by `6.5e-12` with `1e-15`.
 
 ### The curl--curl term {#adjoint-curl-curl}
 The forward pressure equation above contains the curl--curl term

@@ -70,11 +70,18 @@ The exact transpose needs a zero `case.adjoint_fluid.initial_condition` and an
 adjoint fluid that is not frozen, and stops with an error otherwise. It covers
 the adjoint scalar too, which needs a zero
 `case.adjoint_scalar.initial_condition` in the same way. At a fixed time
-step, `"reverse"` and `"exact"` give the same sensitivity to round-off for
-the fluid, and for the scalar of a time-order-1 case; measured differences
-are `6.6e-13` for the fluid at time order 3, and `3.5e-9` for an adjoint
-scalar at time order 3 over 80 steps, which is not round-off and shrinks with
-the number of steps. With a variable time step only `"exact"` is allowed.
+step, `"reverse"` and `"exact"` are both the discrete adjoint of the
+forward run, for the fluid and the scalar alike, and their sensitivities
+differ only through the tolerances of the adjoint solves. The adjoint
+shares those with the forward run: the adjoint pressure solve stops at
+`case.fluid.pressure_solver.absolute_tolerance`. As the two modes carry the
+adjoint at different scales, an absolute tolerance truncates them
+differently: on an adjoint scalar case of 80 steps at time order 3 they
+differ by `3.5e-9` relative with a pressure tolerance of `1e-12`, and by
+`6.5e-12` with `1e-15`; for the fluid at time order 3 the difference
+measured was `6.6e-13`. A case that compares the two, or whose gradient is
+small, may need a tighter pressure tolerance than its forward run alone
+would. With a variable time step only `"exact"` is allowed.
 
 The source terms of the adjoint fluid in the case file,
 `case.adjoint_fluid.source_term`, including those that call the user file, are
