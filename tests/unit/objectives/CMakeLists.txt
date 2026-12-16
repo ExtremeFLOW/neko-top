@@ -299,5 +299,46 @@ set_tests_properties(adjoint_step_time
 )
 
 # ============================================================================ #
+# The same two tests with the adjoint replaying the time scheme in reverse,
+# `case.adjoint_fluid.time_transpose` set to "reverse", which samples a
+# forward state before the adjoint step over the forward step that reached
+# it, where the default exact transpose samples it after that step. They run
+# the same binaries on a copy of the case in a directory of their own.
+set(reverse_dir ${CMAKE_CURRENT_BINARY_DIR}/time_transpose_reverse)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/time_window_run_length.case)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/time_window_run_length.case
+    reverse_case)
+foreach(edit "\"box.nmsh\"" "\"adjoint_fluid\": {")
+    string(FIND "${reverse_case}" "${edit}" found)
+    if (found EQUAL -1)
+        message(FATAL_ERROR "'${edit}' is not in time_window_run_length.case")
+    endif()
+endforeach()
+string(REPLACE "\"box.nmsh\"" "\"../box.nmsh\"" reverse_case
+    "${reverse_case}")
+string(REPLACE "\"adjoint_fluid\": {"
+    "\"adjoint_fluid\": {\n            \"time_transpose\": \"reverse\","
+    reverse_case "${reverse_case}")
+file(MAKE_DIRECTORY ${reverse_dir})
+file(WRITE ${reverse_dir}/time_window_run_length.case "${reverse_case}")
+
+foreach(test_name adjoint_sample_steps adjoint_step_time)
+    add_test(NAME ${test_name}_reverse
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+            $<TARGET_FILE:${test_name}> --verbose
+        WORKING_DIRECTORY ${reverse_dir}
+    )
+    set_tests_properties(${test_name}_reverse
+        PROPERTIES
+            LABELS "objectives;unit"
+            ENVIRONMENT "NEKO_LOG_FILE=${test_name}.log"
+            FAIL_REGULAR_EXPRESSION
+                "Encountered 1 or more failures/errors during testing"
+            TIMEOUT 300
+    )
+endforeach()
+
+# ============================================================================ #
 # Final dependencies
 add_dependencies(Unit objectives_test_prepare)

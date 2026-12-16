@@ -165,6 +165,18 @@ step from a sample. On the forward run each window must hold the steps whose
 time `start_time + n * dt` lies in it, and the adjoint must sample exactly
 those. It costs about a second.
 
+An adjoint sample is labelled by the forward state it consumes, the step
+`time%tstep` of the time state the problem passes with the sample, not by the
+number of adjoint steps taken. The exact transpose of the time scheme, the
+default, samples a state after the adjoint step over the forward step that
+reached it, and the reverse replay before that step, so a count of adjoint
+steps is one step off in the first. The test is registered for both:
+`adjoint_sample_steps` runs the case as it is, and
+`adjoint_sample_steps_reverse` runs the same binary on a copy with
+`case.adjoint_fluid.time_transpose` set to `"reverse"`, written to
+`time_transpose_reverse/` in this directory of the build tree at configure
+time.
+
 This is the property that was broken before. The adjoint took the time of a
 sample to be the length of the run less its own time, which starts at
 `start_time`, so it gated a sample at `t` as if it were at
@@ -221,6 +233,9 @@ the start of a step. Each step must be taken at exactly
 `start_time + (n - 1) * dt`, counted in steps as the forward run counts the
 time of its samples, and each windowed source term must be computed over the
 steps whose start time its window holds. It costs about a second.
+
+`adjoint_step_time_reverse` runs it on the same copy of the case with the
+reverse replay, as `adjoint_sample_steps_reverse` does.
 
 This is the property that was broken before. The adjoint counted the time of
 its steps in steps from zero rather than from `start_time`, so it took every
