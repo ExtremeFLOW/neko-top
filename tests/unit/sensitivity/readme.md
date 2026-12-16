@@ -739,8 +739,9 @@ are read from the `local` block of the CSV file.
   set to `"reverse"`, which the configuration writes to a directory of its
   own in the build tree. The reverse replay is exact at a fixed step only;
   under a variable step its error in the gradient does not converge as the
-  step is refined. On `unsteady_variable_timestep_window_reverse.case` with
-  the variable grid it had before it was made fixed, the error along `solid`
+  step is refined. On `unsteady_brinkman_dissipation_window_reverse.case`,
+  then named `unsteady_variable_timestep_window_reverse.case`, with the
+  variable grid it had before it was made fixed, the error along `solid`
   extrapolated to `5.50e-3` in magnitude; on the same case with the step
   sizes halved, `1.38e-1`, and with the step changed at most every third
   step, `7.43e-2` and, halved again, `5.10e-2`. The exact transpose stayed
@@ -899,16 +900,22 @@ are read from the `local` block of the CSV file.
   (`+3.57e-5` at `1e-3`), and the tolerance is `1e-4`. With the gate taken one
   step late, at the time of the next forward state, the error was `+9.41e-3`.
 - `brinkman_dissipation_objective_t`, unsteady with a time window and the
-  reverse time transpose (`unsteady_variable_timestep_window_reverse.case`)
+  reverse time transpose
+  (`unsteady_brinkman_dissipation_window_reverse.case`)
   — the windowed case with `case.adjoint_fluid.time_transpose` set to
   `"reverse"`, at a fixed step of `1e-3`, 40 steps at time order 3: the
   reverse replay is rejected with a variable step (see
   `unsteady_variable_timestep_reverse_rejected`). It guards the gating and
-  the scaling of the window's forcing on the reverse path. The tolerance is
-  `5e-3`, as it was on the variable grid the case had before. On that grid,
-  with the forcing scaled but not gated the error at the smallest
-  perturbation was `-1.54e-1`; with the forcing neither gated nor scaled,
-  `+3.62e-2`.
+  the scaling of the window's forcing on the reverse path. The extrapolated
+  errors are at most `4.32e-9` (`solid`; `void` `3.82e-9`, `gradient`
+  `3.48e-9`, `local` `1.29e-9`), and the errors at the smallest
+  perturbation, first-order truncation, at most `+2.58e-4` (`solid`,
+  `+2.58e-3` at `1e-3`). The tolerance is `1e-4`, as for the windowed
+  exact case and `unsteady_brinkman_dissipation_moving_start_reverse.case`,
+  over 2e4 times the largest extrapolated error. With the forcing scaled
+  but not gated the extrapolated error along `solid` was `+8.79e-1`, and
+  along `void` `-3.34e-2`; with the forcing neither gated nor scaled,
+  `-1.03` and `+1.04e-2`.
 - `brinkman_dissipation_objective_t`, unsteady with a variable timestep and a
   strong convection (`unsteady_variable_timestep_convection.case`) — the
   variable-timestep case with an inflow of `2.0`, `mu` of `5e-4` and `rho` of

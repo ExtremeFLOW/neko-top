@@ -24,7 +24,7 @@ set(test_list
     "unsteady_variable_timestep.case"
     "unsteady_variable_timestep_cfl_limited.case"
     "unsteady_variable_timestep_window.case"
-    "unsteady_variable_timestep_window_reverse.case"
+    "unsteady_brinkman_dissipation_window_reverse.case"
     "unsteady_variable_timestep_convection.case"
     "unsteady_scalar_mixing_no_dealias.case"
     "unsteady_scalar_mixing_no_dealias_order3.case"

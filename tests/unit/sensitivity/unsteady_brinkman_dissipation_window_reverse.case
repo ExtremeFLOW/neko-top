@@ -92,10 +92,10 @@
         "type": "checkpoint",
         "enabled": true,
         "n_memory": 4,
-        "path": "checkpoints_variable_timestep_window_reverse/"
+        "path": "checkpoints_window_reverse/"
     },
     "optimization": {
-        "fd_test_tolerance": 5.0e-3,
+        "fd_test_tolerance": 1.0e-4,
         "design": {
             "type": "brinkman",
             "mapping": [
