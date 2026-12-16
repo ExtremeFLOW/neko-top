@@ -13,6 +13,11 @@ fi
 driver="$1"
 src="$2"
 export NEKO_LOG_FILE=neko.log
+# The rows the checker expects are those the case files request; the
+# environment overrides of the steps and the test-only injection would
+# change them.
+unset NEKO_TOP_FD_PERTURBATIONS NEKO_TOP_FD_GLOBAL_PERTURBATIONS \
+    NEKO_TOP_FD_INJECT
 
 # The three cases, in the order the checker expects: the reference
 # (rho, mu) = (1, 0.01), the same physics with both scaled by s = 2.5, and
@@ -29,6 +34,10 @@ mkdir -p "$work/mesh"
 (cd "$work/mesh" && genmeshbox 0 2 0 1 0 0.125 16 8 1 .false. .false. .true. \
     > genmeshbox.log)
 
+# A driver that fails its own finite-difference check has written its rows
+# before stopping, so the comparison is still made, and reported, before the
+# test fails.
+status=0
 for c in "${cases[@]}"; do
     mkdir -p "$work/$c"
     cp "$work/mesh/box.nmsh" "$work/$c/boxwall.nmsh"
@@ -36,8 +45,10 @@ for c in "${cases[@]}"; do
     (cd "$work/$c" && "$driver" "$c.case" > stdout.log 2>&1) || {
         echo "Driver failed for $c; tail of its output:" >&2
         tail -n 30 "$work/$c/stdout.log" >&2
-        exit 1
+        status=1
     }
 done
 
-python3 -I "$src/check_scaling_invariance.py" "$work" "${cases[@]}"
+python3 -I "$src/check_scaling_invariance.py" "$work" "${cases[@]}" \
+    || status=1
+exit "$status"
