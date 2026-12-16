@@ -18,10 +18,13 @@ top level of the case file:
 }
 ```
 
-The `type` selects the implementation. There are two:
+The `state_recovery` block is required for unsteady problems. Its `type`
+selects the implementation. There are two, and any other `type` stops with an
+error:
 
-- `checkpoint` (the default when `type` is absent) restarts the forward problem
-  from stored checkpoints and recomputes the states the adjoint asks for. See
+- `checkpoint` (the default when `type` is absent; `"simulation_checkpoint"` is
+  accepted as an alias) restarts the forward problem from stored checkpoints and
+  recomputes the states the adjoint asks for. See
   [Checkpoint-based state recovery](@ref unsteady_checkpoint).
 - `pod` streams snapshots of the forward run to a Python program, which builds a
   proper orthogonal decomposition (POD), and rebuilds the states the adjoint
@@ -74,9 +77,9 @@ with n scalars stores 2n extra fields per memory checkpoint.
 
 | Parameter          | Type           | Default        | Description                                                               |
 | ------------------ | -------------- | -------------- | ------------------------------------------------------------------------- |
-| `enabled`          | `bool`         | `false`        | Whether checkpointing is enabled.                                         |
 | `algorithm`        | `string`       | `"linear"`     | The checkpointing algorithm to use. Currently only "linear" is supported. |
 | `n_memory`         | `int`          | `10`           | The number of checkpoints to store in memory.                             |
+| `path`             | `string`       | `"checkpoints/"` | The directory of the checkpoint files, created if it does not exist.    |
 | `filename`         | `string`       | `"checkpoint"` | The base name for checkpoint files.                                       |
 | `format`           | `string`       | `"chkp"`       | The file format of the disk checkpoints, "chkp" or "hdf5".                |
 | `keep_checkpoints` | `bool`         | `false`        | Whether to keep checkpoint files after the simulation.                    |
@@ -184,9 +187,9 @@ the POD adjoint comes to the checkpoint adjoint has not been measured yet, so
 compare the two on a smaller case of your problem before relying on POD.
 
 \note POD state recovery has been exercised on the CPU backend with Open MPI on
-one node, with the POD_rugby_ball case (no scalar). It has not been exercised
-in its present form with a case that has a scalar (the restore of the scalar
-and of its lag), on a GPU backend, with Cray MPICH or on more than one node. What this page and
+one node, with the POD_rugby_ball case (no scalar) and with a case that has a
+scalar. It has not been exercised on a GPU backend, with Cray MPICH or on more
+than one node. What this page and
 [POD on LUMI-G](@ref lumi-pod) say about those cases describes what the code
 does as read, and the pages say "not verified" or "not measured" where that is
 all there is. The test of the control

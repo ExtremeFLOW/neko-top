@@ -41,7 +41,7 @@ and constraints
 
 1. [Volume constraint](@ref constraint_volume)
 
-have currently been implemented in `neko-top`·
+have currently been implemented in `neko-top`.
 Objectives and constraints of your own can be added to this list without
 changing `neko-top`, see
 [Custom objectives and constraints](@ref objectives_custom).
@@ -135,6 +135,16 @@ For the underlying adjoint formulation and how objective functions generate
 adjoint forcing terms, please refer to
 [Adjoint sensitivity analysis](@ref adjoint).
 
+### Weights {#objectives_weight}
+
+The `weight` of every objective is either a real number or an array of real
+numbers. An array registers the weight for continuation: the first entry is
+the initial value and the weight steps through the entries, with an optional
+`weight_iterations` key giving the number of iterations spent on each value
+(by default `optimization.solver.continuation_iterations`, which itself
+defaults to 1).
+See [Continuation](@ref continuation).
+
 ### Viscous dissipation {#objective_dissipation}
 
 This objective is used to either minimize or maximize the viscous dissipation.
@@ -155,9 +165,9 @@ and has the following input parameters:
 
 | Name         | Description                                                      | Admissible values | Default value |
 | ------------ | ---------------------------------------------------------------- | ----------------- | ------------- |
-| `weight`     | The weight used in the objective.                                | Real              | `1.0`         |
+| `weight`     | The weight used in the objective, see [Weights](@ref objectives_weight). | Real or real array | `1.0`         |
 | `mask_name`  | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String            | `""`          |
-| `name`       | The name that will appear in `objective_data.csv`                | String            | `Dissipation` |
+| `name`       | The name that will appear in `optimization_data.csv`                | String            | `Viscous dissipation` |
 | `start_time` | Start of the active time window for unsteady accumulation.       | Real              | `0.0`         |
 | `end_time`   | End of the active time window for unsteady accumulation.         | Real              | `+\infty`     |
 
@@ -201,9 +211,9 @@ based on lubrication theory written by Gersborg-Hansen et al.
 
 | Name                  | Description                                                                                                                                                                                                     | Admissible values | Default value           |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----------------------- |
-| `weight`              | The weight used in the objective.                                                                                                                                                                               | Real              | `1.0`                   |
+| `weight`              | The weight used in the objective, see [Weights](@ref objectives_weight).                                                                                                                                         | Real or real array | `1.0`                   |
 | `mask_name`           | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$.                                                                                                                                                | String            | `""`                    |
-| `name`                | The name that will appear in `objective_data.csv`                                                                                                                                                               | String            | `Out of plane stresses` |
+| `name`                | The name that will appear in `optimization_data.csv`                                                                                                                                                               | String            | `Brinkman dissipation` |
 | `dealias_forcing`     | If the objective is integrated on the over-integration (Gauss-Legendre) points rather than the GLL points. Must equal `dealias_sensitivity`. See [Adjoint over-integration](@ref configuration-adjoint-dealias) | logical           | `case.numerics.dealias` |
 | `dealias_sensitivity` | Must equal `dealias_forcing`. See [Adjoint over-integration](@ref configuration-adjoint-dealias)                                                                                                                | logical           | `case.numerics.dealias` |
 | `start_time`          | Start of the active time window for unsteady accumulation.                                                                                                                                                      | Real              | `0.0`                   |
@@ -239,10 +249,11 @@ and has the following input parameters:
 
 | Name         | Description                                                      | Admissible values | Default value   |
 | ------------ | ---------------------------------------------------------------- | ----------------- | --------------- |
-| `weight`     | The weight used in the objective.                                | Real              | `1.0`           |
+| `weight`     | The weight used in the objective, see [Weights](@ref objectives_weight). | Real or real array | `1.0`           |
 | `mask_name`  | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$. | String            | `""`            |
 | `phi_ref`    | \f$\phi_\text{ref}\f$ in the above equation.                     | Real              | -               |
-| `name`       | The name that will appear in `objective_data.csv`                | String            | `Scalar Mixing` |
+| `scalar_name` | The name of the passive scalar the objective acts on.            | String            | `s`             |
+| `name`       | The name that will appear in `optimization_data.csv`                | String            | `Scalar Mixing` |
 | `start_time` | Start of the active time window for unsteady accumulation.       | Real              | `0.0`           |
 | `end_time`   | End of the active time window for unsteady accumulation.         | Real              | `+\infty`       |
 
@@ -275,9 +286,9 @@ and has the following input parameters:
 | Name        | Description                                                                                                                          | Admissible values     | Default value       |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------- | ------------------- |
 | `limit`     | \f$ \mathcal{C}_\text{min} \f$ or \f$ \mathcal{C}_\text{max} \f$  in the above equation                                              | Real                  | -                   |
-| `is_max`    | Indicate whether a minimum or maximum volume constraint should be applied.                                                           | `.true.` or `.false.` | `.false.`           |
+| `is_max`    | Indicate whether a minimum or maximum volume constraint should be applied.                                                           | `true` or `false`     | `false`             |
 | `mask_name` | The name of the `point_zone` indicating \f$\Omega_\text{obj}\f$.                                                                     | String                | `""`                |
-| `name`      | The name that will appear in `objective_data.csv`                                                                                    | String                | `Volume constraint` |
+| `name`      | The name that will appear in `optimization_data.csv`                                                                                    | String                | `Volume constraint` |
 | `mapping`   | A potential to, for instance, compute the volume based on a filtered design. For more information please refer to @ref mixer_mapping | Json                  | `""`                |
 
 ## Custom objectives and constraints {#objectives_custom}

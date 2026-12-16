@@ -11,6 +11,7 @@ writing JSON files, and the PFUnit library, which is used for unit testing.
   - [ADIOS2 and Python for POD state recovery](@ref installation-pod)
   - [Cluster Guides](@ref clusters)
   - [POD state recovery on LUMI-G](@ref lumi-pod)
+  - [Using an installed Neko-TOP](@ref external_project)
 - \subpage configuration
   - [Case file structure](@ref configuration-case-file)
   - [Design types](@ref design_types)

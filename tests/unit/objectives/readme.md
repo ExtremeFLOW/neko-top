@@ -297,6 +297,30 @@ The check is a separate test, `check_steady_log.cmake` run as a fixture of
 the case's own test, because the warnings only exist in the log. The driver
 has no handle on the simulation component that issues them.
 
+## `steady_output_filename`
+
+The `steady` component's output file. The case has three `steady`
+components, run on the plain Neko-TOP driver (`sources/drivers/neko.f90`)
+with a `tol` that none of them reaches in the six steps the run takes. Two
+name their files in `output_filename`: `steady_first.csv`, with a row every
+step, and `steady_second.csv`, with one every second step. The third names
+none and writes every third step. `check_steady_output_filename.cmake` runs
+the case and requires each file to hold exactly one header, so that it had a
+single writer, and the rows of the component that named it, 6, 3 and 2. The
+third file must be `steady_state_data.csv`, the default.
+
+The run has a directory of its own, `steady_output_filename/` in the build
+tree, since the other `steady` cases here write the default file too, and it
+reads the mesh from the directory above. The files are removed before the
+run, as the component appends to a file that already exists.
+
+The check was seen to fail three ways. Against the code before
+`output_filename` was added, the run itself aborts: the component had no
+`name`, so a second one fails Neko's requirement that simulation components
+have distinct names. With `name` read but `output_filename` still ignored,
+both named files are missing and `steady_state_data.csv` holds three headers
+and 11 rows. With the default changed, the default file is missing.
+
 ## Choosing window boundaries in new cases
 
 Prefer a closed `end_time` strictly inside the run rather than exactly equal
@@ -315,3 +339,28 @@ see `end_time_step_count` above.
 To select the final step alone, set `start_time` to the simulation's
 `end_time` and leave the objective's `end_time` unset. The run always overshoots
 a non-boundary `end_time` by exactly one step, so that window holds one sample.
+
+## Objective lifecycle
+
+The pFUnit tests below share `objective_lifecycle.case`, the scalar setup
+above with a `viscous_dissipation`, a `brinkman_dissipation` and two
+`scalar_mixing` objectives, each with its weight given as an array. Nothing
+is solved: the objectives are set up, initialised a second time, which frees
+them first, and freed.
+
+- `objective_weight_continuation`: each objective registers its weight with
+  the continuation scheduler. A live objective must have it registered once,
+  and a continuation step must reach it, also after the objective is set up
+  anew through the factory. A freed one must have it registered no more.
+  Before the fix a second initialisation registered the weight twice, and a
+  freed objective left the scheduler pointing into it. Deregistering it in
+  `free` without moving the registration after the construction, which frees
+  the objective, leaves no weight registered at all.
+- `objective_forcing_lifecycle`: each objective adds one adjoint forcing to
+  the source terms of the adjoint fluid or scalar. A live objective must own
+  exactly one, told apart by the forcing scale it points at, and a freed one
+  none. The forcing must point at the weight of the objective too: one that
+  copied it would miss the weight set once the objective is built, and every
+  continuation step. Before the fix a second initialisation left two
+  forcings, and a freed objective left one pointing at its deallocated
+  forcing scale.

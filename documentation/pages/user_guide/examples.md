@@ -19,7 +19,8 @@ The run script supports the following switches:
 
 - `-a`, `--all`: Queue all discovered examples.
 - `-c`, `--clean`: Remove existing logs for queued examples before setup.
-- `-d`, `--delete`: Remove all stored results and logs (with confirmation).
+- `-d`, `--delete`: Remove all stored results (after asking for confirmation)
+  and, without asking, all logs.
 - `-h`, `--help`: Print inline help.
 - `-n`, `--neko`: Run examples from the Neko repository (`$NEKO_DIR/examples`) instead of Neko-TOP examples.
 - `-s`, `--submit CLUSTER`: Submit prepared examples to a batch system.
@@ -79,8 +80,8 @@ If a previous run failed, existing log files are archived under `run_XX`
 subfolders and a fresh run state is prepared.
 
 For local Neko-TOP examples, the script also builds the `Examples` target from
-the project build tree before running, with as many parallel jobs as the build
-tool chooses. On a machine with little memory, build the examples beforehand
+the project build tree (`build/`, if it exists; run `./setup.sh` first) before
+running, with as many parallel jobs as the build tool chooses. On a machine with little memory, build the examples beforehand
 with a job limit (`./setup.sh -e -j N`, or
 `cmake --build build --target Examples --parallel N`); the build in `run.sh`
 then has nothing left to compile.
@@ -112,7 +113,8 @@ placed under `results/`.
 ./run.sh --submit MN5 --neko tgv
 ```
 
-Currently the following clusters are supported:
+Currently the following clusters are supported; see \ref clusters for their
+job scripts and environment setup:
 
 - MN5: The MareNostrum 5 cluster at BSC. (Utilizes the SLURM scheduler)
 - LUMI-C: The LUMI CPU partition. (Utilizes the SLURM scheduler)
@@ -157,6 +159,10 @@ are required:
 - The example may contain any number of case files, but if there is no `run.sh`
   script, all of them should be placed in the same subfolder of the example.
   Otherwise, each folder containing a case file will be considered an example.
+- The folder may contain a `prepare.sh`. The job script machinery
+  (`scripts/functions.sh`) runs it in the run directory in `logs/`, before Neko
+  is started; if it fails or writes to the error stream, the example is not
+  run. The `easy-E` example uses it to generate its mesh with `genmeshbox`.
 - The folder needs its own `CMakeLists.txt` (see
   [advanced example setups](@ref examples-advanced)), and the folder must be
   registered with an `add_subdirectory(${EXAMPLES_DIR}/<name>)` line in

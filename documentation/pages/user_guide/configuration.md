@@ -10,7 +10,7 @@ information on these settings.
 The overall structure of the case file is the following
 ```json
 {
-    "version": "1.0",
+    "version": 1.0,
     "case": { ... },
     "optimization": { 
         "design": { ... },
@@ -45,6 +45,7 @@ your own can be selected the same way without changing `neko-top`, see
 | `stop_design_change` | Stop once the maximum design change drops strictly below this value.                                                                                                                        | Real, `> 0`                     | machine epsilon |
 | `tolerance`          | Stop once the KKT infinity-norm residual (`residumax`) drops strictly below this value. Only consulted by the `mma` optimizer (see \ref configuration-solver-steepest-descent-convergence). | Real, `> 0`                     | `1.0e-3`        |
 | `max_runtime`        | Maximum wall-clock runtime, as a duration string (e.g. `1-12:00:00` for one day and twelve hours). Empty disables the limit.                                                                | String                          | `""` (disabled) |
+| `continuation_iterations` | Default number of iterations between updates of the parameters registered for \ref continuation "continuation".                                                                  | Integer                         | `1`             |
 
 Restart and checkpoint keys (`restart_file`, `checkpoint.*`) are likewise read
 the same way by every optimizer; see
@@ -380,18 +381,28 @@ the following pattern: `path/base_iter.extension`, where `path` is the path
 specified by the user for checkpoint files, `base` is the base name specified by
 the user for checkpoint files, `iter` is the iteration number at which the
 checkpoint was emitted, and `extension` is the file extension corresponding to
-the chosen checkpoint format. A special case is the runtime-based checkpointing,
-which will be named as `path/optimizer_rt_checkpoint.extension`.
+the chosen checkpoint format. The checkpoint emitted when the maximum runtime is
+reached follows the same pattern, with the iteration at which the optimization
+stopped. If that iteration also emits a regular checkpoint, only one file is
+written. Each checkpoint is first written to `path/base_iter.partial.extension`
+and renamed to its final name once complete, so a job whose process is killed
+while saving never leaves an incomplete checkpoint that a restart would pick up.
+A `*.partial.*` file left behind by such a job is removed at the next save of
+the same iteration. With `checkpoint.overwrite`, an existing checkpoint is
+replaced as a whole by the new one.
 
 In order to restart an optimization from a checkpoint, the user can specify the
 checkpoint file to restart from in the case file under
 `optimization.solver.restart_file`. When this parameter is set, the
 optimization will be restarted from the specified checkpoint file. Please note
 that the checkpoint file must be compatible with the current case file and
-Neko-TOP version in order for the restart to work correctly. If a runtime-based
-checkpoint exists and the user has not specified a checkpoint file to restart
-from, the optimization will automatically restart from the runtime-based
-checkpoint.
+Neko-TOP version in order for the restart to work correctly. If the user has
+not specified a checkpoint file to restart from, the optimization automatically
+restarts from the checkpoint with the highest iteration number, up to
+`max_iterations`, found under `checkpoint.path` with the base name
+`checkpoint.base`. This covers both the regular checkpoints and the one emitted
+when the maximum runtime was reached, so a job that is resubmitted, by the user
+or by the scheduler, continues from its most recent state.
 
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the
@@ -404,13 +415,14 @@ checkpoint already wrote them: the output continues with the next iteration.
 Parameters related to checkpointing can be set under the `optimization.solver`
 section of the case file.
 
-| Parameter             | Type    | Default                  | Description                                                                                                                                                                                               |
-| --------------------- | ------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `restart_file`        | string  | `""`                     | Filename of a checkpoint file to restart from. If this parameter is set, the optimization will be restarted from the specified checkpoint file.                                                           |
-| `checkpoint.interval` | integer | -1                       | Interval (in iterations) at which checkpoints are emitted. If set to a positive value, a checkpoint will be emitted every `checkpoint.interval` iterations. If set to -1, no checkpoints will be emitted. |
-| `checkpoint.path`     | string  | `"./checkpoints/"`       | Path where checkpoint files will be saved.                                                                                                                                                                |
-| `checkpoint.base`     | string  | `"optimizer_checkpoint"` | Base name for checkpoint files.                                                                                                                                                                           |
-| `checkpoint.format`   | string  | `"hdf5"`                 | Format for checkpoint files. Accepted spellings are `"h5"`, `"hdf5"`, `"hf5"` and `"hdf"`, all of which write an HDF5 file.                                                                               |
+| Parameter              | Type    | Default                  | Description                                                                                                                                                                                                                                                                                 |
+| ---------------------- | ------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `restart_file`         | string  | `""`                     | Filename of a checkpoint file to restart from. If this parameter is set, the optimization will be restarted from the specified checkpoint file.                                                                                                                                             |
+| `checkpoint.interval`  | integer | -1                       | Interval (in iterations) at which checkpoints are emitted. If set to a positive value, a checkpoint will be emitted every `checkpoint.interval` iterations. If set to 0 or a negative value, no regular checkpoints are emitted; the checkpoint on reaching `max_runtime` is still written. |
+| `checkpoint.overwrite` | logical | `false`                  | Whether an existing checkpoint file of the same name may be overwritten. Applies to the regular checkpoints and to the one written on reaching `max_runtime` alike; if `false`, finding the file already present is an error.                                                               |
+| `checkpoint.path`      | string  | `"./checkpoints/"`       | Path where checkpoint files will be saved.                                                                                                                                                                                                                                                  |
+| `checkpoint.base`      | string  | `"optimizer_checkpoint"` | Base name for checkpoint files.                                                                                                                                                                                                                                                             |
+| `checkpoint.format`    | string  | `"hdf5"`                 | Format for checkpoint files. Accepted spellings are `"h5"`, `"hdf5"`, `"hf5"` and `"hdf"`, all of which write an HDF5 file.                                                                                                                                                                 |
 
 ## Adjoint over-integration (dealiasing) {#configuration-adjoint-dealias}
 
@@ -458,8 +470,9 @@ its own (see \ref configuration-adjoint-dealias-coupling "Scalar coupling term"
 below). Case files which set `case.numerics.dealias` to `true`, or which
 already set the four keys explicitly, are unaffected by this default change.
 A case file that still sets the now-removed
-`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: it
-stops with an error instead of running with its old behaviour.
+`case.adjoint_scalar.dealias_coupling_term` key is not covered by that: the key
+is no longer read, so it has no effect and the term follows
+`case.numerics.dealias` instead of the old setting.
 
 \note The key controlling the augmented Lagrangian sensitivity was previously
 read from the root-level path `adjoint_fluid.dealias_sensitivity`, a sibling of
@@ -476,8 +489,8 @@ over-integrated exactly when that advection is, that is when
 `case.numerics.dealias` is `true`. Any other choice would make the computed
 sensitivity something other than the gradient of the objective. The key
 `case.adjoint_scalar.dealias_coupling_term`, which used to switch this term
-separately, has therefore been removed, and a case file that still sets it is
-rejected with an error. Delete the key from such a case file.
+separately, has therefore been removed. A case file that still sets it is not rejected:
+the key is not read and has no effect. Delete it from such a case file.
 
 ## Adjoint scalar solver settings {#configuration-adjoint-scalar-solver}
 
