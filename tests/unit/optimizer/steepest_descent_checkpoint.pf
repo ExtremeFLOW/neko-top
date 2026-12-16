@@ -19,7 +19,7 @@
 ! the move-limit update at the first post-restart step (iteration 7 >= 3)
 ! diverges and the final designs no longer match.
 !
-! The last two tests cover the checkpoint written on running out of time,
+! The last four tests cover the checkpoint written on running out of time,
 ! which is named like an interval checkpoint, and the automatic restart from
 ! the latest checkpoint, as in a job that a scheduler requeues.
 module steepest_descent_checkpoint
@@ -53,6 +53,9 @@ module steepest_descent_checkpoint
   character(len=*), parameter :: CKPT_ITER6 = CKPT_PATH // CKPT_BASE // &
        '_00006.h5'
   integer, parameter :: N_GLOBAL = 3
+  !> The pause of a stub design write, longer than the run time of 4 s given
+  !! where it is used.
+  character(len=*), parameter :: SLEEP_CMD = 'sleep 6'
 
   ! ========================================================================== !
   ! Inline helpers (kept per-file: one helper module compiled into several
@@ -69,6 +72,8 @@ module steepest_descent_checkpoint
      !> Indices of the write calls, in order
      integer :: n_writes = 0
      integer :: written(64) = -1
+     !> Index of the write call that pauses for SLEEP_CMD, or -1
+     integer :: sleep_at = -1
    contains
      procedure, pass(this) :: init => stub_design_init
      procedure, pass(this) :: free => stub_design_free
@@ -140,6 +145,7 @@ contains
     this%counter_idx = -1
     this%n_writes = 0
     this%written = -1
+    this%sleep_at = -1
   end subroutine stub_design_init
 
   subroutine stub_design_free(this)
@@ -190,6 +196,7 @@ contains
     this%n_writes = this%n_writes + 1
     if (this%n_writes .le. size(this%written)) &
          this%written(this%n_writes) = idx
+    if (idx .eq. this%sleep_at) call execute_command_line(SLEEP_CMD)
   end subroutine stub_design_write
 
   subroutine stub_design_set_output_counter(this, idx)
@@ -887,5 +894,107 @@ contains
     call nekotop_continuation%free()
 
   end subroutine latest_checkpoint_over_stale_file
+
+  !> One job saves the interval checkpoint of iteration 2 and runs out of
+  !! time on iteration 3, which is not an interval iteration: the checkpoint
+  !! of iteration 3 must be written, so the record of a saved checkpoint
+  !! must not carry over from iteration 2. The run time is 4 s and the
+  !! design write of iteration 3 pauses for 6 s on every rank, so iteration
+  !! 3 is out of time whatever the load; iterations 1 and 2 take
+  !! milliseconds, far inside the 4 s.
+  @test(npes=[2])
+  subroutine runtime_checkpoint_after_interval(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    character(len=*), parameter :: json_str = '{"optimization": {' // &
+         '"cont_param": [0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14], ' // &
+         '"solver": {"type": "steepest_descent", "enable_output": false, ' // &
+         '"max_iterations": 6, "max_runtime": "4", "checkpoint": ' // &
+         '{"path": "' // CKPT_PATH // '", "base": "' // CKPT_BASE // &
+         '", "interval": 2}}}}'
+    integer :: n
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    call des%init(x0)
+    des%sleep_at = 3
+    call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(3, opt%get_iteration(), 'the job must stop at iteration 3')
+    @assertFalse(path_exists(ckpt_name(1)), 'no checkpoint 1')
+    @assertTrue(path_exists(ckpt_name(2)), 'interval checkpoint 2')
+    @assertTrue(path_exists(ckpt_name(3)), 'runtime checkpoint 3')
+    @assertFalse(path_exists(ckpt_name(4)), 'no checkpoint 4')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+  end subroutine runtime_checkpoint_after_interval
+
+  !> With an interval of 0 there are no interval checkpoints, and running
+  !! out of time still writes the checkpoint of the current iteration. The
+  !! interval must not be used as a divisor.
+  @test(npes=[2])
+  subroutine runtime_checkpoint_interval_zero(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    character(len=*), parameter :: json_str = '{"optimization": {' // &
+         '"cont_param": [0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14], ' // &
+         '"solver": {"type": "steepest_descent", "enable_output": false, ' // &
+         '"max_iterations": 6, "max_runtime": "0.000001", "checkpoint": ' // &
+         '{"path": "' // CKPT_PATH // '", "base": "' // CKPT_BASE // &
+         '", "interval": 0}}}}'
+    integer :: n
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    call des%init(x0)
+    call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(1, opt%get_iteration(), 'the job must stop at iteration 1')
+    @assertTrue(path_exists(ckpt_name(1)), 'runtime checkpoint 1')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+  end subroutine runtime_checkpoint_interval_zero
 
 end module steepest_descent_checkpoint

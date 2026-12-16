@@ -76,9 +76,8 @@ shared by every optimizer:
 1. **Restart.** If an explicit `restart_file` was given, or `init_base`
    found a checkpoint `<path>/<base>_<iter>.<ext>` (it takes the highest
    `iter` up to `max_iterations`), `load_checkpoint` restores the base
-   state, calls
-   `load_checkpoint_components`, and restores the design — setting
-   `this%current_iteration` to the checkpointed iteration.
+   state, calls `load_checkpoint_components`, and restores the design —
+   setting `this%current_iteration` to the checkpointed iteration.
 2. **Continuation restore.** If restarting (`current_iteration > 0`), the
    design's and simulation's output counters are set to
    `current_iteration`, so that the output continues with the next sample,

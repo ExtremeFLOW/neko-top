@@ -557,7 +557,6 @@ contains
     ! Initialize variables
     stop_flag = 1
     converged = .false.
-    checkpoint_saved = .false.
 
     if (len_trim(this%restart_file) .gt. 0) then
        call this%load_checkpoint(design, this%restart_file)
@@ -623,11 +622,13 @@ contains
        call design%write(this%current_iteration)
 
        ! Save checkpoint if enabled
+       ! The conditions are nested, since mod with an interval of 0 traps.
        checkpoint_saved = .false.
-       if (this%checkpoint_interval .gt. 0 .and. &
-            mod(this%current_iteration, this%checkpoint_interval) == 0) then
-          call this%save_checkpoint(design)
-          checkpoint_saved = .true.
+       if (this%checkpoint_interval .gt. 0) then
+          if (mod(this%current_iteration, this%checkpoint_interval) .eq. 0) then
+             call this%save_checkpoint(design)
+             checkpoint_saved = .true.
+          end if
        end if
 
        ! --------------------------------------------------------------------- !
