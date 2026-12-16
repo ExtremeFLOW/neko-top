@@ -39,7 +39,7 @@
 !! same for itself to `neko_log`.
 module nekotop_header
   use, intrinsic :: iso_fortran_env, only: real32, real64, real128
-  !$ use omp_lib, only: omp_get_num_threads
+  !$ use omp_lib, only: omp_get_max_threads
   use num_types, only: rp
   use comm, only: pe_size
   use system, only: system_cpu_name
@@ -121,12 +121,10 @@ contains
          start_date(5:6), '-', start_date(7:8)
     call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
 
+    ! Query the thread count without opening a parallel region, which would
+    ! start an OpenMP thread pool that lives until the program exits.
     nthrds = 1
-    !$omp parallel
-    !$omp master
-    !$ nthrds = omp_get_num_threads()
-    !$omp end master
-    !$omp end parallel
+    !$ nthrds = omp_get_max_threads()
     if (pe_size .eq. 1) then
        write(log_buf, '(A,I0,A)') 'Running on: ', pe_size, ' MPI rank'
     else
