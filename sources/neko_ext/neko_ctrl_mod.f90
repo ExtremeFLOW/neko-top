@@ -37,7 +37,8 @@ module neko_ctrl_mod
   use utils, only: neko_error
   use mpi_f08, only: MPI_Bcast, MPI_Comm_rank, MPI_Comm_size, &
        MPI_INTEGER4, MPI_COMM_WORLD, MPI_Send, MPI_Recv, &
-       MPI_REAL8, MPI_STATUS_IGNORE
+       MPI_REAL8, MPI_STATUS_IGNORE, MPI_Group, MPI_Comm_group, &
+       MPI_Group_translate_ranks, MPI_Group_free, MPI_UNDEFINED
   implicit none
   private
 
@@ -54,8 +55,9 @@ module neko_ctrl_mod
   ! - MODE_ADJOINT + PHASE_ADJ_RUNNING is Python's reply that POD modes and
   !   time coefficients are ready, so Neko may enter adjoint
   !   restore/reconstruction.
-  ! - MODE_ADJOINT + PHASE_ADJ_DONE means the adjoint window is complete and
-  !   the Python side should discard the old POD state and wait for a new
+  ! - MODE_ADJOINT + PHASE_ADJ_DONE means the previous window is over: it is
+  !   sent on reset after an adjoint pass or after a forward run, and the
+  !   Python side should discard the old POD state and wait for a new
   !   forward window.
   ! - MODE_STOP is a terminal shutdown message. The current implementation
   !   pairs it with PHASE_ADJ_DONE as a placeholder phase, but the phase is not
@@ -79,6 +81,7 @@ module neko_ctrl_mod
 
   !> Lightweight control channel for coordinating POD streaming phases.
   type, public :: ctrl_stream_t
+     private
      !> Whether the channel has been initialised.
      logical :: inited = .false.
      !> Whether to print rank-tagged debug messages.
@@ -87,13 +90,15 @@ module neko_ctrl_mod
      integer :: peer_root = -1
    contains
      !> Initialise the channel.
-     procedure, pass(this) :: init => ctrl_stream_init
+     procedure, public, pass(this) :: init => ctrl_stream_init
      !> Release the channel.
-     procedure, pass(this) :: free => ctrl_stream_free
+     procedure, public, pass(this) :: free => ctrl_stream_free
+     !> Whether the channel has been initialised.
+     procedure, public, pass(this) :: is_inited => ctrl_stream_is_inited
      !> Send the current state to the peer.
-     procedure, pass(this) :: send => ctrl_stream_send
+     procedure, public, pass(this) :: send => ctrl_stream_send
      !> Receive a command from the peer.
-     procedure, pass(this) :: receive => ctrl_stream_receive
+     procedure, public, pass(this) :: receive => ctrl_stream_receive
   end type ctrl_stream_t
 
 contains
@@ -159,34 +164,79 @@ contains
   end function phase_name
 
   !> Read the world rank of the peer root from `NEKO_CTRL_PEER_ROOT`.
+  !! @details The rank must be inside `MPI_COMM_WORLD` and outside Neko's
+  !! communicator, as the Python driver checks for its own value.
   !! @param this Control stream.
   subroutine ctrl_stream_init_peer_root(this)
     class(ctrl_stream_t), intent(inout) :: this
     character(len=32) :: env_val
-    integer :: env_len
-    integer :: ios
+    character(len=256) :: msg
+    integer :: env_len, env_status
+    integer :: ios, world_size, ierr
+    integer :: neko_rank(1)
+    type(MPI_Group) :: world_group, neko_group
 
-    call get_environment_variable("NEKO_CTRL_PEER_ROOT", env_val, env_len)
-    if (env_len .le. 0) then
+    call get_environment_variable("NEKO_CTRL_PEER_ROOT", env_val, env_len, &
+         env_status)
+    if (env_status .eq. -1) then
+       write(msg, '(A,I0,A,I0,A)') 'NEKO_CTRL_PEER_ROOT has ', env_len, &
+            ' characters, more than ', len(env_val), &
+            ': it must be the world rank of the Python driver''s rank 0.'
+       call neko_error(msg)
+    else if (env_status .ne. 0 .or. env_len .le. 0) then
        call neko_error('NEKO_CTRL_PEER_ROOT must be set for POD MPI control.')
     end if
 
-    read(env_val(1:env_len), *, iostat = ios) this%peer_root
-    if (ios .ne. 0 .or. this%peer_root .lt. 0) then
+    read(env_val, *, iostat = ios) this%peer_root
+    if (ios .ne. 0) then
        call neko_error('Invalid NEKO_CTRL_PEER_ROOT for POD MPI control.')
+    end if
+
+    call MPI_Comm_size(MPI_COMM_WORLD, world_size, ierr)
+    if (this%peer_root .lt. 0 .or. this%peer_root .ge. world_size) then
+       write(msg, '(A,I0,A,I0,A)') 'NEKO_CTRL_PEER_ROOT is ', this%peer_root, &
+            ', not a rank of MPI_COMM_WORLD, which has ', world_size, &
+            ' rank(s).'
+       call neko_error(msg)
+    end if
+
+    ! The world rank must not belong to Neko's own communicator.
+    call MPI_Comm_group(MPI_COMM_WORLD, world_group, ierr)
+    call MPI_Comm_group(neko_comm, neko_group, ierr)
+    call MPI_Group_translate_ranks(world_group, 1, [this%peer_root], &
+         neko_group, neko_rank, ierr)
+    call MPI_Group_free(world_group, ierr)
+    call MPI_Group_free(neko_group, ierr)
+    if (neko_rank(1) .ne. MPI_UNDEFINED) then
+       write(msg, '(A,I0,A)') 'NEKO_CTRL_PEER_ROOT is ', this%peer_root, &
+            ', a rank of Neko, but it must be the world rank of the ' // &
+            'Python driver''s rank 0.'
+       call neko_error(msg)
     end if
   end subroutine ctrl_stream_init_peer_root
 
-  !> Initialise the MPI control stream. A second call does nothing.
+  !> Initialise the MPI control stream.
   !! @param this Control stream.
-  subroutine ctrl_stream_init(this)
+  !! @param debug Optional; whether to print rank-tagged debug messages.
+  subroutine ctrl_stream_init(this, debug)
     class(ctrl_stream_t), intent(inout) :: this
+    logical, intent(in), optional :: debug
 
-    if (this%inited) return
+    call this%free()
+    if (present(debug)) this%debug = debug
     call ctrl_stream_init_peer_root(this)
     call ctrl_dbg_print(this, 'ctrl_init: MPI control ready')
     this%inited = .true.
   end subroutine ctrl_stream_init
+
+  !> Whether the MPI control stream has been initialised.
+  !! @param this Control stream.
+  !! @return Whether `init` has been called since the last `free`.
+  pure logical function ctrl_stream_is_inited(this)
+    class(ctrl_stream_t), intent(in) :: this
+
+    ctrl_stream_is_inited = this%inited
+  end function ctrl_stream_is_inited
 
   !> Release the MPI control stream and reset it to its defaults.
   !! @details Safe before `init` and when called twice.

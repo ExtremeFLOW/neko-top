@@ -65,6 +65,9 @@ contains
   subroutine state_recover_allocator(recover, recover_type)
     class(state_recover_t), allocatable, intent(inout) :: recover
     character(len=*), intent(in) :: recover_type
+#if !HAVE_ADIOS2
+    character(len=80) :: msg
+#endif
 
     if (allocated(recover)) then
        call recover%free()
@@ -78,8 +81,9 @@ contains
 #if HAVE_ADIOS2
        allocate(POD_state_recover_t :: recover)
 #else
-       call neko_error("POD state recovery requires ADIOS2. Rebuild with " // &
-            "ADIOS2 enabled.")
+       msg = "POD state recovery requires ADIOS2. Rebuild with ADIOS2 " // &
+            "enabled."
+       call neko_error(msg)
 #endif
     case default
        call neko_error("Unknown state recover type: " // trim(recover_type))

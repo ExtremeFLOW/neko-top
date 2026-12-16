@@ -47,14 +47,14 @@ module simulation_POD_state_recover
   use profiler, only: profiler_start_region, profiler_end_region
   use state_recover, only: state_recover_t
   use time_state, only: time_state_t
-  use logger, only: neko_log
+  use logger, only: neko_log, LOG_SIZE
   use comm, only: neko_comm, mpi_real_precision, pe_rank, global_pe_size
   use mpi_f08, only: MPI_Allreduce, MPI_Bcast, MPI_Comm_size, &
        MPI_IN_PLACE, MPI_SUM, MPI_INTEGER, MPI_COMM_WORLD
 
   use neko_config, only: NEKO_BCKND_DEVICE
   use device, only: DEVICE_TO_HOST, device_memcpy, HOST_TO_DEVICE
-  use utils, only: neko_error
+  use utils, only: neko_error, NEKO_FNAME_LEN
   use vector, only: vector_t
   use field_math, only: field_add2s2, field_rzero
 
@@ -69,15 +69,17 @@ module simulation_POD_state_recover
 
   ! Control protocol used by save()/restore() and the Python POD driver:
   ! - MODE_IDLE + PHASE_INIT is a start-up tick sent after ctrl init.
-  ! - MODE_FORWARD + PHASE_FWD_RUNNING is emitted before each streamed forward
-  !   snapshot batch.
+  ! - MODE_FORWARD + PHASE_FWD_RUNNING is emitted once per snapshot that
+  !   save() streams (every i_stream-th forward step), before it. The
+  !   initial condition, streamed at init, comes without one.
   ! - MODE_FORWARD + PHASE_FWD_DONE marks the forward-to-adjoint boundary.
   !   Neko then blocks until Python has updated the POD basis and responds with
   !   MODE_ADJOINT + PHASE_ADJ_RUNNING.
   ! - MODE_ADJOINT + PHASE_ADJ_RUNNING means restore() may reconstruct states
   !   from the received POD basis and time coefficients.
   ! - MODE_ADJOINT + PHASE_ADJ_DONE is emitted on reset after an adjoint pass
-  !   so that Python can clear its old POD state before the next forward pass.
+  !   or a forward run that saved any step, so that Python can clear its old
+  !   POD state before the next forward pass.
   ! - MODE_STOP is emitted during free() to terminate the Python control loop.
   !
   ! Times: state k is the state after k forward steps of the run. The time
@@ -130,14 +132,6 @@ module simulation_POD_state_recover
      !> Time coefficients interpolated at the state to restore.
      type(vector_t) :: a_interp
 
-     !> Precision of the POD mode output, read by the Python driver.
-     integer :: mode_output_precision = sp
-     !> Format of the POD mode output, read by the Python driver.
-     character(len=32) :: mode_output_format = 'fld'
-     !> Base name of the POD mode output, read by the Python driver.
-     character(len=80) :: mode_file_name = 'POD_modes'
-     !> Whether the Python driver writes the POD modes.
-     logical :: write_modes = .false.
      !> Whether the reconstructed states are written.
      logical :: output_reconstruction = .false.
      !> Output of the reconstructed states.
@@ -209,24 +203,26 @@ contains
     call json_get(params, "i_stream", i_stream)
     call json_get(params, "n_modes", n_modes)
     call json_get_or_default(params, "dtype", dtype, "double")
-    call json_get_or_default(params, "write_modes", write_modes, .false.)
     call json_get_or_default(params, "debug", debug, .false.)
     call json_get_or_default(params, "output_reconstruction", &
          output_reconstruction, .false.)
+    ! The POD mode output keys are the Python driver's. Their precision and
+    ! format are also the defaults of the reconstruction output.
     call json_get_or_default(params, "output_precision", &
          mode_output_precision_str, "sp")
     call json_get_or_default(params, "output_format", &
          mode_output_format, "fld")
+
+    ! Only the Python driver uses these keys, but they are checked here so
+    ! that a bad value stops the run before the streams are opened.
+    call json_get_or_default(params, "write_modes", write_modes, .false.)
     call json_get_or_default(params, "output_file_name", mode_file_name, &
          "POD_modes")
-
-    ! Only the Python driver uses the batch size, but it is checked here so
-    ! that a bad value stops the run before the streams are opened.
     call json_get(params, "batch_size", batch_size)
     if (batch_size .lt. 1) then
        write(msg, '(A,I0)') &
             "state_recovery.batch_size must be at least 1, got ", batch_size
-       call neko_error(trim(msg))
+       call neko_error(msg)
     end if
 
     mode_output_precision = precision_from_string(mode_output_precision_str, &
@@ -281,55 +277,46 @@ contains
        case ('never')
           output_value = 0.0_rp
        case default
-          write(msg, '(A,A)') &
-               'Unsupported case.fluid.output_control for the POD ' // &
-               'reconstruction output: ', trim(output_control)
-          call neko_error(trim(msg))
+          msg = 'Unsupported case.fluid.output_control for the POD ' // &
+               'reconstruction output: ' // trim(output_control)
+          call neko_error(msg)
        end select
     end if
 
     call this%init_from_components(neko_case, i_stream, n_modes, dtype, &
-         write_modes, output_reconstruction, output_control, output_value, &
-         debug, mode_output_precision, &
-         mode_output_format, mode_file_name, recon_output_precision, &
-         recon_output_format, recon_file_name)
+         output_reconstruction, output_control, output_value, debug, &
+         recon_output_precision, recon_output_format, recon_file_name)
   end subroutine POD_state_recover_init_from_json
 
 
   !> Initialise POD state recovery from explicit components.
+  !! @details The POD mode output (write_modes, output_precision,
+  !! output_format, output_file_name) is the Python driver's, which reads
+  !! it from the case file, so it is not an argument here.
   !! @param[inout] this POD state recovery instance.
   !! @param[inout] neko_case Case data structure.
   !! @param[in] i_stream Snapshot stride in time steps, at least 1.
   !! @param[in] n_modes Number of POD modes to keep, at least 1.
   !! @param[in] dtype POD floating-point type; only "double" is supported.
-  !! @param[in] write_modes Whether Python should persist POD modes.
   !! @param[in] output_reconstruction Whether to output reconstructions.
   !! @param[in] output_control Reconstruction output cadence control.
   !! @param[in] output_value Reconstruction cadence value.
   !! @param[in] debug Optional debug flag of the control channel.
-  !! @param[in] mode_output_precision Optional POD mode output precision.
-  !! @param[in] mode_output_format Optional POD mode output format.
-  !! @param[in] mode_file_name Optional POD mode output base name.
   !! @param[in] recon_output_precision Optional reconstruction precision.
   !! @param[in] recon_output_format Optional reconstruction output format.
   !! @param[in] recon_file_name Optional reconstruction output base name.
   subroutine POD_state_recover_init_from_components(this, neko_case, &
-       i_stream, n_modes, dtype, write_modes, output_reconstruction, &
-       output_control, output_value, debug, &
-       mode_output_precision, mode_output_format, mode_file_name, &
-       recon_output_precision, recon_output_format, recon_file_name)
+       i_stream, n_modes, dtype, output_reconstruction, output_control, &
+       output_value, debug, recon_output_precision, recon_output_format, &
+       recon_file_name)
     class(POD_state_recover_t), intent(inout), target :: this
     class(case_t), target, intent(inout) :: neko_case
     integer, intent(in) :: i_stream, n_modes
     character(len=*), intent(in) :: dtype
-    logical, intent(in) :: write_modes
     logical, intent(in) :: output_reconstruction
     character(len=*), intent(in) :: output_control
     real(kind=rp), intent(in) :: output_value
     logical, intent(in), optional :: debug
-    integer, intent(in), optional :: mode_output_precision
-    character(len=*), intent(in), optional :: mode_output_format
-    character(len=*), intent(in), optional :: mode_file_name
     integer, intent(in), optional :: recon_output_precision
     character(len=*), intent(in), optional :: recon_output_format
     character(len=*), intent(in), optional :: recon_file_name
@@ -344,12 +331,12 @@ contains
     if (i_stream .lt. 1) then
        write(msg, '(A,I0)') &
             "state_recovery.i_stream must be at least 1, got ", i_stream
-       call neko_error(trim(msg))
+       call neko_error(msg)
     end if
     if (n_modes .lt. 1) then
        write(msg, '(A,I0)') &
             "state_recovery.n_modes must be at least 1, got ", n_modes
-       call neko_error(trim(msg))
+       call neko_error(msg)
     end if
 
     ! The start state is streamed below, before any forward run reads a
@@ -358,9 +345,10 @@ contains
     call neko_case%params%get('case.restart_file', restart_file, found)
     if (found) then
        if (len_trim(restart_file) .gt. 0) then
-          call neko_error("POD state recovery does not support a restart " // &
-               "from case.restart_file: the start state is streamed " // &
-               "before the restart file is read.")
+          msg = "POD state recovery does not support a restart from " // &
+               "case.restart_file: the start state is streamed before " // &
+               "the restart file is read."
+          call neko_error(msg)
        end if
     end if
 
@@ -368,25 +356,11 @@ contains
     this%i_stream = i_stream
     this%n_modes = n_modes
     this%dtype = adjustl(dtype)
-    this%write_modes = write_modes
     this%output_reconstruction = output_reconstruction
     this%coef => neko_case%fluid%c_Xh
 
     this%include_scalar = allocated(neko_case%scalars)
 
-    if (present(mode_output_precision)) then
-       if (mode_output_precision .ne. sp .and. &
-            mode_output_precision .ne. dp) then
-          call neko_error('mode_output_precision must be either sp or dp')
-       end if
-       this%mode_output_precision = mode_output_precision
-    end if
-    if (present(mode_output_format)) then
-       this%mode_output_format = trim(mode_output_format)
-    end if
-    if (present(mode_file_name)) then
-       this%mode_file_name = trim(mode_file_name)
-    end if
     if (present(recon_output_precision)) then
        if (recon_output_precision .ne. sp .and. &
             recon_output_precision .ne. dp) then
@@ -406,21 +380,23 @@ contains
     ! says, so the modes can only be received into a double-precision build.
     select case (trim(lower_string(this%dtype)))
     case ('single')
-       call neko_error("POD dtype single is not supported: the Python " // &
-            "driver streams the modes back in double precision.")
+       msg = "POD dtype single is not supported: the Python driver " // &
+            "streams the modes back in double precision."
+       call neko_error(msg)
     case ('double')
        if (rp .ne. dp) then
-          call neko_error("POD state recovery needs a double-precision " // &
-               "build of Neko.")
+          msg = "POD state recovery needs a double-precision build of Neko."
+          call neko_error(msg)
        end if
     case default
-       call neko_error("Unsupported POD dtype: " // trim(this%dtype))
+       msg = "Unsupported POD dtype: " // trim(this%dtype)
+       call neko_error(msg)
     end select
 
     if (this%include_scalar) then
        if (size(neko_case%scalars%scalar_fields) .ne. 1) then
-          call neko_error('POD scalar recovery currently supports ' // &
-               'exactly one scalar.')
+          msg = 'POD scalar recovery currently supports exactly one scalar.'
+          call neko_error(msg)
        end if
        this%s => neko_case%scalars%scalar_fields(1)%scalar%s
        this%s_lag => neko_case%scalars%scalar_fields(1)%scalar%slag%lf(1)
@@ -433,10 +409,11 @@ contains
     ! for a peer that cannot connect.
     call MPI_Comm_size(MPI_COMM_WORLD, world_size, ierr)
     if (world_size .le. global_pe_size) then
-       call neko_error("POD state recovery needs the Python POD driver " // &
-            "in the same MPI launch, outside Neko's communicator. Neko's " // &
+       msg = "POD state recovery needs the Python POD driver in the " // &
+            "same MPI launch, outside Neko's communicator. Neko's " // &
             "communicator spans the whole launch: either the driver was " // &
-            "not launched or Neko was built without ADIOS2.")
+            "not launched or Neko was built without ADIOS2."
+       call neko_error(msg)
     end if
 
     allocate(this%u_modes(this%n_modes))
@@ -493,10 +470,9 @@ contains
           this%recon_nsteps = int(output_value)
        case ('never')
        case default
-          write(msg, '(A,A)') &
-               'Unsupported output_control for reconstruction: ', &
+          msg = 'Unsupported output_control for reconstruction: ' // &
                trim(output_control)
-          call neko_error(trim(msg))
+          call neko_error(msg)
        end select
     end if
 
@@ -516,10 +492,7 @@ contains
     call POD_state_recover_stream_fields(this, neko_case)
 
     ! Control init for root-to-root MPI coordination with Python.
-    if (present(debug)) then
-       this%ctrl%debug = debug
-    end if
-    call this%ctrl%init()
+    call this%ctrl%init(debug)
 
     ! Fire an init tick (python might miss it; harmless)
     call this%ctrl%send(MODE_IDLE, PHASE_INIT, 0_i4, 0.0_dp)
@@ -538,7 +511,7 @@ contains
     class(POD_state_recover_t), intent(inout) :: this
     integer :: i
 
-    if (this%ctrl%inited .and. this%streamer_open) then
+    if (this%ctrl%is_inited() .and. this%streamer_open) then
        call this%ctrl%send(MODE_STOP, PHASE_ADJ_DONE, 0_i4, 0.0_dp)
     end if
 
@@ -582,10 +555,6 @@ contains
     this%run_start_time = 0.0_dp
     this%include_scalar = .false.
     this%dtype = "double"
-    this%mode_output_precision = sp
-    this%mode_output_format = 'fld'
-    this%mode_file_name = 'POD_modes'
-    this%write_modes = .false.
     this%output_reconstruction = .false.
     this%recon_output_precision = sp
     this%recon_output_format = 'fld'
@@ -609,8 +578,10 @@ contains
 
     if (.not. this%enabled) return
 
-    ! If we were in adjoint previously, emit ADJ_DONE once on reset
-    if (this%ctrl%inited .and. this%adjoint_started) then
+    ! Close the previous window, adjoint or forward-only, so that Python
+    ! starts a new POD; a second reset with nothing in between sends nothing
+    if (this%ctrl%is_inited() .and. &
+         (this%adjoint_started .or. this%pod_tstep .gt. 0)) then
        call this%ctrl%send(MODE_ADJOINT, PHASE_ADJ_DONE, 0_i4, 0.0_dp)
     end if
 
@@ -667,6 +638,8 @@ contains
   subroutine POD_state_recover_save(this)
     class(POD_state_recover_t), intent(inout) :: this
     class(case_t), pointer :: neko_case
+    character(len=LOG_SIZE) :: log_buf
+
     if (.not. this%enabled) return
     if (.not. associated(this%neko_case)) then
        call neko_error('POD state recovery is not associated with a case.')
@@ -681,17 +654,15 @@ contains
     call this%set_n_timesteps(max(this%get_n_timesteps(), this%pod_tstep))
     if (mod(this%pod_tstep, this%i_stream) .ne. 0) return
 
-    call neko_log%message(" ")
-    call neko_log%message("----------------")
-    call neko_log%message("Streaming fields")
-    call neko_log%message("----------------")
-    call neko_log%message(" ")
+    write(log_buf, '(A,I0,A,ES13.6)') 'POD: streaming snapshot at step ', &
+         this%pod_tstep, ', t = ', neko_case%time%t
+    call neko_log%message(log_buf)
 
     call profiler_start_region("POD save")
 
     ! The time of the snapshot is counted in steps from the start of the
     ! run, like the time restore() interpolates the coefficients at.
-    if (this%ctrl%inited) then
+    if (this%ctrl%is_inited()) then
        call this%ctrl%send(MODE_FORWARD, PHASE_FWD_RUNNING, &
             int(this%pod_tstep, i4), &
             real(this%pod_tstep, dp) * neko_case%time%dt)
@@ -728,7 +699,7 @@ contains
     if (tstep .lt. 1 .or. tstep .gt. this%get_n_timesteps()) then
        write(msg, '(A,I0,A,I0,A)') "Requested timestep ", tstep, &
             " is out of range [1, ", this%get_n_timesteps(), "]"
-       call neko_error(trim(msg))
+       call neko_error(msg)
     end if
 
     time = neko_case%time
@@ -741,7 +712,7 @@ contains
     end if
 
     ! Emit ADJ_RUNNING only once (avoid flooding SST)
-    if (this%ctrl%inited .and. .not. this%adj_running_sent) then
+    if (this%ctrl%is_inited() .and. .not. this%adj_running_sent) then
        call this%ctrl%send(MODE_ADJOINT, PHASE_ADJ_RUNNING, &
             int(time%tstep, i4), time%t)
        this%adj_running_sent = .true.
@@ -773,11 +744,11 @@ contains
     integer :: i, ierr, nrows, ncols, n, n_expected
     integer :: table_shape(2)
     integer(i4) :: mode_cmd, phase_cmd
-    character(len=256) :: msg
+    character(len=NEKO_FNAME_LEN) :: msg
 
     call profiler_start_region("POD receive modes")
 
-    if (this%ctrl%inited) then
+    if (this%ctrl%is_inited()) then
        call this%ctrl%send(MODE_FORWARD, PHASE_FWD_DONE, &
             int(time%tstep, i4), time%t)
 
@@ -788,8 +759,9 @@ contains
        call this%ctrl%receive(mode_cmd, phase_cmd)
 
        if (mode_cmd .ne. MODE_ADJOINT) then
-          call neko_error('Expected MODE_ADJOINT from Python at ' // &
-               'forward-to-adjoint boundary.')
+          msg = 'Expected MODE_ADJOINT from Python at the ' // &
+               'forward-to-adjoint boundary.'
+          call neko_error(msg)
        end if
     end if
 
@@ -835,19 +807,20 @@ contains
     ncols = 1 + this%n_modes
     n_expected = 1 + this%get_n_timesteps() / this%i_stream
     if (nrows .lt. 1) then
-       call neko_error("The POD time coefficient table " // &
-            trim(this%csv_reader%get_fname()) // " has no rows.")
+       msg = "The POD time coefficient table " // &
+            trim(this%csv_reader%get_fname()) // " has no rows."
+       call neko_error(msg)
     end if
     if (table_shape(2) .ne. ncols) then
        write(msg, '(A,I0,A,I0,A)') "The POD time coefficient table has ", &
             table_shape(2), " columns, expected ", ncols, &
             " (the time and n_modes coefficients)"
-       call neko_error(trim(msg))
+       call neko_error(msg)
     end if
     if (nrows .ne. n_expected) then
        write(msg, '(A,I0,A,I0,A)') "The POD time coefficient table has ", &
             nrows, " rows, expected ", n_expected, ": one per snapshot"
-       call neko_error(trim(msg))
+       call neko_error(msg)
     end if
 
     call this%time_coefs%init(nrows, ncols)
@@ -902,6 +875,7 @@ contains
   integer function precision_from_string(str, name) result(precision)
     character(len=*), intent(in) :: str
     character(len=*), intent(in) :: name
+    character(len=256) :: msg
 
     select case (trim(lower_string(str)))
     case ('sp', 'single')
@@ -909,8 +883,9 @@ contains
     case ('dp', 'double')
        precision = dp
     case default
-       call neko_error('Invalid ' // trim(name) // '. Expected ''sp'', ' // &
-            '''dp'', ''single'', or ''double''.')
+       msg = 'Invalid ' // trim(name) // '. Expected ''sp'', ''dp'', ' // &
+            '''single'', or ''double''.'
+       call neko_error(msg)
     end select
   end function precision_from_string
 
@@ -942,6 +917,7 @@ contains
     character(len=*), intent(in) :: fname
     integer, intent(out) :: n_lines, n_cols
     character(len=256) :: chunk
+    character(len=NEKO_FNAME_LEN) :: msg
     integer :: ierr, file_unit, n_read, i
 
     n_lines = 0
@@ -950,7 +926,8 @@ contains
     open(file = fname, status = 'old', action = 'read', &
          newunit = file_unit, iostat = ierr)
     if (ierr .ne. 0) then
-       call neko_error("Error opening " // fname)
+       msg = "Error opening " // trim(fname)
+       call neko_error(msg)
     end if
 
     ! The first line can be longer than any fixed buffer, so it is read in
@@ -975,7 +952,8 @@ contains
     else if (ierr .eq. iostat_end) then
        n_cols = 0
     else
-       call neko_error("Error reading " // fname)
+       msg = "Error reading " // trim(fname)
+       call neko_error(msg)
     end if
 
     close(unit = file_unit)
