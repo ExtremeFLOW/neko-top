@@ -12,6 +12,7 @@ program problem_tester
   use neko_top, only: neko_top_register_types
   use neko, only: neko_init, neko_finalize
   use nekotop_logger, only: nekotop_log
+  use nekotop_header, only: nekotop_log_header
   use mask_ops, only: mask_exterior_const
   use device, only: HOST_TO_DEVICE
 
@@ -65,6 +66,7 @@ program problem_tester
 
   call neko_init()
   call nekotop_log%init(env_prefix = "NEKO_TOP")
+  call nekotop_log_header()
   call neko_top_register_types()
 
   ! -------------------------------------------------------------------------- !

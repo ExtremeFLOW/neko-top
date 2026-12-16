@@ -1,0 +1,157 @@
+!> @file nekotop_header.f90
+!! @copyright
+!! Copyright (c) 2026, The Neko-TOP Authors
+!! All rights reserved.
+!!
+!! Redistribution and use in source and binary forms, with or without
+!! modification, are permitted provided that the following conditions
+!! are met:
+!!
+!!   * Redistributions of source code must retain the above copyright
+!!     notice, this list of conditions and the following disclaimer.
+!!
+!!   * Redistributions in binary form must reproduce the above
+!!     copyright notice, this list of conditions and the following
+!!     disclaimer in the documentation and/or other materials provided
+!!     with the distribution.
+!!
+!!   * Neither the name of the authors nor the names of its
+!!     contributors may be used to endorse or promote products derived
+!!     from this software without specific prior written permission.
+!!
+!! THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+!! "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+!! LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+!! FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+!! COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+!! INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+!! BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+!! LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+!! CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+!! LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+!! ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+!! POSSIBILITY OF SUCH DAMAGE.
+
+!> @brief Header of the Neko-TOP log.
+!! @details
+!! Writes the Neko-TOP banner, the build of Neko-TOP and of the Neko it was
+!! built against, and the job information to `nekotop_log`. Neko writes the
+!! same for itself to `neko_log`.
+module nekotop_header
+  use, intrinsic :: iso_fortran_env, only: real32, real64, real128
+  !$ use omp_lib, only: omp_get_num_threads
+  use num_types, only: rp
+  use comm, only: pe_size
+  use system, only: system_cpu_name
+  use device, only: device_name
+  use neko_config, only: NEKO_VERSION, NEKO_BUILD_INFO, NEKO_BCKND, &
+       NEKO_BCKND_DEVICE
+  use nekotop_config, only: NEKOTOP_VERSION, NEKOTOP_GIT_SHA, &
+       NEKOTOP_BUILD_TYPE, NEKOTOP_FC, NEKOTOP_FC_FLAGS, NEKOTOP_BCKND
+  use nekotop_logger, only: nekotop_log, LOG_SIZE, NEKO_LOG_QUIET
+  implicit none
+  private
+
+  public :: nekotop_log_header
+
+  !> Number of characters of the compiler flags per log line.
+  integer, parameter :: FLAGS_PER_LINE = 60
+
+contains
+
+  !> Write the header and the job information to the Neko-TOP log.
+  !! @details
+  !! Call once, right after `nekotop_log%init`. Only rank 0 writes.
+  subroutine nekotop_log_header()
+    character(len=LOG_SIZE) :: log_buf
+    character(len=8) :: date
+    character(len=10) :: time
+    integer :: nthrds, i
+
+    call nekotop_log%newline(NEKO_LOG_QUIET)
+    call nekotop_log%message( &
+         '    _  __  ____  __ __  ____        ______  ____    ___', &
+         NEKO_LOG_QUIET)
+    call nekotop_log%message( &
+         '   / |/ / / __/ / //_/ / __ \  ___ /_  __/ / __ \  / _ \', &
+         NEKO_LOG_QUIET)
+    call nekotop_log%message( &
+         '  /    / / _/  / ,<   / /_/ / /__/  / /   / /_/ / / ___/', &
+         NEKO_LOG_QUIET)
+    call nekotop_log%message( &
+         ' /_/|_/ /___/ /_/|_|  \____/       /_/    \____/ /_/', &
+         NEKO_LOG_QUIET)
+    call nekotop_log%newline(NEKO_LOG_QUIET)
+
+    log_buf = ' (version: ' // NEKOTOP_VERSION // ')'
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+    log_buf = ' (build: ' // NEKOTOP_GIT_SHA // ', ' // NEKOTOP_BUILD_TYPE &
+         // ', ' // NEKOTOP_FC // ')'
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+    do i = 1, max(len(NEKOTOP_FC_FLAGS), 1), FLAGS_PER_LINE
+       if (i .eq. 1) then
+          log_buf = ' flags:  '
+       else
+          log_buf = ''
+       end if
+       log_buf(10:) = NEKOTOP_FC_FLAGS(i:min(i + FLAGS_PER_LINE - 1, &
+            len(NEKOTOP_FC_FLAGS)))
+       call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+    end do
+    log_buf = ' (built against Neko ' // trim(NEKO_VERSION) // ')'
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+    log_buf = ' ' // trim(NEKO_BUILD_INFO)
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+    call nekotop_log%newline(NEKO_LOG_QUIET)
+
+    call nekotop_log%section('Job Information')
+
+    call date_and_time(date = date, time = time)
+    write(log_buf, '(A,A,A,A,1X,A,1X,A,A,A,A,A)') 'Start time: ', &
+         time(1:2), ':', time(3:4), '/', date(1:4), '-', date(5:6), '-', &
+         date(7:8)
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+
+    nthrds = 1
+    !$omp parallel
+    !$omp master
+    !$ nthrds = omp_get_num_threads()
+    !$omp end master
+    !$omp end parallel
+    if (nthrds .gt. 1) then
+       write(log_buf, '(A,I0,A,I0,A)') 'Running on: ', pe_size, &
+            ' MPI ranks, using ', nthrds, ' thrds each'
+    else
+       write(log_buf, '(A,I0,A)') 'Running on: ', pe_size, ' MPI ranks'
+    end if
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+
+    log_buf = 'CPU type  : '
+    call system_cpu_name(log_buf(13:))
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+
+    log_buf = 'Bcknd type: ' // trim(NEKO_BCKND) // ' (Neko-TOP: ' // &
+         NEKOTOP_BCKND // ')'
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       log_buf = 'Dev. name : '
+       call device_name(log_buf(13:))
+       call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+    end if
+
+    select case (rp)
+    case (real32)
+       log_buf = 'Real type : single precision'
+    case (real64)
+       log_buf = 'Real type : double precision'
+    case (real128)
+       log_buf = 'Real type : quad precision'
+    end select
+    call nekotop_log%message(log_buf, NEKO_LOG_QUIET)
+
+    call nekotop_log%end_section()
+
+  end subroutine nekotop_log_header
+
+end module nekotop_header

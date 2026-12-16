@@ -37,12 +37,14 @@ program plainneko
   use case, only: case_t
   use neko_top, only: neko_top_register_types
   use nekotop_logger, only: nekotop_log
+  use nekotop_header, only: nekotop_log_header
 
   type(case_t), target :: C
 
   call neko_top_register_types()
   call neko_init(C)
   call nekotop_log%init(env_prefix = "NEKO_TOP")
+  call nekotop_log_header()
   call neko_solve(C)
   call nekotop_log%free()
   call neko_finalize(C)
