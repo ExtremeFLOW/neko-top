@@ -98,8 +98,9 @@ For a problem without constraints, `max_iter`, `epsimin`, `bisection`,
 `a0`, `a`, `c`, `d`, `scale` and `auto_scale` are not read, logged or
 written to the checkpoint, and `optimization_data.csv` has no
 `scaling factor` column. The case file of such a problem should not set
-them. A restart of such a problem whose log was written by an earlier
-version, with that column, writes the rest of its log to a new file, see
+them. A run without constraints that was started with an earlier version
+has that column in its log, so that restarting it with this version stops
+with an error: move the old `optimization_data.csv` aside to continue, see
 \ref configuration-checkpointing "Checkpointing and restart". The
 parameters `subsolver`, `asyinit`, `asyincr`, `asydecr`,
 `move_limit`, `xmin`, `xmax` and `backend` apply with and without
@@ -434,15 +435,16 @@ checkpoint already wrote them: the output continues with the next iteration.
 
 A restart appends its rows to `optimization_data.csv` when the first line of
 that file is the header of the restarted run, compared without whitespace and
-line endings. A log with another header, such as one written by an earlier
-version with other columns, is left as it is: the restart writes the rest of
-its log to `optimization_data_1.csv` instead, with its own header, and says so
-in a warning in the log. If that file exists with another header too,
-`optimization_data_2.csv` is tried, and so on, while an existing file with the
-header of the run is appended to. When there is no log, or it is empty, or
-its first line is empty or blank (whitespace only), the restart writes its
-header to it, and appends to it. When the log, or one of the numbered files
-tried in its place, exists but cannot be read, the run stops with the error
+line endings. When there is no log, or it is empty, or its first line is empty
+or blank (whitespace only), the restart writes its header to it, and appends
+to it. A log with another header, such as one written by an earlier version
+with other columns, stops the run with the error
+`optimizer: the log "<name>" has another header than this run. Move or rename it before restarting.`
+and nothing is written to it: move or rename the old log, and restart again.
+In particular, a run without constraints that was started with an earlier
+version stops with this error on a restart, because its log has the
+`scaling factor` column that the log of a problem without constraints no
+longer has. A log that exists but cannot be read stops the run with the error
 `optimizer: the log "<name>" exists but cannot be read.`
 
 Parameters related to checkpointing can be set under the `optimization.solver`
