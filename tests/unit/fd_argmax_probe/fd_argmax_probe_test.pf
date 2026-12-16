@@ -1,7 +1,11 @@
-!> Unit tests for `fd_argmax_probe_index` (tests/shared/sensitivity.f90) --
-!! which rank nominates the default finite-difference probe, the design
-!! degree of freedom with the largest |analytic sensitivity|, when the
+!> Unit tests for `fd_local_select` (tests/shared/fd_directions.f90) --
+!! which rank nominates the design degree of freedom with the largest
+!! |analytic sensitivity|, the centre of the `local` direction, when the
 !! design is distributed over several MPI ranks.
+!!
+!! Written for `fd_argmax_probe_index`, the single-dof probe pick the
+!! directional check replaced; `fd_local_select` keeps its contract, so the
+!! cases below test it through `select_probe`.
 !!
 !! Ported from the reviewer's self-checking MPI probe program
 !! (probe_argmax.F90, cases T1, T2, T4 and T6; see that program's own doc
@@ -28,11 +32,10 @@
 !! process; a collective call inside it would then hang rather than simply
 !! fail.
 !!
-!! Named `fd_argmax_probe_test`, not `sensitivity`, because the pFUnit
-!! module name must equal the .pf basename and this file `use`s the
-!! production module `sensitivity` -- naming both the same would make the
-!! test module use itself (see `fd_criterion_test.pf`'s header for the same
-!! reasoning).
+!! Named `fd_argmax_probe_test`, not `fd_directions`, because the pFUnit
+!! module name must equal the .pf basename and this file `use`s the module
+!! `fd_directions` -- naming both the same would make the test module use
+!! itself (see `fd_criterion_test.pf`'s header for the same reasoning).
 module fd_argmax_probe_test
   use pfunit
   use num_types, only: rp
@@ -40,7 +43,7 @@ module fd_argmax_probe_test
   use pfunit_comm_utils, only: comm_init_test, comm_free_test
   use vector, only: vector_t
   use device, only: HOST_TO_DEVICE
-  use sensitivity, only: fd_argmax_probe_index
+  use fd_directions, only: fd_local_select
 
   implicit none
 
@@ -98,6 +101,26 @@ contains
 
   end subroutine set_local
 
+  !> Select the probe of `v` with `fd_local_select`. A rank holding no
+  !! design passes an empty array instead of the unallocated `v%x`.
+  !! @param v The vector set up by `set_local`.
+  !! @param n The local size, 0 when inactive.
+  !! @param i Local index of the probe on the owning rank, -1 on every other
+  !!        rank.
+  subroutine select_probe(v, n, i)
+    type(vector_t), intent(in) :: v
+    integer, intent(in) :: n
+    integer, intent(out) :: i
+    real(kind=rp) :: none(0)
+
+    if (n .gt. 0) then
+       call fd_local_select(v%x, n, i)
+    else
+       call fd_local_select(none, n, i)
+    end if
+
+  end subroutine select_probe
+
   ! ========================================================================== !
   ! Tests requiring two ranks (probe_argmax.F90 T1, T2, T4, T6)
 
@@ -112,7 +135,7 @@ contains
 
     call set_local(this%v, [0.1_rp, -0.7_rp, 0.7_rp, 0.2_rp, 0.0_rp], &
          .true., n)
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
 
     top = pe_size - 1
     expect_i = merge(2, -1, pe_rank .eq. top)
@@ -137,7 +160,7 @@ contains
        call set_local(this%v, [0.0_rp], .false., n)
        expect_n = 0
     end if
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
 
     expect_i = merge(2, -1, pe_rank .eq. 1)
     write(msg, '(A,I0)') 'rank ', pe_rank
@@ -161,7 +184,7 @@ contains
     else
        call set_local(this%v, [0.01_rp], .true., n)
     end if
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
 
     top = pe_size - 1
     expect_i = merge(1, -1, pe_rank .eq. top)
@@ -182,7 +205,7 @@ contains
     character(len=64) :: msg
 
     call set_local(this%v, [0.0_rp], .false., n)
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
 
     write(msg, '(A,I0)') 'rank ', pe_rank
     @assertEqual(0, n, message = 'n on ' // trim(msg))
@@ -206,7 +229,7 @@ contains
        call set_local(this%v, [0.5_rp, 0.5_rp, 0.5_rp], .true., n)
        expect_n = 3
     end if
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
 
     expect_i = merge(1, -1, pe_rank .eq. 0)
     write(msg, '(A,I0)') 'rank ', pe_rank
@@ -231,7 +254,7 @@ contains
 
     ! A lone negative maximum.
     call set_local(this%v, [-0.9_rp, 0.1_rp, 0.3_rp], .true., n)
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
     expect_i = maxloc(abs([-0.9_rp, 0.1_rp, 0.3_rp]), dim = 1)
     write(msg, '(A,I0)') 'case A, rank ', pe_rank
     @assertEqual(expect_i, i, message = trim(msg))
@@ -239,21 +262,21 @@ contains
     ! A negative entry tied with a later positive one; maxloc must still
     ! pick the first occurrence of the tied |max|, as the intrinsic does.
     call set_local(this%v, [0.2_rp, -0.5_rp, 0.5_rp], .true., n)
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
     expect_i = maxloc(abs([0.2_rp, -0.5_rp, 0.5_rp]), dim = 1)
     write(msg, '(A,I0)') 'case B, rank ', pe_rank
     @assertEqual(expect_i, i, message = trim(msg))
 
     ! A single negative entry.
     call set_local(this%v, [-0.1_rp], .true., n)
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
     expect_i = maxloc(abs([-0.1_rp]), dim = 1)
     write(msg, '(A,I0)') 'case C, rank ', pe_rank
     @assertEqual(expect_i, i, message = trim(msg))
 
     ! An interior, negative maximum away from both ends.
     call set_local(this%v, [0.3_rp, 0.1_rp, -0.4_rp, 0.2_rp], .true., n)
-    call fd_argmax_probe_index(this%v, n, i)
+    call select_probe(this%v, n, i)
     expect_i = maxloc(abs([0.3_rp, 0.1_rp, -0.4_rp, 0.2_rp]), dim = 1)
     write(msg, '(A,I0)') 'case D, rank ', pe_rank
     @assertEqual(expect_i, i, message = trim(msg))

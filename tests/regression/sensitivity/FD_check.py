@@ -20,30 +20,60 @@ cannot drift apart:
   still lying around and an unscoped glob would make every case re-check
   every other case's output.
 
-Tolerances (both relative, per row):
+**File format.** The driver writes one header line and then one block of
+rows per direction it checked (``tests/shared/sensitivity.f90``,
+``fd_write_rows``): the direction identifier (1 ``void``, 2 ``solid``,
+3 ``gradient``, 4 ``local``), the signed step, the functional at the
+baseline and at the step, the pairing of the sensitivity with the
+direction, the error normaliser, the difference quotient, the relative
+error and its two- and three-point extrapolations. A file is refused, not
+repaired, if any row is malformed, if a direction's rows are not one
+contiguous block, or if the steps of a block do not descend: the last two
+are what a second run appending to the file of the first looks like.
 
-* ``VALUE_TOL`` -- ``F`` and ``dFdx``. Measured against the references at
-  the time of writing, ``F`` agrees to <= 1.4e-14 and ``dFdx`` to
+**Structure, compared exactly.** The two files must hold the same
+directions, each with the same number of rows, at the same signed steps.
+A direction block missing from or extra in either file, a missing or extra
+row and a changed step are each a failure of their own.
+
+Tolerances (both relative, per row, ``|cur - ref| / |ref + 1e-30|``, the
+largest over the rows of one direction block):
+
+* ``VALUE_TOL`` -- ``F0``, ``F``, ``pairing``, ``scale`` and ``dFdx``.
+  Measured against the references at the time of writing of the
+  four-column format, ``F`` agrees to <= 1.4e-14 and ``dFdx`` to
   <= 5.6e-7, the latter on ``viscous_dissipation`` whose reference was
   generated at a different rank count from the one the ctest lane uses.
   5e-6 sits near the geometric middle of that 5.6e-7 offset and the 7.9e-5
   shift a flipped ``case.numerics.dealias`` / ``optimization.design.dealias``
   produces: ~9x of headroom above the known offset, ~16x of margin below
-  the smallest regression it must catch.
+  the smallest regression it must catch. ``F0`` is a value of ``F``;
+  ``pairing`` and ``scale`` are sums of the analytic sensitivity, the
+  counterpart of ``dFdx``, so all three take the same bound.
 
-* ``ERROR_TOL`` -- the ``error`` column, which the comparison used to
-  ignore entirely. It is a difference of differences (the relative gap
-  between the finite-difference estimate and the analytic sensitivity) and
-  so is far noisier than ``F``: the same sweep shows offsets up to 1.7e-3
-  against references generated under a different configuration, where
-  ``F`` was bit-identical. Repeat runs of one case under one configuration
-  are bit-identical in every column, so the residual risk is a
-  configuration change, not jitter. 1e-2 clears the worst observed offset
-  by ~6x while still catching a flipped ``dealias_forcing`` (-3.79e-5 ->
-  -6.04e-5, 59%) or ``dealias_sensitivity`` (-> -4.23e-5, 12%) by 12x or
-  better -- and those two flags move **only** this column, leaving ``F``
-  and ``dFdx`` bit-identical, so without this check they are invisible to
-  both this comparison and the driver's own assertion.
+* ``ERROR_TOL`` -- the ``error`` column. It is a difference of differences
+  (the relative gap between the finite-difference estimate and the
+  analytic sensitivity) and so is far noisier than ``F``: the same sweep
+  shows offsets up to 1.7e-3 against references generated under a
+  different configuration, where ``F`` was bit-identical. Repeat runs of
+  one case under one configuration are bit-identical in every column, so
+  the residual risk is a configuration change, not jitter. 1e-2 clears the
+  worst observed offset by ~6x while still catching a flipped
+  ``dealias_forcing`` (-3.79e-5 -> -6.04e-5, 59%) or
+  ``dealias_sensitivity`` (-> -4.23e-5, 12%) by 12x or better -- and those
+  two flags move **only** this column, leaving ``F`` and ``dFdx``
+  bit-identical, so without this check they are invisible to both this
+  comparison and the driver's own assertion.
+
+The two extrapolated columns are not compared. They are differences of
+nearly equal errors, at the level of the solver's round-off, and the
+driver asserts them itself against the case's tolerance.
+
+The rows of the ``local`` direction are the rows of the single-point check
+this format replaced (same node, same signed steps, same ``F``, ``dFdx``
+and ``error``), and they are held to the same two tolerances in the same
+form as before; what is new for them is the exact match of their steps and
+the comparison of ``F0``, ``pairing`` and ``scale``.
 """
 
 import argparse
@@ -53,79 +83,162 @@ import math
 import os
 import sys
 
-#: Relative tolerance for the `F` and `dFdx` columns.
+#: Relative tolerance for the functional values and the analytic and
+#: finite-difference slopes.
 VALUE_TOL = 5e-6
 
 #: Relative tolerance for the (much noisier) `error` column.
 ERROR_TOL = 1e-2
 
 #: Columns compared, and the tolerance each is held to.
-TOLERANCES = (("F", VALUE_TOL), ("dFdx", VALUE_TOL), ("error", ERROR_TOL))
+TOLERANCES = (("F0", VALUE_TOL), ("F", VALUE_TOL), ("pairing", VALUE_TOL),
+              ("scale", VALUE_TOL), ("dFdx", VALUE_TOL),
+              ("error", ERROR_TOL))
 
 #: Columns the driver writes, in order.
-COLUMNS = ["perturbation", "F", "dFdx", "error"]
+COLUMNS = [
+    "direction", "perturbation", "F0", "F", "pairing", "scale", "dFdx",
+    "error", "error_extrapolated", "error_extrapolated3"
+]
 
-#: Header line the driver writes at the start of each block.
+#: Header line the driver writes once, at the top of the file.
 HEADER = ",".join(COLUMNS)
+
+#: Names of the direction identifiers, for the messages.
+DIRECTION_NAMES = {1: "void", 2: "solid", 3: "gradient", 4: "local"}
+
+
+def direction_name(direction):
+    """Name of a direction identifier, or the identifier itself."""
+    return DIRECTION_NAMES.get(direction, str(direction))
+
+
+def parse_row(path, line, row):
+    """Parse one data row of a driver-written CSV.
+
+    A data row is exactly ``len(COLUMNS)`` finite numbers, the first of them
+    a known direction identifier. Anything else, a repeated header
+    included, stops the comparison with the reason.
+
+    Returns the direction identifier and the values of the row.
+    """
+    if row == COLUMNS:
+        raise SystemExit(f"{path}:{line}: a second header; the file "
+                         "holds more than one run.")
+    if len(row) != len(COLUMNS):
+        raise SystemExit(f"{path}:{line}: {len(row)} columns, expected "
+                         f"{len(COLUMNS)}.")
+    try:
+        values = [float(cell) for cell in row]
+    except ValueError as error:
+        raise SystemExit(f"{path}:{line}: malformed data row ({error}).")
+    # float() accepts nan and inf. A NaN in any row but the first of a
+    # block would be passed over by the max() of compare(), so neither
+    # file may carry one.
+    for name, value in zip(COLUMNS, values):
+        if not math.isfinite(value):
+            raise SystemExit(f"{path}:{line}: {name} is not finite "
+                             f"({value}).")
+    direction = int(values[0])
+    if direction != values[0] or direction not in DIRECTION_NAMES:
+        raise SystemExit(f"{path}:{line}: unknown direction {row[0]}.")
+    return direction, values
 
 
 def read_csv(path):
-    """Read a driver-written CSV into {column: [values]}.
+    """Read a driver-written CSV into {direction: {column: [values]}}.
 
-    Only the most recent block is kept. The driver logs through Neko's
-    `csv_file_t`, whose `overwrite` flag defaults to false, so it opens
-    with `position="append"`. Re-running a case in a directory that
-    already holds its CSV therefore *appends* a second header-plus-rows
-    block rather than replacing the file, and parsing the whole file would
-    feed the repeated header rows in as data. Take the last block, which
-    is the run that just happened.
+    The header must be the first line and appear once; every other line is
+    a data row, see parse_row(). The rows of a direction must form one
+    contiguous block with strictly descending step magnitudes. Anything
+    else stops the comparison with the reason.
 
     Deliberately stdlib-only: this runs inside a ctest gate, and the gate
     should not be able to fail (or, worse, be skipped) because a plotting
     or dataframe package is missing on the machine running it.
     """
     with open(path, newline="") as handle:
-        rows = [row for row in csv.reader(handle) if row and any(row)]
+        rows = [[cell.strip() for cell in row]
+                for row in csv.reader(handle) if row and any(row)]
 
-    starts = [i for i, row in enumerate(rows) if row == COLUMNS]
-    if not starts:
-        raise SystemExit(f"{path}: no '{HEADER}' header found.")
+    if not rows or rows[0] != COLUMNS:
+        raise SystemExit(f"{path}: the first line is not the header "
+                         f"'{HEADER}'.")
 
-    block = rows[starts[-1] + 1:]
-    try:
-        return {name: [float(row[i]) for row in block]
-                for i, name in enumerate(COLUMNS)}
-    except (ValueError, IndexError) as error:
-        raise SystemExit(f"{path}: malformed data row ({error}).")
+    blocks = {}
+    previous = None
+    for line, row in enumerate(rows[1:], start=2):
+        direction, values = parse_row(path, line, row)
+
+        if direction != previous:
+            if direction in blocks:
+                raise SystemExit(
+                    f"{path}:{line}: a second block of direction "
+                    f"{direction_name(direction)}; the file holds more "
+                    "than one run.")
+            blocks[direction] = {name: [] for name in COLUMNS[1:]}
+        else:
+            last = blocks[direction]["perturbation"][-1]
+            if not abs(values[1]) < abs(last):
+                raise SystemExit(
+                    f"{path}:{line}: the steps of direction "
+                    f"{direction_name(direction)} do not descend; the file "
+                    "holds more than one run.")
+        previous = direction
+
+        for name, value in zip(COLUMNS[1:], values[1:]):
+            blocks[direction][name].append(value)
+
+    if not blocks:
+        raise SystemExit(f"{path}: no data rows.")
+    return blocks
 
 
 def compare(csv_file, data, reference_data):
     """Compare one CSV against its reference; return a list of failures."""
     failures = []
 
-    n_rows = len(data["perturbation"])
-    n_rows_ref = len(reference_data["perturbation"])
-    if n_rows != n_rows_ref:
-        return [
-            f"{csv_file}: row count {n_rows} does not match reference "
-            f"{n_rows_ref} -- the case or its perturbation list changed."
-        ]
+    for direction in sorted(set(data) | set(reference_data)):
+        name = direction_name(direction)
+        if direction not in data:
+            failures.append(f"{csv_file}: direction {name} is in the "
+                            "reference but was not written.")
+            continue
+        if direction not in reference_data:
+            failures.append(f"{csv_file}: direction {name} was written but "
+                            "is not in the reference.")
+            continue
 
-    for column, tol in TOLERANCES:
-        current = data[column]
-        reference = reference_data[column]
-
-        max_rel_error = max(
-            abs((cur - ref) / (ref + 1e-30))
-            for cur, ref in zip(current, reference))
-        if max_rel_error > tol:
+        block = data[direction]
+        reference = reference_data[direction]
+        n_rows = len(block["perturbation"])
+        n_rows_ref = len(reference["perturbation"])
+        if n_rows != n_rows_ref:
             failures.append(
-                f"{csv_file}: {column} does not match reference "
-                f"(max relative error: {max_rel_error:.6e}, "
-                f"tolerance: {tol:.1e})\n"
-                f"  current:   {current}\n"
-                f"  reference: {reference}"
-            )
+                f"{csv_file}: direction {name} has {n_rows} rows, the "
+                f"reference {n_rows_ref} -- the case or its steps changed.")
+            continue
+        if block["perturbation"] != reference["perturbation"]:
+            failures.append(
+                f"{csv_file}: direction {name} was run at other steps than "
+                "the reference -- the case or its steps changed.\n"
+                f"  current:   {block['perturbation']}\n"
+                f"  reference: {reference['perturbation']}")
+            continue
+
+        for column, tol in TOLERANCES:
+            current = block[column]
+            expected = reference[column]
+            max_rel_error = max(
+                abs((cur - ref) / (ref + 1e-30))
+                for cur, ref in zip(current, expected))
+            if not max_rel_error <= tol:
+                failures.append(
+                    f"{csv_file}: direction {name}: {column} does not "
+                    f"match reference (max relative error: "
+                    f"{max_rel_error:.6e}, tolerance: {tol:.1e})\n"
+                    f"  current:   {current}\n"
+                    f"  reference: {expected}")
 
     return failures
 
@@ -142,11 +255,40 @@ def reference_path(csv_file, reference_dir):
     return os.path.join(reference_dir, ref_name)
 
 
+def plot_file(axis, csv_file, blocks, reference_blocks):
+    """Plot the error of one CSV against the step, on one panel.
+
+    One line per direction, and a dashed line of the same colour for the
+    direction's reference, if it has one.
+    """
+    for direction, block in sorted(blocks.items()):
+        line = axis.loglog(_abs(block["perturbation"]),
+                           _abs(block["error"]),
+                           marker="o",
+                           linestyle="-",
+                           label=direction_name(direction))
+        reference = reference_blocks.get(direction)
+        if reference is not None:
+            axis.loglog(_abs(reference["perturbation"]),
+                        _abs(reference["error"]),
+                        linestyle="--",
+                        color=line[0].get_color(),
+                        label=f"{direction_name(direction)} (ref)")
+
+    name = csv_file.split("FD_check_")[-1].replace(".csv", "")
+    axis.set_title(name)
+    axis.set_xlabel("|Perturbation|")
+    axis.set_ylabel("|Error|")
+    axis.grid(True, which="both", linestyle="--", linewidth=0.5)
+    axis.legend()
+
+
 def plot(csv_files, frames, references):
     """Plot every CSV against its reference; only used in sweep mode.
 
-    matplotlib is imported here rather than at module scope so the ctest
-    gate (which always passes --no-plot) never needs it installed.
+    One panel per file, see plot_file(). matplotlib is imported here rather
+    than at module scope so the ctest gate (which always passes --no-plot)
+    never needs it installed.
     """
     import matplotlib.pyplot as plt
 
@@ -161,25 +303,8 @@ def plot(csv_files, frames, references):
     axes = axes.ravel()
 
     for i, csv_file in enumerate(csv_files):
-        data = frames[csv_file]
-        axes[i].loglog(_abs(data["perturbation"]),
-                       _abs(data["error"]),
-                       marker="o",
-                       linestyle="-",
-                       label="Current")
-
-        data_ref = references.get(csv_file)
-        if data_ref is not None:
-            axes[i].loglog(_abs(data_ref["perturbation"]),
-                           _abs(data_ref["error"]),
-                           linestyle="--",
-                           label="Reference")
-
-        name = csv_file.split("FD_check_")[-1].replace(".csv", "")
-        axes[i].set_title(name)
-        axes[i].set_ylabel("Error")
-        axes[i].grid(True, which="both", linestyle="--", linewidth=0.5)
-        axes[i].legend()
+        plot_file(axes[i], csv_file, frames[csv_file],
+                  references.get(csv_file, {}))
 
     for ax in axes[n_files:]:
         ax.axis("off")
@@ -191,7 +316,44 @@ def plot(csv_files, frames, references):
     plt.show()
 
 
+def compare_all(csv_files, reference_dir, gate):
+    """Read every CSV and compare it against its reference, if it has one.
+
+    In gate mode a CSV without a reference is a failure; otherwise it is
+    only read, for the plot.
+
+    Returns the CSVs read, the references read, both keyed by CSV file, and
+    the list of failures.
+    """
+    frames = {}
+    references = {}
+    failures = []
+
+    for csv_file in csv_files:
+        frames[csv_file] = read_csv(csv_file)
+
+        ref_file = reference_path(csv_file, reference_dir)
+        if not os.path.exists(ref_file):
+            if gate:
+                # A silently-skipped comparison is how this lane ended up
+                # with reference files that gated nothing at all; in gate
+                # mode an absent reference is a failure, not a pass.
+                failures.append(
+                    f"{csv_file}: no reference data at {ref_file}. Every "
+                    "registered case must be gated on a recorded solution; "
+                    "generate one (see reference_data/) rather than "
+                    "leaving the case unchecked.")
+            continue
+
+        references[csv_file] = read_csv(ref_file)
+        failures.extend(
+            compare(csv_file, frames[csv_file], references[csv_file]))
+
+    return frames, references, failures
+
+
 def parse_args(argv):
+    """Parse the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--case",
@@ -213,6 +375,7 @@ def parse_args(argv):
 
 
 def main(argv=None):
+    """Compare, and exit non-zero on any discrepancy."""
     args = parse_args(argv)
 
     if args.case:
@@ -226,29 +389,9 @@ def main(argv=None):
         if not csv_files:
             raise SystemExit("No files matching 'FD_check*.csv' found.")
 
-    frames = {}
-    references = {}
-    failures = []
-
-    for csv_file in csv_files:
-        frames[csv_file] = read_csv(csv_file)
-
-        ref_file = reference_path(csv_file, args.reference_dir)
-        if not os.path.exists(ref_file):
-            if args.case:
-                # A silently-skipped comparison is how this lane ended up
-                # with reference files that gated nothing at all; in gate
-                # mode an absent reference is a failure, not a pass.
-                failures.append(
-                    f"{csv_file}: no reference data at {ref_file}. Every "
-                    "registered case must be gated on a recorded solution; "
-                    "generate one (see reference_data/) rather than "
-                    "leaving the case unchecked.")
-            continue
-
-        references[csv_file] = read_csv(ref_file)
-        failures.extend(compare(csv_file, frames[csv_file],
-                                references[csv_file]))
+    frames, references, failures = compare_all(csv_files,
+                                               args.reference_dir,
+                                               gate=bool(args.case))
 
     if not args.no_plot:
         plot(csv_files, frames, references)
@@ -261,7 +404,11 @@ def main(argv=None):
     for csv_file in csv_files:
         if csv_file in references:
             ref_file = reference_path(csv_file, args.reference_dir)
-            print(f"{csv_file} matches {ref_file}.")
+            blocks = ", ".join(
+                f"{direction_name(direction)} "
+                f"({len(block['perturbation'])} rows)"
+                for direction, block in sorted(frames[csv_file].items()))
+            print(f"{csv_file} matches {ref_file}: {blocks}.")
 
 
 if __name__ == "__main__":

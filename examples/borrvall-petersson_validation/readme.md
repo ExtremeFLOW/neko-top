@@ -63,5 +63,91 @@ The bisection cases are expected to take about as long as their counterparts,
 The results of each case end up in
 `results/borrvall-petersson_validation/<case name>/`, with the optimisation
 history in `optimization_data.csv` and the design field of every iteration
-(`design*.f*`). The notebook `scripts/notebooks/borrvall_rugby_validation.ipynb`
-reads them from there and compares them with the paper.
+(`design*.f*`).
+
+## The notebook
+
+The notebook `borrvall_rugby_validation.ipynb` of this example reads the
+results and compares them with the paper and with the recorded results of the
+study. By default it reads them from
+`../../results/borrvall-petersson_validation/`, relative to the directory it
+is run from. Jupyter runs it from its own, so that is
+`results/borrvall-petersson_validation/` of the Neko-TOP source tree. Set
+the environment variable `RUGBY_RESULTS_DIR` to read them from elsewhere,
+for instance the runs of an installed build described below. Cases that
+have not been run are skipped.
+
+## A project of its own, with an installed Neko-TOP
+
+This example is also a CMake project of its own, which uses an installed
+Neko-TOP the way a user would set up a case outside the Neko-TOP source tree.
+See [Using an installed Neko-TOP](@ref external_project) for the general
+description.
+
+| File | Content |
+|------|---------|
+| `CMakeLists.txt` | The project, which finds Neko-TOP with `find_package` |
+| `user.f90` | The module `user`, with the volume constraint `user_volume` |
+| `*.case` | The case files |
+| `prepare.sh` | Generates the mesh, `box.nmsh`, with Neko's `genmeshbox` |
+
+There is no driver: the executable uses the `topopt-user` driver installed
+with Neko-TOP. That driver calls `user_setup` from the module `user` before it
+creates the problem, and `user_setup` registers the constraint of `user.f90`
+under the type name `user_volume`, see
+[Custom objectives and constraints](@ref objectives_custom). For the cases,
+which use only built-in types, the driver behaves as `topopt` does.
+
+Install Neko-TOP to a prefix of your choice from its build directory, here
+`build`:
+
+```sh
+cmake --install build --prefix $HOME/neko-top-install
+```
+
+Configure the example with the prefix in `CMAKE_PREFIX_PATH` and build it,
+with the Fortran compiler Neko-TOP was built with:
+
+```sh
+cmake -S examples/borrvall-petersson_validation -B validation-build \
+      -DCMAKE_PREFIX_PATH=$HOME/neko-top-install \
+      -DCMAKE_Fortran_COMPILER=<the Fortran compiler of Neko-TOP>
+cmake --build validation-build
+```
+
+Run a case in a directory of its own, with the case file and the mesh, which
+`prepare.sh` generates with `genmeshbox` from Neko's `bin` directory, found
+on `PATH` or under `NEKO_DIR`:
+
+```sh
+mkdir g0p8_N10
+cp examples/borrvall-petersson_validation/g0p8_N10.case g0p8_N10
+cd g0p8_N10
+bash ../examples/borrvall-petersson_validation/prepare.sh
+mpirun -n 8 ../validation-build/neko g0p8_N10.case
+```
+
+In the source tree, the same executable is built with the examples, and
+`./run.sh` uses it.
+
+### The user volume constraint
+
+`user_volume` requires the design to fill at least the fraction `limit` of
+the point zone `mask_name`, which it requires:
+
+\f[
+V_\text{min} - \frac{1}{|\Omega_O|}\int_{\Omega_O} \rho d\Omega \le 0,
+\f]
+
+the minimum volume constraint of the built-in `volume` type, without its
+`is_max` and `mapping` options. The cases use the built-in `volume`
+constraint; to use the user one, change the `type` of the constraint of a
+case from `volume` to `user_volume`, which does not read the `is_max: false`
+of the cases. The test `installed_example` shows that the run with
+`user_volume` writes the same files, byte for byte, as the one with `volume`,
+and the same values in `optimization_data.csv`, where the constraint is
+logged as `User volume` in place of `Volume constraint` and without the extra
+`Volume constraint.volume` column. It does so on `g0p8_N10` shortened to two
+iterations, with the solves stopped at \f$t = 0.01\f$ and a volume limit of
+0.246, and with the example built against an installed Neko-TOP; the full
+cases have not been compared.
