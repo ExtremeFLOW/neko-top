@@ -85,6 +85,16 @@ weak form),
 \f]
 where \f$\mathbf {v}\f$ is a test function.
 
+\warning The density must be uniform in space. Like `Neko`'s fluid step, the
+adjoint step multiplies its explicit terms by the density field point by
+point, but it takes the time derivative and the pressure solve at the
+density of a single point, so with a density that varies in space it is not
+the transpose of the forward step and the sensitivities are wrong. A
+density set in the case file (`rho`, or `Re`) is uniform. A density set by a
+user `material_properties` routine is checked over all points when the
+adjoint is set up and after every forward and adjoint time step that calls
+the routine, and a density that varies stops the run with an error.
+
 ## Adjoint scalar
 The adjoint scalar equation takes the following form
 \f[

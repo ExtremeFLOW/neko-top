@@ -589,6 +589,7 @@ contains
        simulation%n_timesteps = simulation%n_timesteps + 1
        ! step forward
        call simulation_step(simulation%neko_case, dt_controller, loop_start)
+       call simulation%check_forward_density()
        this%run_time = this%run_time + &
             real(simulation%neko_case%time%dt, kind=xp)
        ! accumulate objective value, at the time the adjoint run gives the

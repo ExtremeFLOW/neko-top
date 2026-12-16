@@ -38,6 +38,7 @@ module simulation_m
   use case, only: case_t
   use user_access_singleton, only: neko_user_access
   use adjoint_case, only: adjoint_case_t
+  use adjoint_density, only: adjoint_density_check, adjoint_density_can_vary
   use fluid_scheme_incompressible, only: fluid_scheme_incompressible_t
   use adjoint_fluid_scheme, only: adjoint_fluid_scheme_t
   use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
@@ -124,6 +125,9 @@ module simulation_m
      procedure, pass(this) :: run_forward => simulation_run_forward
      !> Run the adjoint simulation
      procedure, pass(this) :: run_backward => simulation_run_backward
+     !> Check the forward density after a step that may have changed it
+     procedure, pass(this) :: check_forward_density => &
+          simulation_check_forward_density
      !> Reset the simulation
      procedure, pass(this) :: reset => simulation_reset
      !> Set simulation output counters.
@@ -389,6 +393,7 @@ contains
        this%n_timesteps = this%n_timesteps + 1
 
        call simulation_step(this%neko_case, dt_controller, loop_start)
+       call this%check_forward_density()
 
        if (this%unsteady) then
           call this%state_recover%save()
@@ -399,6 +404,23 @@ contains
     call simulation_finalize(this%neko_case)
 
   end subroutine simulation_run_forward
+
+  !> Stop with an error if a step of the forward fluid has made its density
+  !! vary in space, which the adjoint does not support (see
+  !! `adjoint_density`).
+  !! @details Only a user material properties routine changes the density
+  !! after setup, where it is checked. Without one the check is skipped, so
+  !! it costs nothing; with one it costs two global reductions per step.
+  !! @param this The simulation object.
+  subroutine simulation_check_forward_density(this)
+    class(simulation_t), intent(in) :: this
+
+    if (adjoint_density_can_vary( &
+         this%neko_case%fluid%user_material_properties)) then
+       call adjoint_density_check(this%neko_case%fluid%rho, "fluid")
+    end if
+
+  end subroutine simulation_check_forward_density
 
   !> Run the simulation
   subroutine simulation_run_backward(this)

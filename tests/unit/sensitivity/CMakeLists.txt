@@ -287,6 +287,64 @@ foreach(variant ${freeze_reset_variants})
 endforeach()
 
 # ============================================================================ #
+# The adjoint requires a density uniform in space. A user routine that makes
+# it vary must stop the run, at the setup, in the forward run or in the
+# adjoint run, wherever it starts to vary; each phase is caught only by the
+# check made there. A uniform density set by the same routine must not. The
+# driver reuses freeze_reset.case, which the section above copies here, and
+# sets the material properties itself.
+add_executable(density_tester_bin EXCLUDE_FROM_ALL
+    ${CMAKE_CURRENT_SOURCE_DIR}/density_tester_user.f90
+    ${CMAKE_CURRENT_SOURCE_DIR}/density_tester.f90
+)
+target_link_libraries(density_tester_bin
+    PRIVATE Neko-TOP::neko-top
+)
+set_target_properties(density_tester_bin PROPERTIES
+    Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/density_modules
+)
+add_dependencies(Unit density_tester_bin)
+
+# Each variant is the phase the density varies in, then the message the run
+# must stop with. PASS_REGULAR_EXPRESSION makes that message the pass
+# condition, so an unrelated crash is not mistaken for the check firing.
+set(density_variants
+    "setup:The density of the fluid must be uniform in space"
+    "forward:The density of the fluid must be uniform in space"
+    "adjoint:The density of the adjoint fluid must be uniform in space"
+)
+foreach(variant ${density_variants})
+    string(REPLACE ":" ";" variant_args ${variant})
+    list(GET variant_args 0 varying_phase)
+    list(GET variant_args 1 expected_output)
+
+    add_test(NAME density_varying_${varying_phase}
+        COMMAND $<TARGET_FILE:density_tester_bin> freeze_reset.case
+            ${varying_phase}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_tests_properties(density_varying_${varying_phase}
+        PROPERTIES
+            LABELS "sensitivity;unit"
+            ENVIRONMENT "NEKO_LOG_FILE=density_varying_${varying_phase}.log"
+            PASS_REGULAR_EXPRESSION "${expected_output}"
+            TIMEOUT 300
+    )
+endforeach()
+
+# A uniform density set by the routine must complete, with exit status 0.
+add_test(NAME density_varying_none
+    COMMAND $<TARGET_FILE:density_tester_bin> freeze_reset.case none
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(density_varying_none
+    PROPERTIES
+        LABELS "sensitivity;unit"
+        ENVIRONMENT "NEKO_LOG_FILE=density_varying_none.log"
+        TIMEOUT 300
+)
+
+# ============================================================================ #
 # (rho, mu) -> (s rho, s mu) invariance of the adjoint sensitivity on a
 # wall-bounded viscous-dissipation case with rho != 1. The finite-difference
 # checks above cannot see a wrong rho factor on the adjoint curl-curl load
