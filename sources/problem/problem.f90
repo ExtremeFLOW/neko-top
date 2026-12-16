@@ -53,7 +53,7 @@ module problem
   use json_module, only: json_file
   use json_utils, only: json_extract_item, json_get, json_get_or_default
   use simulation_m, only: simulation_t
-  use nekotop_logger, only: nekotop_log
+  use nekotop_logger, only: nekotop_log, LOG_SIZE
   use math, only: copy
   use time_state, only: time_state_t
   use vector_math, only: vector_add2, vector_cfill
@@ -615,14 +615,15 @@ contains
   !! @param this The problem.
   subroutine problem_check_objective_windows(this)
     class(problem_t), intent(inout) :: this
+    character(len=LOG_SIZE) :: log_buf
     integer :: i
 
     do i = 1, this%n_objectives
        if (this%objective_list(i)%objective%value_weight .gt. 0.0_xp) cycle
 
-       call nekotop_log%warning("Objective '" // &
-            this%objective_list(i)%objective%get_name() // &
-            "' was never sampled; its time window misses the run.")
+       log_buf = "Window misses the run, objective never sampled: '" // &
+            this%objective_list(i)%objective%get_name() // "'"
+       call nekotop_log%warning(log_buf)
     end do
   end subroutine problem_check_objective_windows
 
@@ -1189,6 +1190,7 @@ contains
     class(base_functional_t), intent(in) :: functional
     integer, parameter :: min_width = 256
     integer, parameter :: suffix_len = 32
+    character(len=LOG_SIZE) :: log_buf
     integer :: j, n, width
 
     n = functional%get_log_size()
@@ -1202,8 +1204,8 @@ contains
 
       do j = 1, n
          if (len_trim(headers(j)) .eq. width) then
-            call nekotop_log%warning("Log header may be truncated: " // &
-                 headers(j))
+            log_buf = "Log header may be truncated: " // headers(j)
+            call nekotop_log%warning(log_buf)
          end if
          buff = buff // ", " // trim(headers(j))
       end do

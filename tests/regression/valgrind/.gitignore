@@ -4,6 +4,7 @@ prepare.log
 valgrind_regression.log
 valgrind_stdout.log
 valgrind_stderr.log
-neko_valgrind.log
+valgrind_neko.log
+valgrind_neko-top.log
 optimization_data.csv
 checkpoints/

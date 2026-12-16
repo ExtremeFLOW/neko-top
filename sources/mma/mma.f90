@@ -554,8 +554,10 @@ contains
 
     call nekotop_log%section('MMA Parameters')
 
-    call nekotop_log%message('backend    ' // trim(this%bcknd))
-    call nekotop_log%message('subsolver  ' // trim(this%subsolver))
+    log_msg = 'backend    ' // trim(this%bcknd)
+    call nekotop_log%message(log_msg)
+    log_msg = 'subsolver  ' // trim(this%subsolver)
+    call nekotop_log%message(log_msg)
 
     write(log_msg, '(A10,1X,I0)') 'n         ', this%n_global
     call nekotop_log%message(log_msg)

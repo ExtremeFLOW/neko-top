@@ -58,6 +58,7 @@ module mapping_pde_filter
        HOST_TO_DEVICE, DEVICE_TO_HOST
   use field_math, only: field_cfill
   use logger, only: neko_log
+  use nekotop_logger, only: nekotop_log
   implicit none
 
   !> Polynomial order of the test space (order 7 => lx = 8).
@@ -104,6 +105,7 @@ contains
     ! every setUp would replace the file each time.
     if (.not. log_initialized) then
        call neko_log%init()
+       call nekotop_log%init(env_prefix = "NEKO_TOP")
        log_initialized = .true.
     end if
   end subroutine setUp

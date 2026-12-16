@@ -201,7 +201,8 @@ contains
     call nekotop_log%message("Type      : point_zone")
     write (log_buf, '(A,ES12.6)') "Base value: ", base_value
     call nekotop_log%message(log_buf)
-    call nekotop_log%message("Zone name : " // trim(zone_name))
+    log_buf = "Zone name : " // trim(zone_name)
+    call nekotop_log%message(log_buf)
     write (log_buf, '(A,ES12.6)') "Zone value: ", zone_value
     call nekotop_log%message(log_buf)
 
@@ -238,6 +239,7 @@ contains
     character(len=*), intent(inout) :: mesh_file_name
 
     character(len=LOG_SIZE) :: log_buf
+    character(len=NEKO_FNAME_LEN) :: fname_buf
     integer :: sample_idx, sample_mesh_idx
     type(fld_file_data_t) :: fld_data
     type(file_t) :: f
@@ -253,7 +255,8 @@ contains
     ! ----
 
     call nekotop_log%message("Type         : field")
-    call nekotop_log%message("File name    : " // trim(file_name))
+    fname_buf = "File name    : " // trim(file_name)
+    call nekotop_log%message(fname_buf)
     write (log_buf, '(A,L1)') "Interpolation: ", interpolate
     call nekotop_log%message(log_buf)
 
@@ -289,7 +292,8 @@ contains
 
           write (log_buf, '(A,ES12.6)') "Tolerance     : ", tolerance
           call nekotop_log%message(log_buf)
-          call nekotop_log%message("Mesh file     : " // trim(mesh_file_name))
+          fname_buf = "Mesh file     : " // trim(mesh_file_name)
+          call nekotop_log%message(fname_buf)
 
        end if ! if mesh_file_name .eq. none
 
@@ -318,8 +322,9 @@ contains
        call neko_error("The fld file must match the current mesh! " // &
             "Use 'interpolate': 'true' to enable interpolation.")
     else if (.not. mesh_mismatch .and. interpolate) then
-       call nekotop_log%warning("You have activated interpolation but you " // &
-            "might still be using the same mesh.")
+       log_buf = "You have activated interpolation but you " // &
+            "might still be using the same mesh."
+       call nekotop_log%warning(log_buf)
     end if
 
 
@@ -331,10 +336,12 @@ contains
           if (.not. ft%dp_precision) then
              call neko_warning("The coordinates read from the field file " // &
                   "are in single precision.")
-             call nekotop_log%message("It is recommended to use a mesh in " // &
-                  "double precision for better interpolation results.")
-             call nekotop_log%message("If the interpolation does not " // &
-                  "work, you can try to increase the tolerance.")
+             log_buf = "It is recommended to use a mesh " // &
+                  "in double precision for interpolation."
+             call nekotop_log%message(log_buf)
+             log_buf = "If the interpolation does not " // &
+                  "work, you can try to increase the tolerance."
+             call nekotop_log%message(log_buf)
           end if
        class default
        end select

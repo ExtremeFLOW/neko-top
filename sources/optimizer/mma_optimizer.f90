@@ -169,7 +169,8 @@ contains
     ! Check if the problem is unconstrained
     this%unconstrained_problem = problem%get_n_constraints() .eq. 0
     if (this%unconstrained_problem) then
-       call nekotop_log%message('Unconstrained problem detected. ' // &
+       call nekotop_log%message('Unconstrained problem detected.')
+       call nekotop_log%message( &
             'Adding a dummy constraint to enable MMA optimization.')
 
        allocate(dummy_constraint_t::dummy_con)

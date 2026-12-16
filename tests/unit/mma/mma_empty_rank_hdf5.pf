@@ -19,6 +19,7 @@ module mma_empty_rank_hdf5
   use hdf5
   use num_types, only: rp, dp, sp
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use neko_config, only: NEKO_BCKND_DEVICE
   use comm, only: NEKO_COMM, pe_rank, MPI_REAL_PRECISION
   use mma, only: mma_t
@@ -54,6 +55,7 @@ contains
     if (initialized) return
     initialized = .true.
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
 
   end subroutine setUp
 

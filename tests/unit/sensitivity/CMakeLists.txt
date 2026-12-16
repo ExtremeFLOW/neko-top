@@ -114,7 +114,8 @@ foreach(case_file ${test_list})
         PROPERTIES
             LABELS "sensitivity;unit"
             ENVIRONMENT
-                "NEKO_LOG_FILE=neko.log;NEKO_TOP_LOG_FILE=neko_nekotop.log"
+                "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
             TIMEOUT ${sensitivity_case_timeout}
     )
 endforeach()
@@ -157,7 +158,9 @@ foreach(case_file ${variable_dt_unsteady_guards})
     set_tests_properties(${case_name}_sensitivity
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
             PASS_REGULAR_EXPRESSION
                 "case\\.time\\.variable_timestep is not supported for unsteady problems"
             TIMEOUT 300
@@ -192,7 +195,9 @@ add_test(NAME ${case_name}_sensitivity
 set_tests_properties(${case_name}_sensitivity
     PROPERTIES
         LABELS "sensitivity;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
         PASS_REGULAR_EXPRESSION
             "The steady simulation component is not supported for unsteady problems"
         TIMEOUT 300
@@ -225,7 +230,9 @@ add_test(NAME ${case_name}_rejected
 set_tests_properties(${case_name}_rejected
     PROPERTIES
         LABELS "sensitivity;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
         PASS_REGULAR_EXPRESSION "The computed sensitivity is identically zero"
         TIMEOUT 300
 )
@@ -270,7 +277,9 @@ function(fd_message_test test_name source env regex)
     set_tests_properties(${test_name}
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${test_name}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${test_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${test_name}_neko-top.log"
             PASS_REGULAR_EXPRESSION "${regex}"
             TIMEOUT 300
     )
@@ -426,7 +435,9 @@ foreach(case_name
     set_tests_properties(${case_name}
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
             TIMEOUT 300
     )
 endforeach()
@@ -485,7 +496,9 @@ foreach(variant ${freeze_reset_variants})
     set_tests_properties(${case_name}_${suffix}
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${case_name}_${suffix}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_${suffix}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_${suffix}_neko-top.log"
             TIMEOUT 300
     )
 endforeach()
@@ -514,7 +527,9 @@ endif()
 
 set_tests_properties(unsteady_restart_sensitivity PROPERTIES
     LABELS "sensitivity;unit"
-    ENVIRONMENT "NEKO_LOG_FILE=unsteady_restart_sensitivity.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=unsteady_restart_sensitivity_neko.log;\
+NEKO_TOP_LOG_FILE=unsteady_restart_sensitivity_neko-top.log"
     TIMEOUT 300
 )
 add_dependencies(Unit unsteady_restart_sensitivity)

@@ -67,10 +67,16 @@ for i in range(N):
     if not os.path.exists(os.path.join(result_dir, experiment_name)):
         continue
 
-    # Use regex to extract the time spent from the output.log file
+    # Use regex to extract the time spent from the output.log file. The
+    # timings are read from the Neko and the Neko-TOP log of the run script,
+    # see run() in scripts/functions.sh.
     output_log = os.path.join(result_dir, experiment_name, "output.log")
-    neko_log = os.path.join(result_dir, experiment_name,
-                            experiment_name + ".log")
+    neko_logs = [
+        os.path.join(result_dir, experiment_name,
+                     os.environ.get("NEKO_LOG_FILE", "neko.log")),
+        os.path.join(result_dir, experiment_name,
+                     os.environ.get("NEKO_TOP_LOG_FILE", "neko-top.log")),
+    ]
 
     if not os.path.exists(output_log):
         print(f"Log file {output_log} does not exist.")
@@ -87,19 +93,22 @@ for i in range(N):
             # Convert the time to seconds
             TotalTime[i] = h * 3600.0 + m * 60.0 + s
 
-    # Use regex to parse the time spent in the fluid solver from the neko log
-    with open(neko_log, "r") as f:
-        content = f.read()
+    # Use regex to parse the time spent in the fluid solver from the logs
+    content = ""
+    for neko_log in neko_logs:
+        if os.path.exists(neko_log):
+            with open(neko_log, "r") as f:
+                content += f.read()
 
-        # Extract the time spent
-        fluid_match = re_fluid.search(content)
-        adjoint_match = re_adjoint.search(content)
-        mma_match = re_mma.search(content)
+    # Extract the time spent
+    fluid_match = re_fluid.search(content)
+    adjoint_match = re_adjoint.search(content)
+    mma_match = re_mma.search(content)
 
-        # Save the time spent in each experiment
-        if fluid_match: FluidTime[i] = float(fluid_match.group(1))
-        if adjoint_match: AdjointTime[i] = float(adjoint_match.group(1))
-        if mma_match: MMATime[i] = float(mma_match.group(1))
+    # Save the time spent in each experiment
+    if fluid_match: FluidTime[i] = float(fluid_match.group(1))
+    if adjoint_match: AdjointTime[i] = float(adjoint_match.group(1))
+    if mma_match: MMATime[i] = float(mma_match.group(1))
 
 #%%
 # Construct the plots

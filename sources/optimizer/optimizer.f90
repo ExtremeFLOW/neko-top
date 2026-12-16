@@ -958,6 +958,7 @@ contains
     integer, intent(in), optional :: iteration
     character(len=:), allocatable :: file_full, file_path
     character(len=12) :: suffix
+    character(len=LOG_SIZE) :: log_buf
     logical :: exists, overwrite_flag
 
     call nekotop_log%section('Optimizer save checkpoint')
@@ -1017,7 +1018,8 @@ contains
             trim(suffix) // '"')
     end select
 
-    call nekotop_log%message('Saving components of ' // this%optimizer_type)
+    log_buf = 'Saving components of ' // this%optimizer_type
+    call nekotop_log%message(log_buf)
     call this%save_checkpoint_components(file_full, overwrite_flag)
 
     call nekotop_log%message('Save design checkpoint')

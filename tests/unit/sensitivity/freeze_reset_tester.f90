@@ -18,6 +18,7 @@ program freeze_reset_tester
 
   ! Standard modules shared by most of our tests
   use neko, only: neko_init, neko_finalize
+  use nekotop_logger, only: nekotop_log
   use json_module, only: json_file
   use json_utils_ext, only: json_read_file
   use utils, only: neko_error
@@ -50,6 +51,7 @@ program freeze_reset_tester
   ! Initialize the Neko environment
 
   call neko_init()
+  call nekotop_log%init(env_prefix = "NEKO_TOP")
   call neko_top_register_types()
 
   ! -------------------------------------------------------------------------- !
@@ -127,6 +129,7 @@ program freeze_reset_tester
   deallocate(u_start, u_change)
   call sim%free()
 
+  call nekotop_log%free()
   call neko_finalize()
 
 contains
