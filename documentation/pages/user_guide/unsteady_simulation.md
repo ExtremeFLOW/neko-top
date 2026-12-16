@@ -69,10 +69,12 @@ step](@ref adjoint-variable-time-step). The time transpose is selected in
 The exact transpose needs a zero `case.adjoint_fluid.initial_condition` and an
 adjoint fluid that is not frozen, and stops with an error otherwise. It covers
 the adjoint scalar too, which needs a zero
-`case.adjoint_scalar.initial_condition` in the same way. With an adjoint
-scalar, `"reverse"` is not exact even at a fixed time step: it advects the
-adjoint scalar with the velocity of the restored state and couples it to the
-adjoint fluid through the scalar of that state, each one state off.
+`case.adjoint_scalar.initial_condition` in the same way. At a fixed time
+step, `"reverse"` and `"exact"` give the same sensitivity to round-off for
+the fluid, and for the scalar of a time-order-1 case; measured differences
+are `6.6e-13` for the fluid at time order 3, and `3.5e-9` for an adjoint
+scalar at time order 3 over 80 steps, which is not round-off and shrinks with
+the number of steps. With a variable time step only `"exact"` is allowed.
 
 The source terms of the adjoint fluid in the case file,
 `case.adjoint_fluid.source_term`, including those that call the user file, are
@@ -80,14 +82,17 @@ always extrapolated in time. The exact transpose therefore treats them as
 explicit operators on the adjoint velocity, combined over the next levels with
 the EXT column like the Brinkman term. That is right for a term that acts
 linearly on the adjoint velocity through an operator that depends on neither
-the forward state nor the time, such as a Brinkman term; a term that uses the
-restored primal needs `"reverse"`. It is wrong for a forcing, a term that does
+the forward state nor the time, such as a Brinkman term. A term that uses the
+restored primal needs `"reverse"`, so with a variable time step, where
+`"reverse"` is rejected, no supported option remains for it. It is wrong
+for a forcing, a term that does
 not depend on the adjoint velocity, such as the derivative of an objective: the
 exact transpose adds the forcing of each sample at its own level, while an
 extrapolated forcing is combined from the next levels instead. Over the last
 levels of the run, where the column is truncated, that combination is not even
 consistent, and the last level gets no forcing at all.
-An objective whose adjoint forcing is such a source term needs `"reverse"`.
+An objective whose adjoint forcing is such a source term needs `"reverse"`,
+and so has no supported option with a variable time step either.
 
 The sensitivity is the gradient on the time grid of the forward run: how the
 grid itself depends on the design is not part of it. With `exact_output_time`

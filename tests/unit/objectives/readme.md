@@ -170,7 +170,15 @@ An adjoint sample is labelled by the forward state it consumes, the step
 number of adjoint steps taken. The exact transpose of the time scheme, the
 default, samples a state after the adjoint step over the forward step that
 reached it, and the reverse replay before that step, so a count of adjoint
-steps is one step off in the first. The test is registered for both:
+steps is one step off in the first. The test checks each label against the
+adjoint steps taken, `n_timesteps` less the adjoint's own `tstep`: the label
+of a sensitivity sample must be that number, plus one in the exact transpose,
+which samples after its step, and the label of a forcing gate, which comes
+before the step in both, must be that number. Each run also asserts, in
+`check_time_transpose`, that the time transpose in effect, read from
+`exact_adjoint`, is the one the environment variable `TIME_TRANSPOSE` names
+(`exact` if unset), so a reverse twin that ran the exact transpose fails.
+The test is registered for both:
 `adjoint_sample_steps` runs the case as it is, and
 `adjoint_sample_steps_reverse` runs the same binary on a copy with
 `case.adjoint_fluid.time_transpose` set to `"reverse"`, written to

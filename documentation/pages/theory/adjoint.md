@@ -404,11 +404,12 @@ of the fluid. Under a variable time step it is not the exact transpose, and
 its error in the gradient does not converge as the time step is refined: a
 time-step controller that ramps the step by a fixed factor changes it more
 often on a finer grid. `"reverse"` is therefore rejected with a variable time
-step, and is for a fixed time step only. Its adjoint scalar is advected with
-the restored velocity \f$\mathbf{u}_m\f$ and couples to the adjoint fluid
-through the restored scalar \f$\phi_m\f$, each one state off, so with an
-adjoint scalar it is not exact even at a constant time step; the error is of
-first order in the time step.
+step, and is for a fixed time step only. At a constant time step its
+adjoint scalar is advected with the same velocity and coupled to the adjoint
+fluid through the same scalar as in the exact transpose, and the two agree to
+round-off for the fluid at time order 3 and for the scalar at time order 1.
+For the scalar at time order 3 they differ by an end effect that shrinks with
+the number of steps, `3.5e-9` over 80 steps.
 
 ### The curl--curl term {#adjoint-curl-curl}
 The forward pressure equation above contains the curl--curl term

@@ -748,7 +748,9 @@ are read from the `local` block of the CSV file.
   the forward run with
   `case.adjoint_fluid.time_transpose "reverse" requires a fixed time step`.
   The errors of the reverse replay quoted for the variable-timestep
-  cases below were measured before this rejection.
+  cases below were measured before this rejection, with the variable time
+  grid those cases still have; they are the history of why the reverse
+  replay is rejected under a variable step, not something a test checks.
 - The other three rejections of a variable timestep in an unsteady problem.
   None is in `test_list`, so a change that drops one still passes the suite;
   each passes only if the run stops with its error. They are checked by
@@ -977,10 +979,11 @@ are read from the `local` block of the CSV file.
   `a_(j+1)^(m+j) dt_(m+j) / dt_m` for `j = 0, 1, 2`, one level below the EXT
   column, and is added without extrapolation. The error at the smallest
   perturbation is `-1.83e-5`, which is first-order truncation (`-1.83e-4` at
-  `1e-3`), and the tolerance is `1e-4`. The reverse replay gives `-3.81e-1`;
-  on the same case with `target_cfl`, `timestep` and `max_timestep` divided
-  by 2, 4 and 8, it gives `-2.84e-1`, `-2.05e-1` and `-1.30e-1`, on 25, 44 and
-  84 steps. With the exact transpose otherwise, the coupling term combined
+  `1e-3`), and the tolerance is `1e-4`. The reverse replay gave `-3.81e-1`
+  before the adjoint scalar took the problem's velocity and coupling scalar,
+  and `-6.52e-3` after it, still on the variable grid this case has and so
+  far from the exact transpose, which is why it is rejected there (see
+  above). With the exact transpose otherwise, the coupling term combined
   with the EXT column gave `-5.76e-2`, the adjoint scalar advected with the
   velocity of state `m` `-2.28e-1`, and the coupling term on the scalar of
   state `m` `-2.96e-1`.
@@ -991,7 +994,9 @@ are read from the `local` block of the CSV file.
   state it consumes and added to that state's adjoint level alone, while the
   coupling term runs over every level. The error at the smallest
   perturbation is `-2.76e-5`, which is first-order truncation (`-2.80e-4` at
-  `1e-3`), and the tolerance is `1e-4`. The reverse replay gives `-4.17e-1`.
+  `1e-3`), and the tolerance is `1e-4`. The reverse replay
+  gave `-4.17e-1` before that change and `+2.62e-1` after it, again on a
+  variable grid, where it is rejected.
 - `scalar_mixing_objective_t`, a single step from a moving start
   (`unsteady_scalar_mixing_single_step.case`) — the variable timestep scalar
   case reduced to one step of `1e-3` at time order 3, the flow starting at
@@ -1004,7 +1009,8 @@ are read from the `local` block of the CSV file.
   error at the smallest perturbation is `+4.07e-5`, against `+5.25e-4` at
   `1e-3`: the sensitivity is about `2e-7`, so the smallest perturbation is
   near the floor of the finite differences. The tolerance is `1e-4`. The
-  reverse replay gives `-3.15e-1`. The pressure solver's
+  reverse replay gave `-3.15e-1` before that change and gives `+3.49e-5`
+  after it. The pressure solver's
   `absolute_tolerance` is `1e-15`, which the adjoint pressure solve reads
   too. At `1e-12` the adjoint pressure stopped at a relative accuracy of
   only `2.3e-6`, since the exact transpose carries the adjoint at a third of
