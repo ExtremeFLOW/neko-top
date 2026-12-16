@@ -751,7 +751,9 @@ contains
       end if
 
       ! The source and advection terms are per unit mass, so they are
-      ! multiplied by the density.
+      ! multiplied by the density, point by point as Neko's fluid step does.
+      ! The BDF terms and the residual take the density at one point, so
+      ! the density must be uniform in space, which adjoint_density checks.
       call field_opcolv(f_x, f_y, f_z, rho, msh%gdim, n)
 
       ! Add the Neumann bc contributions, which are tractions, to the RHS.
