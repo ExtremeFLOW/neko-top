@@ -32,11 +32,13 @@
 !! POSSIBILITY OF SUCH DAMAGE.
 
 submodule (mma) mma_cpu
-  use lapack_interfaces, only: dgesv
+  use lapack_interfaces, only: gesv
   use mpi_f08, only: MPI_IN_PLACE, MPI_MAX, MPI_MIN
   use comm, only: neko_comm, pe_rank, mpi_real_precision
   use math, only: NEKO_EPS
   use profiler, only: profiler_start_region, profiler_end_region
+  use logger, only: LOG_SIZE
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
 
   implicit none
 
@@ -97,7 +99,7 @@ contains
     ! Minimize  f_0(x) + a_0*z +                            !
     !                       sum(c_i*y_i + 0.5*d_i*(y_i)^2)!
     !   subject to  f_i(x) - a_i*z - y_i <= 0,  i = 1,...,m !
-    !         xmax_j <= x_j <= xmin_j,    j = 1,...,n       !
+    !         xmin_j <= x_j <= xmax_j,    j = 1,...,n       !
     !        z >= 0,   y_i >= 0,         i = 1,...,m        !
     !                                                       !
     !                                                       !
@@ -124,7 +126,7 @@ contains
     call profiler_end_region("MMA KKT computation")
   end subroutine mma_KKT_cpu
 
-  !> Implementation of the KKT residual computation for dual primal interior
+  !> Implementation of the KKT residual computation for primal-dual interior
   ! point method (pdip) subsolve of MMA algorithm.
   module subroutine mma_pdip_KKT_cpu(this, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
@@ -138,7 +140,7 @@ contains
     ! Minimize  f_0(x) + a_0*z +                            !
     !                       sum( c_i*y_i + 0.5*d_i*(y_i)^2 )!
     !   subject to  f_i(x) - a_i*z - y_i <= 0,  i = 1,...,m !
-    !         xmax_j <= x_j <= xmin_j,    j = 1,...,n       !
+    !         xmin_j <= x_j <= xmax_j,    j = 1,...,n       !
     !        z >= 0,   y_i >= 0,         i = 1,...,m        !
     !                                                       !
     !                                                       !
@@ -186,25 +188,35 @@ contains
          mpi_real_precision, mpi_sum, neko_comm, ierr)
 
     this%residunorm = sqrt(norm2(residual_small)**2 + re_sq_norm)
+
+    ! MAXVAL and MPI_MAX can drop a NaN, which would then read as convergence.
+    ! The 2-norm keeps it on every rank: its distributed part is reduced with
+    ! MPI_SUM, and the rest is replicated.
+    if (ieee_is_nan(this%residunorm)) this%residumax = this%residunorm
   end subroutine mma_pdip_KKT_cpu
 
   !> Implementation of the KKT residual computation for dual interior
   ! point method (dip) subsolve of MMA algorithm.
   module subroutine mma_dip_KKT_cpu(this, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
-    ! Compute the KKT condition right hand side for a given !
-    ! designx x and set the max and norm values of the      !
-    ! residue of KKT system to this%residumax and           !
-    ! this%residunorm.                                      !
+    ! Compute the KKT residual of the original problem for  !
+    ! the design x and set its max and 2-norm to            !
+    ! this%residumax and this%residunorm.                   !
     !                                                       !
-    ! The left hand sides of the KKT conditions are computed!
-    ! for the following nonlinear programming problem:      !
-    ! Minimize  f_0(x) + a_0*z +                            !
-    !                       sum( c_i*y_i + 0.5*d_i*(y_i)^2 )!
-    !   subject to  f_i(x) - a_i*z - y_i <= 0,  i = 1,...,m !
-    !         xmax_j <= x_j <= xmin_j,    j = 1,...,n       !
-    !        z >= 0,   y_i >= 0,         i = 1,...,m        !
-    !                                                       !
+    ! This follows MMA::KKTresidual in the Cpp code by      !
+    ! Niels (topopt_in_petsc). The multipliers lambda and   !
+    ! the artificial variables y and z are those of the     !
+    ! last subproblem. The residual consists of:            !
+    !   - stationarity w.r.t. x_j:                          !
+    !       df0dx_j + sum_i lambda_i*dfdx_ij - xsi_j + eta_j!
+    !     where the bound multipliers xsi_j, eta_j are      !
+    !     estimated for x_j within 1e-5 of xmin_j, xmax_j,  !
+    !   - complementarity of the bounds:                    !
+    !       xsi_j*(x_j - xmin_j) and eta_j*(xmax_j - x_j),  !
+    !   - complementarity of the constraints:               !
+    !       sum_i lambda_i*(a_i*z + y_i - f_i(x)).          !
+    ! The true bounds xmin, xmax are used, not the move     !
+    ! limited ones.                                         !
     !                                                       !
     ! Note that before calling this function, the function  !
     ! values (f0val, fval, dfdx, ...) should be updated     !
@@ -216,17 +228,61 @@ contains
     real(kind=rp), dimension(this%m), intent(in) :: fval
     real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
 
-    real(kind=rp), dimension(this%m) :: relambda, remu
-    real(kind=rp), dimension(2*this%m) :: residual
+    real(kind=rp) :: rex, resi, xsi, eta, relambda
+    real(kind=rp) :: residual_max, residual_sq_norm
+    integer :: i, j, ierr
 
+    residual_max = 0.0_rp
+    residual_sq_norm = 0.0_rp
 
-    relambda = fval - this%a%x * this%z - this%y%x + this%mu%x
-    ! Compute residual for mu (eta in the paper)
-    remu = this%lambda%x * this%mu%x
+    associate(xmin => this%xmin%x, xmax => this%xmax%x, &
+         lambda => this%lambda%x)
 
-    residual = abs([relambda, remu])
-    this%residumax = maxval(residual)
-    this%residunorm = norm2(residual)
+      do j = 1, this%n
+         ! Gradient of the Lagrangian w.r.t. x_j
+         rex = df0dx(j)
+         do i = 1, this%m
+            rex = rex + lambda(i) * dfdx(i, j)
+         end do
+
+         ! Estimate the bound multipliers where x_j is at a bound
+         xsi = 0.0_rp
+         if (x(j) .lt. xmin(j) + 1.0e-5_rp .and. rex .gt. 0.0_rp) xsi = rex
+         eta = 0.0_rp
+         if (x(j) .gt. xmax(j) - 1.0e-5_rp .and. rex .lt. 0.0_rp) eta = -rex
+         rex = rex + (-xsi + eta)
+
+         residual_sq_norm = residual_sq_norm + rex**2
+         residual_max = max(abs(rex), residual_max)
+         resi = xsi * (x(j) - xmin(j))
+         residual_sq_norm = residual_sq_norm + resi**2
+         residual_max = max(abs(resi), residual_max)
+         resi = eta * (xmax(j) - x(j))
+         residual_sq_norm = residual_sq_norm + resi**2
+         residual_max = max(abs(resi), residual_max)
+      end do
+
+    end associate
+
+    call MPI_Allreduce(MPI_IN_PLACE, residual_sq_norm, 1, &
+         mpi_real_precision, mpi_sum, neko_comm, ierr)
+    call MPI_Allreduce(MPI_IN_PLACE, residual_max, 1, &
+         mpi_real_precision, MPI_MAX, neko_comm, ierr)
+
+    ! Complementarity of the constraints, a global quantity
+    relambda = 0.0_rp
+    do i = 1, this%m
+       relambda = relambda + this%lambda%x(i) * &
+            (this%a%x(i) * this%z + this%y%x(i) - fval(i))
+    end do
+
+    this%residumax = max(abs(relambda), residual_max)
+    this%residunorm = sqrt(residual_sq_norm + relambda**2)
+
+    ! MAX and MPI_MAX can drop a NaN, which would then read as convergence.
+    ! The 2-norm keeps it on every rank: its distributed part is reduced with
+    ! MPI_SUM, and the rest is replicated.
+    if (ieee_is_nan(this%residunorm)) this%residumax = this%residunorm
 
   end subroutine mma_dip_KKT_cpu
 
@@ -308,8 +364,8 @@ contains
          xmin => xmin_eff, xmax => xmax_eff, &
          low => this%low%x, upp => this%upp%x, x => x)
 
-      alpha = max(xmin, low + 0.1_rp*(x - low), x - 0.5_rp*x_diff)
-      beta = min(xmax, upp - 0.1_rp*(upp - x), x + 0.5_rp*x_diff)
+      alpha = max(xmin, low + 0.1_rp*(x - low))
+      beta = min(xmax, upp - 0.1_rp*(upp - x))
     end associate
 
     ! ------------------------------------------------------------------------ !
@@ -320,33 +376,51 @@ contains
          pij => this%pij%x, qij => this%qij%x, &
          low => this%low%x, upp => this%upp%x)
 
-      p0j = ( &
-           1.001_rp * max(df0dx, 0.0_rp) &
-           + 0.001_rp * max(-df0dx, 0.0_rp) &
-           + 0.00001_rp / max(x_diff, 0.00001_rp) &
-           ) * (upp - x)**2
-
-      q0j = ( &
-           0.001_rp * max(df0dx, 0.0_rp) &
-           + 1.001_rp * max(-df0dx, 0.0_rp) &
-           + 0.00001_rp / max(x_diff, 0.00001_rp)&
-           ) * (x - low)**2
-
-      do j = 1, this%n
-         do i = 1, this%m
-            pij(i, j) = ( &
-                 1.001_rp * max(dfdx(i, j), 0.0_rp) &
-                 + 0.001_rp * max(-dfdx(i, j), 0.0_rp) &
-                 + 0.00001_rp / max(x_diff(j), 0.00001_rp) &
-                 ) * (upp(j) - x(j))**2
-
-            qij(i, j) = ( &
-                 0.001_rp * max(dfdx(i, j), 0.0_rp) &
-                 + 1.001_rp * max(-dfdx(i, j), 0.0_rp) &
-                 + 0.00001_rp / max(x_diff(j), 0.00001_rp) &
-                 ) * (x(j) - low(j))**2
+      if (this%subsolver .eq. "dip") then
+         ! Following MMA::GenSub in the Cpp code by Niels (topopt_in_petsc,
+         ! constraintModification = false): only the objective is
+         ! regularised, by 0.5e-6/(upp - low).
+         p0j = (upp - x)**2 * (max(df0dx, 0.0_rp) + 0.001_rp*abs(df0dx) &
+              + 0.5_rp*1.0e-6_rp/(upp - low))
+         q0j = (x - low)**2 * (max(-df0dx, 0.0_rp) + 0.001_rp*abs(df0dx) &
+              + 0.5_rp*1.0e-6_rp/(upp - low))
+         do j = 1, this%n
+            do i = 1, this%m
+               pij(i, j) = (upp(j) - x(j))**2 * max(dfdx(i, j), 0.0_rp)
+               qij(i, j) = (x(j) - low(j))**2 * max(-dfdx(i, j), 0.0_rp)
+            end do
          end do
-      end do
+      else
+         ! Following mmasub by Svanberg: the objective and all constraints
+         ! are regularised by 1e-5/max(x_diff, 1e-5).
+         p0j = ( &
+              1.001_rp * max(df0dx, 0.0_rp) &
+              + 0.001_rp * max(-df0dx, 0.0_rp) &
+              + 0.00001_rp / max(x_diff, 0.00001_rp) &
+              ) * (upp - x)**2
+
+         q0j = ( &
+              0.001_rp * max(df0dx, 0.0_rp) &
+              + 1.001_rp * max(-df0dx, 0.0_rp) &
+              + 0.00001_rp / max(x_diff, 0.00001_rp)&
+              ) * (x - low)**2
+
+         do j = 1, this%n
+            do i = 1, this%m
+               pij(i, j) = ( &
+                    1.001_rp * max(dfdx(i, j), 0.0_rp) &
+                    + 0.001_rp * max(-dfdx(i, j), 0.0_rp) &
+                    + 0.00001_rp / max(x_diff(j), 0.00001_rp) &
+                    ) * (upp(j) - x(j))**2
+
+               qij(i, j) = ( &
+                    0.001_rp * max(dfdx(i, j), 0.0_rp) &
+                    + 1.001_rp * max(-dfdx(i, j), 0.0_rp) &
+                    + 0.00001_rp / max(x_diff(j), 0.00001_rp) &
+                    ) * (x(j) - low(j))**2
+            end do
+         end do
+      end if
 
     end associate
 
@@ -373,11 +447,11 @@ contains
     end associate
   end subroutine mma_gensub_cpu
 
-  !> solve the subproblem defined by this%pij, this%qij, etc using Dual-primal
+  !> solve the subproblem defined by this%pij, this%qij, etc using primal-dual
   !! interior point method.
   subroutine mma_subsolve_pdip_cpu(this, designx)
     ! ------------------------------------------------------- !
-    ! Dual-primal interior point method using Newton's step   !
+    ! Primal-dual interior point method using Newton's step   !
     ! to solve MMA sub problem.                               !
     ! A Backtracking Line Search approach is used to compute  !
     ! the step size; starting with the full Newton's step     !
@@ -413,7 +487,7 @@ contains
     real(kind=rp), dimension(this%m+1, this%m+1) :: AA
     real(kind=rp), dimension(this%m * this%m) :: AA_buffer
 
-    ! using DGESV in lapack to solve
+    ! using gesv in lapack to solve
     ! the linear system which needs the following parameters
     integer :: info
     integer, dimension(this%m+1) :: ipiv
@@ -445,7 +519,7 @@ contains
          mpi_real_precision, MPI_MIN, neko_comm, ierr)
 
     ! ------------------------------------------------------------------------ !
-    ! The main loop of the dual-primal interior point method.
+    ! The main loop of the primal-dual interior point method.
 
     do while (epsi .gt. minimal_epsilon)
 
@@ -626,10 +700,10 @@ contains
           AA(this%m+1, 1:this%m) = this%a%x
           AA(this%m+1, this%m+1) = - zeta/z
 
-          call DGESV(this%m + 1, 1, AA, this%m + 1, ipiv, bb, this%m + 1, info)
+          call gesv(this%m + 1, 1, AA, this%m + 1, ipiv, bb, this%m + 1, info)
 
           if (info .ne. 0) then
-             call neko_error("DGESV failed to solve the linear system in " // &
+             call neko_error("gesv failed to solve the linear system in " // &
                   "mma_subsolve_pdip.")
           end if
 
@@ -771,6 +845,10 @@ contains
 
   !> solve the subproblem defined by this%pij, this%qij, etc using a pure Dual
   !! interior point method.
+  !! @note With mma.bisection, the Newton iteration on the multiplier of
+  !! a single constraint is safeguarded by a bracket and bisection. An
+  !! epsilon level that ends at max_iter is reported in the log, see
+  !! @ref MMA_dip_safeguard.
   subroutine mma_subsolve_dip_cpu(this, designx)
     ! ------------------------------------------------------------------------ !
     ! -------------------------------Dual Solver------------------------------ !
@@ -780,14 +858,14 @@ contains
     ! Definition of the Lagrangian function:                                   !
     ! (Note that the equation is slightly different with d(i)=1 and a quadratic!
     ! term for z. This is done to ensure that we have quadratic terms for both !
-    ! y and z.)                                                                !
+    ! y and z. The weight 0.05 of z^2 follows the Cpp code by Niels.)          !
     !                                                                          !
     !     L(x, y, z, λ) =                                                      !
     !       sum_{j=1}^{n} [ (p_{0j} + sum_{i=1}^{m} λ_i * p_{ij}) / (u_j - x_j)!
     !                   + (q_{0j} + sum_{i=1}^{m} λ_i * q_{ij}) / (x_j - l_j) ]!
     !       - sum_{i=1}^{m} λ_i * b_i                                          !
     !       + sum_{i=1}^{m} [ (c_i - λ_i) * y_i + 0.5 * y_i^2 ]                !
-    !       + (a_0 - sum_{i=1}^{m} λ_i * a_i) * z + 0.5 * z^2                  !
+    !       + (a_0 - sum_{i=1}^{m} λ_i * a_i) * z + 0.05 * z^2                 !
     !                                                                          !
     ! Breakdown of terms:                                                      !
     !   - Terms related to x:  L_x (the first three lines of L(x, y, z, λ))    !
@@ -829,7 +907,7 @@ contains
     real(kind=rp) :: Hesstrace
 
 
-    ! using DGESV in lapack to solve
+    ! using gesv in lapack to solve
     ! the linear system which needs the following parameters
     integer :: info
     integer, dimension(this%m+1) :: ipiv
@@ -837,12 +915,25 @@ contains
     ! Parameters for global communication
     real(kind=rp) :: minimal_epsilon
 
+    ! Bracket of the dual root (m = 1 only), see MMA_dip_safeguard
+    real(kind=rp) :: lambda_lo, lambda_hi, lambda_trial
+    logical :: has_upper, bisect_now
+
+    ! Epsilon levels that end at max_iter unconverged
+    integer :: n_unconverged
+    real(kind=rp) :: last_residual, last_lambda
+    character(len=LOG_SIZE) :: log_buf
+
     ! ------------------------------------------------------------------------ !
     ! initial value for the parameters in the subsolve based on
     ! page 15 of "https://people.kth.se/~krille/mmagcmma.pdf"
 
     epsi = 1.0_rp !100
-    ! x = 0.5_rp * (this%alpha%x + this%beta%x)
+    n_unconverged = 0
+    last_residual = 0.0_rp
+    last_lambda = 0.0_rp
+    ! The design is kept if no iteration is performed, as in the Cpp code
+    x = designx
     y = 1.0_rp
     z = 0.0_rp
     lambda = max(1.0_rp, 0.5_rp * this%c%x)
@@ -853,19 +944,23 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Computing the minimal epsilon and choose the most conservative one
 
-    minimal_epsilon = max(0.9_rp * this%epsimin, 1.0e-12_rp)
+    minimal_epsilon = this%epsimin
     call MPI_Allreduce(MPI_IN_PLACE, minimal_epsilon, 1, &
          mpi_real_precision, MPI_MIN, neko_comm, ierr)
 
+    ! As in the Cpp code by Niels, the residual starts at 1 and is carried
+    ! over from one epsilon level to the next.
+    residual_max = 1.0_rp
+
     ! ------------------------------------------------------------------------ !
-    ! The main loop of the dual-primal interior point method.
+    ! The main loop of the dual interior point method.
 
     do while (epsi .gt. minimal_epsilon)
 
        ! --------------------------------------------------------------------- !
-       ! Calculating residuals based on
-       ! "https://people.kth.se/~krille/mmagcmma.pdf" for the variables
-       ! x, y, z, lambda residuals based on eq(5.9a)-(5.9d), respectively.
+       ! Compute x(λ), y(λ), z(λ) for the current λ. The residual is carried
+       ! over from the previous epsilon level (initially 1), as in
+       ! MMA::SolveDIP in the Cpp code by Niels.
 
        associate(p0j => this%p0j%x, q0j => this%q0j%x, &
             pij => this%pij%x, qij => this%qij%x, &
@@ -875,7 +970,7 @@ contains
             a0 => this%a0, a => this%a%x, &
             bi => this%bi%x)
          ! minimize(L_x, L_y, L_z) and compute x(λ), y(λ), z(λ) for
-         ! the initial value of λ
+         ! the current value of λ
 
          ! Comput the value of y that minimizes L_y for the current λ
          ! minimize (sum_{i=1}^{m} [ (c_i - λ_i) * y_i + 0.5 * y_i^2 ])
@@ -883,12 +978,12 @@ contains
          y = max(0.0_rp, lambda - c)
 
          ! Comput the value of z that minimizes L_z for the current λ
-         ! minimize ((a_0 - sum_{i=1}^{m} λ_i * a_i) * z + 0.5 * z^2)
+         ! minimize ((a_0 - sum_{i=1}^{m} λ_i * a_i) * z + 0.05 * z^2)
          ! ensure z>=0
-         z = max(0.0_rp,dot_product(lambda, a) - a0)
+         z = max(0.0_rp, 10.0_rp * (dot_product(lambda, a) - a0))
 
          ! Comput the value of x that minimizes L_x for the current λ
-         ! minimize( sum_{j=1}^{n} [ (p_{0j} + sum_{i=1}^{m} ����_i *
+         ! minimize( sum_{j=1}^{n} [ (p_{0j} + sum_{i=1}^{m} λ_i *
          ! p_{ij}) / (u_j - x_j) + (q_{0j} + sum_{i=1}^{m} λ_i * q_{ij}) /
          ! (x_j - l_j) ] - sum_{i=1}^{m} λ_i * b_i)
          pjlambda = (p0j + matmul(transpose(pij), lambda))
@@ -900,28 +995,18 @@ contains
          x = merge(alpha, x, x .lt. alpha)
          x = merge(beta, x, x .gt. beta)
 
-         ! Compute the residual for the lambda and mu using eq(9) and eq(15)
-         relambda = matmul(pij, 1.0_rp / (upp - x)) + &
-              matmul(qij, 1.0_rp / (x - low))
-
-         ! Global comminucation for relambda values
-         call MPI_Allreduce(MPI_IN_PLACE, relambda, this%m, &
-              mpi_real_precision, mpi_sum, neko_comm, ierr)
-         relambda = relambda - bi - y - a * z + mu
-
-         ! Compute residual for mu (eta in the paper)
-         remu = mu * lambda - epsi
-
-         residual_max = maxval(abs([relambda, remu]))
-         call MPI_Allreduce(MPI_IN_PLACE, residual_max, 1, &
-              mpi_real_precision, MPI_MAX, neko_comm, ierr)
+         ! Reset the bracket on every epsilon level
+         lambda_lo = 0.0_rp
+         lambda_hi = huge(1.0_rp)
+         has_upper = .false.
 
          ! ------------------------------------------------------------------- !
-         ! Internal loop
+         ! Internal loop, the residual of the previous epsilon level is used
+         ! for the first check, following the Cpp code by Niels.
          do iter = 1, this%max_iter
 
             !Check the condition
-            if (residual_max .lt. epsi) exit
+            if (.not. (residual_max .gt. 0.9_rp * epsi)) exit
 
             ! Compute dL(x, y, z, λ)/dλ for the updated x(λ), y(λ), z(λ)
 
@@ -935,6 +1020,16 @@ contains
 
             ! Update gradlambda as the right hand side for Newton's method(eq10)
             gradlambda = - gradlambda - epsi / lambda
+
+            ! Tighten the bracket of the root (m = 1), gradlambda = -G(λ)
+            if (this%bisection) then
+               if (gradlambda(1) .lt. 0.0_rp) then
+                  lambda_lo = max(lambda_lo, lambda(1))
+               else
+                  lambda_hi = min(lambda_hi, lambda(1))
+                  has_upper = .true.
+               end if
+            end if
 
             ! Computing the Hessian as in equation (13) in
             !! https://doi.org/10.1007/s00158-012-0869-2
@@ -959,7 +1054,8 @@ contains
             do i = 1, this%m
                do j = 1, this%m
                   ! Compute the (i, j) element of AA
-                  do k = 1, this%n !this n is global
+                  ! this n is local, the sum over the ranks follows below
+                  do k = 1, this%n
                      Hess(i, j) = Hess(i, j) &
                           + hijx(i, k) * (Ljjxinv(k)) * hijx(j, k)
                   end do
@@ -971,11 +1067,12 @@ contains
 
             !---------------contributions of z terms to Hess-------------------!
             ! Only for inactive constraint, we consider contributions to Hess
-            ! based on the cpp code by Niels.
+            ! based on the cpp code by Niels. The factor 10 is the inverse of
+            ! the weight 2 * 0.05 of z^2 in L_z.
             if (dot_product(lambda, a) .gt. 0.0_rp) then
                do i = 1, this%m
                   do j = 1, this%m
-                     Hess(i, j) = Hess(i, j) - a(i) * a(j)
+                     Hess(i, j) = Hess(i, j) - 10.0_rp * a(i) * a(j)
                   end do
                end do
             end if
@@ -998,14 +1095,14 @@ contains
             end do
             do i=1, this%m
                Hess(i,i) = Hess(i, i) - &
-                    max(-1.0e-4_rp*Hesstrace/this%m, 1.0e-7_rp)
+                    max(-1.0e-4_rp*Hesstrace/real(this%m, kind=rp), 1.0e-7_rp)
             end do
 
-            call DGESV(this%m , 1, Hess, this%m , ipiv, &
+            call gesv(this%m , 1, Hess, this%m , ipiv, &
                  gradlambda, this%m, info)
 
             if (info .ne. 0) then
-               call neko_error("DGESV failed to solve the linear system in " // &
+               call neko_error("gesv failed to solve the linear system in " // &
                     "mma_subsolve_dip.")
             end if
             dlambda = gradlambda
@@ -1025,8 +1122,42 @@ contains
 
             steg = 1.0_rp / steg
 
-            lambda = lambda + steg*dlambda
-            mu = mu + steg*dmu
+            ! Safeguarded step in λ (m = 1), see MMA_dip_safeguard
+            bisect_now = .false.
+            if (this%bisection) then
+               lambda_trial = lambda(1) + steg * dlambda(1)
+               if (2 * iter .gt. this%max_iter) then
+                  ! Past half of max_iter: bisect the bracket
+                  bisect_now = .true.
+                  if (.not. has_upper) then
+                     lambda_trial = 2.0_rp * lambda_lo
+                  else if (lambda_lo .gt. 0.0_rp) then
+                     lambda_trial = sqrt(lambda_lo) * sqrt(lambda_hi)
+                  else
+                     lambda_trial = 0.5_rp * lambda_hi
+                  end if
+               else if (has_upper .and. lambda_lo .lt. lambda_hi .and. &
+                    (lambda_trial .lt. lambda(1) .or. &
+                    lambda_trial .gt. lambda(1))) then
+                  ! Exact test on purpose (.lt./.gt. avoids -Wcompare-reals)
+                  if (.not. (lambda_trial .gt. lambda_lo .and. &
+                       lambda_trial .lt. lambda_hi)) then
+                     lambda_trial = 0.5_rp * (lambda_lo + lambda_hi)
+                     steg = (lambda_trial - lambda(1)) / dlambda(1)
+                     ! Guard: keep μ positive
+                     if (mu(1) + steg * dmu(1) .le. 0.0_rp) dmu = 0.0_rp
+                  end if
+               end if
+            end if
+
+            if (bisect_now) then
+               ! Bisection: μ on the central path
+               lambda(1) = lambda_trial
+               mu(1) = epsi / lambda_trial
+            else
+               lambda = lambda + steg*dlambda
+               mu = mu + steg*dmu
+            end if
 
             ! minimize(L_x, L_y, L_z) and compute x(λ), y(λ), z(λ) for
             ! the updated values of λ
@@ -1038,9 +1169,9 @@ contains
 
 
             ! Comput the value of z that minimizes L_z for the current λ
-            ! minimize ((a_0 - sum_{i=1}^{m} λ_i * a_i) * z + 0.5 * z^2)
+            ! minimize ((a_0 - sum_{i=1}^{m} λ_i * a_i) * z + 0.05 * z^2)
             ! ensure z>=0
-            z = max(0.0_rp,dot_product(lambda, a) - a0)
+            z = max(0.0_rp, 10.0_rp * (dot_product(lambda, a) - a0))
 
             ! Comput the value of x that minimizes L_x for the current λ
             ! minimize( sum_{j=1}^{n} [ (p_{0j} + sum_{i=1}^{m} λ_i *
@@ -1072,8 +1203,23 @@ contains
          end do
        end associate
 
+       ! Count the level if unconverged (a NaN residual included)
+       if (.not. (residual_max .le. 0.9_rp * epsi)) then
+          n_unconverged = n_unconverged + 1
+          last_residual = residual_max
+          last_lambda = maxval(lambda)
+       end if
+
        epsi = 0.1_rp * epsi
     end do
+
+    if (n_unconverged .gt. 0) then
+       ! Warn once per subsolve (log buffer: 79 characters)
+       write(log_buf, '(A,I0,A,ES10.2E3,A,ES12.4E3)') 'MMA dip: ', &
+            n_unconverged, ' eps levels at max_iter, res ', last_residual, &
+            ', max lambda ', last_lambda
+       call neko_log%warning(trim(log_buf))
+    end if
 
     ! Save the new designx
     this%xold2%x = this%xold1%x

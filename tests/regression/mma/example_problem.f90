@@ -33,8 +33,11 @@
 module example_problem_1d_beam
   use num_types, only: rp
 
-  use objective, only: objective_t
-  use constraint, only: constraint_t
+  use objective, only: objective_t, objective_allocate, register_objective
+  use constraint, only: constraint_t, constraint_allocate, &
+       register_constraint
+  use json_module, only: json_file
+  use json_utils, only: json_get, json_get_or_default
 
   use design, only: design_t
   use math, only: glsum
@@ -54,6 +57,8 @@ module example_problem_1d_beam
   implicit none
   private
 
+  public :: example_problem_1d_beam_register_types
+
   ! ========================================================================== !
   ! Global beam parameters
   real(rp), public :: L_total = 2.0_rp ! total length (m)
@@ -68,6 +73,8 @@ module example_problem_1d_beam
   ! Objective: tip deflection
   type, public, extends(constraint_t) :: deflection_con
    contains
+     !> Constructor from the JSON entry of the case file
+     procedure, public, pass(this) :: init_json => deflection_con_init_json
      procedure, public, pass(this) :: deflection_con_init
      procedure, public, pass(this) :: free => deflection_con_free
      procedure, public, pass(this) :: update_value => &
@@ -79,6 +86,8 @@ module example_problem_1d_beam
   ! Objective: beam weight
   type, public, extends(objective_t) :: beamweight_obj
    contains
+     !> Constructor from the JSON entry of the case file
+     procedure, public, pass(this) :: init_json => beamweight_obj_init_json
      procedure, public, pass(this) :: beamweight_obj_init
      procedure, public, pass(this) :: free => beamweight_free
      procedure, public, pass(this) :: update_value => beamweight_update_value
@@ -94,6 +103,8 @@ module example_problem_1d_beam
      logical :: is_local ! If this element is on current MPI-rank
      integer :: local_index ! Local index if is_local
    contains
+     !> Constructor from the JSON entry of the case file
+     procedure, public, pass(this) :: init_json => stress_con_init_json
      procedure, public, pass(this) :: init_stress_con
      procedure, public, pass(this) :: free => stress_con_free
      procedure, public, pass(this) :: update_value => stress_con_update_value
@@ -104,7 +115,61 @@ module example_problem_1d_beam
 contains
 
   ! ========================================================================== !
+  ! Registration of the types with the objective and constraint factories
+
+  !> Register the beam objective and constraints, so that the case file can
+  !! list them under `optimization.objectives` and
+  !! `optimization.constraints`. Call it before the problem is initialised.
+  subroutine example_problem_1d_beam_register_types()
+    procedure(objective_allocate), pointer :: beamweight
+    procedure(constraint_allocate), pointer :: deflection, stress
+
+    beamweight => beamweight_obj_allocate
+    deflection => deflection_con_allocate
+    stress => stress_con_allocate
+
+    call register_objective("beam_weight", beamweight)
+    call register_constraint("tip_deflection", deflection)
+    call register_constraint("beam_stress", stress)
+  end subroutine example_problem_1d_beam_register_types
+
+  !> Allocate an objective as a `beamweight_obj`.
+  !! @param object The objective to allocate.
+  subroutine beamweight_obj_allocate(object)
+    class(objective_t), allocatable, intent(inout) :: object
+    allocate(beamweight_obj::object)
+  end subroutine beamweight_obj_allocate
+
+  !> Allocate a constraint as a `deflection_con`.
+  !! @param object The constraint to allocate.
+  subroutine deflection_con_allocate(object)
+    class(constraint_t), allocatable, intent(inout) :: object
+    allocate(deflection_con::object)
+  end subroutine deflection_con_allocate
+
+  !> Allocate a constraint as a `stress_con`.
+  !! @param object The constraint to allocate.
+  subroutine stress_con_allocate(object)
+    class(constraint_t), allocatable, intent(inout) :: object
+    allocate(stress_con::object)
+  end subroutine stress_con_allocate
+
+  ! ========================================================================== !
   ! Methods for the Objective Function (tip deflection for the beam)
+
+  !> Constructor from the JSON entry of the case file. The entry holds no
+  !! parameters besides its type.
+  !! @param this The constraint.
+  !! @param json The JSON entry of the constraint.
+  !! @param design The design.
+  subroutine deflection_con_init_json(this, json, design)
+    class(deflection_con), intent(inout) :: this
+    type(json_file), intent(inout) :: json
+    class(design_t), intent(in) :: design
+
+    call this%deflection_con_init(design)
+  end subroutine deflection_con_init_json
+
   subroutine deflection_con_init (this, design)
     class(deflection_con), intent(inout) :: this
     class(design_t), intent(in) :: design
@@ -248,6 +313,20 @@ contains
   ! ========================================================================== !
   ! Methods for the Beam Weight Objective
 
+  !> Constructor from the JSON entry of the case file.
+  !! @param this The objective.
+  !! @param json The JSON entry of the objective, with an optional `weight`.
+  !! @param design The design.
+  subroutine beamweight_obj_init_json(this, json, design)
+    class(beamweight_obj), intent(inout) :: this
+    type(json_file), intent(inout) :: json
+    class(design_t), intent(in) :: design
+    real(kind=rp) :: weight
+
+    call json_get_or_default(json, "weight", weight, 1.0_rp)
+    call this%beamweight_obj_init(weight, design)
+  end subroutine beamweight_obj_init_json
+
   subroutine beamweight_obj_init(this, weight, design)
     class(beamweight_obj), intent(inout) :: this
     class(design_t), intent(in) :: design
@@ -308,6 +387,26 @@ contains
 
   ! ========================================================================== !
   ! Methods for the Constraint Function
+
+  !> Constructor from the JSON entry of the case file.
+  !! @param this The constraint.
+  !! @param json The JSON entry of the constraint, with its `name`, the
+  !! `global_index` of the constrained element and the stress limit
+  !! `sigma_max`.
+  !! @param design The design.
+  subroutine stress_con_init_json(this, json, design)
+    class(stress_con), intent(inout) :: this
+    type(json_file), intent(inout) :: json
+    class(design_t), intent(in) :: design
+    character(len=:), allocatable :: name
+    integer :: global_index
+    real(kind=rp) :: sigma_max
+
+    call json_get(json, "name", name)
+    call json_get(json, "global_index", global_index)
+    call json_get(json, "sigma_max", sigma_max)
+    call this%init_stress_con(name, design, global_index, sigma_max)
+  end subroutine stress_con_init_json
   subroutine init_stress_con(this, name, design, global_index, sigma_max_value)
     class(stress_con), intent(inout) :: this
     character(len=*), intent(in) :: name
@@ -371,9 +470,8 @@ contains
     x_e = Le * real(this%global_element_index - 1, rp)
 
     ! Section properties
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(h%x, h%x_d, n, DEVICE_TO_HOST, sync = .false.)
-    end if
+    call h%copy_from(DEVICE_TO_HOST, sync = .true.)
+
     I_e = b * h%x(this%local_index)**3 / 12.0_rp
     c_e = h%x(this%local_index) / 2.0_rp
 
@@ -427,9 +525,7 @@ contains
     x_e = Le * real(this%global_element_index - 1, rp)
 
     ! Section properties
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(h%x, h%x_d, n, DEVICE_TO_HOST, sync = .false.)
-    end if
+    call h%copy_from(DEVICE_TO_HOST, sync = .true.)
     I_e = b * h%x(this%local_index)**3 / 12.0_rp
     c_e = h%x(this%local_index) / 2.0_rp
 

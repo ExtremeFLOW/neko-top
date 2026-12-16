@@ -61,6 +61,7 @@
             "name": "Scalar",
             "enabled": true,
             "Pe": 1000.0,
+            "strict_convergence": true,
             "solver": {
                 "type": "cg",
                 "preconditioner": {
@@ -155,7 +156,8 @@
         ]
     },
     "unsteady": false,
-    "checkpoints": {
+    "state_recovery": {
+        "type": "checkpoint",
         "enabled": false,
         "format": "hdf5",
         "n_memory": 300
