@@ -56,7 +56,10 @@ procedures:
   `load_checkpoint_components(filename)` — save/restore whatever internal
   state the optimizer needs to resume correctly (e.g. history vectors). The
   base `optimizer_t` state and the design are handled separately, by
-  `optimizer_t` and `design_t` themselves.
+  `optimizer_t` and `design_t` themselves. `filename` is a temporary file,
+  new for every save and already holding the base state: write into it
+  only, and derive no other file names from it. Once every writer is done,
+  the whole file replaces any existing checkpoint of the final name.
 
 `init_from_json` should call, in this order: `this%free()` (which resets the
 base settings read by `read_base_settings` — notably `stop_design_change` and
@@ -73,11 +76,11 @@ loses settings, because `free`/`init_base` reset or overwrite fields that
 `optimizer_t%run` (`optimizer_run` in `optimizer.f90`) implements the loop
 shared by every optimizer:
 
-1. **Restart.** If an explicit `restart_file` was given, or a runtime
-   checkpoint (`optimizer_rt_checkpoint.<ext>`) exists at the default
-   checkpoint location, `load_checkpoint` restores the base state, calls
-   `load_checkpoint_components`, and restores the design — setting
-   `this%current_iteration` to the checkpointed iteration.
+1. **Restart.** If an explicit `restart_file` was given, or `init_base`
+   found a checkpoint `<path>/<base>_<iter>.<ext>` (it takes the highest
+   `iter` up to `max_iterations`), `load_checkpoint` restores the base
+   state, calls `load_checkpoint_components`, and restores the design —
+   setting `this%current_iteration` to the checkpointed iteration.
 2. **Continuation restore.** If restarting (`current_iteration > 0`), the
    design's and simulation's output counters are set to
    `current_iteration`, so that the output continues with the next sample,
@@ -101,12 +104,19 @@ shared by every optimizer:
    `simulation%set_design_iteration` for the new iteration; call
    `this%step(current_iteration, problem, design, simulation)`; log with
    `this%write` and `design%write`; save a checkpoint if
-   `checkpoint.interval` divides the iteration count.
+   `checkpoint.interval` divides the iteration count. `save_checkpoint`
+   writes the base state, `save_checkpoint_components` and the design to a
+   partial file (`checkpoint_partial_filename`: `.partial` before the
+   suffix), and rank 0 renames it to the final name only after every writer
+   has closed it. The new file replaces an existing checkpoint as a whole,
+   by design: updating the groups of the old file in place could leave a
+   file whose parts come from different saves.
 6. **Stop checks**, evaluated in this order after each `step`: `step`
    reported convergence (stop reason 0); `current_iteration >=
    max_iterations` (reason 1); `max_design_change < stop_design_change`
-   (reason 2); out of `max_runtime` (reason 3, which also saves a runtime
-   checkpoint before exiting).
+   (reason 2); out of `max_runtime` (reason 3, which also saves the
+   checkpoint of the current iteration before exiting, under the same name
+   as an interval checkpoint, unless step 5 has just saved it).
 7. **Finish.** `this%validate(problem, design)` runs once the loop exits, then
    the stop reason is logged.
 
