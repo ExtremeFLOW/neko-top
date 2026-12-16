@@ -6,6 +6,8 @@ module test_state_recover_time_grid
   use json_utils_ext, only: json_read_file
   use simulation_m, only: simulation_t
   use state_recover_checkpoint, only: state_recover_checkpoint_t
+  use state_recover, only: time_after_steps
+  use utils, only: throw_error, default_throw_error
   use simulation, only: simulation_init, simulation_step, simulation_finalize
   use time_step_controller, only: time_step_controller_t
   use time_state, only: time_state_t
@@ -19,11 +21,26 @@ module test_state_recover_time_grid
        finalize_case_objects, cleanup_runtime_state, &
        allocate_snapshot_fields, free_snapshot_fields, rmse
   implicit none
+  private
+  ! The test wrapper pFUnit generates takes this from the module.
+  public :: MpiTestParameter
+  public :: time_grid_case
+  public :: time_grid_api
+  public :: counted_time
 
   !> Steps of the live run.
   integer, parameter :: n_steps = 5
   !> The time step Neko's time state starts a variable time step from.
   real(kind=dp), parameter :: placeholder_dt = 1.0_dp
+  !> The start time of the synthetic run whose times are counted.
+  real(kind=dp), parameter :: counted_t0 = 0.25_dp
+  !> The fixed time step of that run.
+  real(kind=dp), parameter :: counted_dt = 0.1_dp
+  !> How far each step of that run moves its summed time off the count.
+  real(kind=dp), parameter :: drift = 1.0e-3_dp
+
+  !> Number of errors raised while neko_error is redirected.
+  integer :: n_errors = 0
 
   @TestCase
   type, extends(MPITestCase) :: time_grid_case
@@ -49,8 +66,22 @@ contains
   subroutine tearDown(this)
     class(time_grid_case), intent(inout) :: this
 
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
     call cleanup_runtime_state()
   end subroutine tearDown
+
+  !> Count an error in place of stopping.
+  !! @param filename The file that raised the error.
+  !! @param line_number The line that raised the error.
+  !! @param message The error message, if any.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+  end subroutine count_error
 
   !> The recorded grid rebuilds the time state of every step of a live run
   !! with a variable time step, a reset clears it but keeps its capacity and
@@ -221,6 +252,149 @@ contains
          'the time scheme than recorded at step ', coeffs_fail
     @assertTrue(coeffs_fail .lt. 0, trim(msg))
   end subroutine time_grid_api
+
+  !> With `count_time` the time a state is sampled at is counted in steps
+  !! from that of state 0, while the summed time is that of the time state
+  !! of the run. A synthetic run at a fixed time step, whose time state
+  !! drifts off the count, tells the two apart: `get_time` and the time of
+  !! `get_time_state` are counted, its `tlag` too back to state 0 and the
+  !! history before the first step beyond that, and `get_summed_time` is
+  !! summed. Counting takes a fixed time step, so a step one bit off the
+  !! first is an error, and a reset stops the counting.
+  @test(npes=[2])
+  subroutine counted_time(this)
+    class(time_grid_case), intent(inout) :: this
+
+    type(json_file) :: parameters
+    type(simulation_t), target :: sim
+    type(state_recover_checkpoint_t) :: chkp
+    class(design_t), allocatable :: des
+    type(problem_t) :: prob
+    type(time_state_t) :: synthetic, rebuilt
+    integer :: i, j, time_fail, summed_fail, state_fail
+    integer :: fixed_errors, off_errors
+    logical :: drifts, reset_ok
+    character(len=512) :: msg
+
+    parameters = json_read_file('checkpoint.case')
+    call initialize_case_from_parameters(parameters, sim, des, prob)
+    call chkp%init_from_components(sim%neko_case, 'linear', &
+         n_saves_memory = 10, &
+         path = 'counted_time_checkpoints/', &
+         filename = 'checkpoint', &
+         fmt = 'chkp', &
+         keep_checkpoints = .false.)
+
+    n_errors = 0
+    throw_error => count_error
+
+    call chkp%reset()
+    call chkp%set_count_time(.true.)
+    do i = 0, n_steps
+       call drifting_time_state(i, synthetic)
+       call chkp%set_n_timesteps(i)
+       call chkp%record_time(synthetic, sim%neko_case%fluid%ext_bdf)
+    end do
+    fixed_errors = n_errors
+
+    drifts = .true.
+    time_fail = -1
+    summed_fail = -1
+    state_fail = -1
+    do i = 0, n_steps
+       if (i .gt. 0) drifts = drifts .and. &
+            differs(drifting_time(i), time_after_steps(counted_t0, &
+            counted_dt, i))
+       if (differs(chkp%get_time(i), time_after_steps(counted_t0, &
+            counted_dt, i))) then
+          if (time_fail .lt. 0) time_fail = i
+       end if
+       if (differs(chkp%get_summed_time(i), drifting_time(i))) then
+          if (summed_fail .lt. 0) summed_fail = i
+       end if
+       call chkp%get_time_state(i, rebuilt)
+       if (differs(rebuilt%t, time_after_steps(counted_t0, counted_dt, &
+            i))) then
+          if (state_fail .lt. 0) state_fail = i
+       end if
+       do j = 1, size(rebuilt%tlag)
+          if (j .le. i) then
+             if (differs(rebuilt%tlag(j), time_after_steps(counted_t0, &
+                  counted_dt, i - j))) then
+                if (state_fail .lt. 0) state_fail = i
+             end if
+          else if (differs(rebuilt%tlag(j), drifting_time(i - j))) then
+             if (state_fail .lt. 0) state_fail = i
+          end if
+       end do
+    end do
+
+    ! A step one bit longer than the first
+    call drifting_time_state(n_steps + 1, synthetic)
+    synthetic%dt = nearest(counted_dt, 1.0_dp)
+    call chkp%set_n_timesteps(n_steps + 1)
+    call chkp%record_time(synthetic, sim%neko_case%fluid%ext_bdf)
+    off_errors = n_errors - fixed_errors
+
+    ! After a reset the times are those of the time state again
+    call chkp%reset()
+    do i = 0, 2
+       call drifting_time_state(i, synthetic)
+       call chkp%set_n_timesteps(i)
+       call chkp%record_time(synthetic, sim%neko_case%fluid%ext_bdf)
+    end do
+    reset_ok = .not. differs(chkp%get_time(2), drifting_time(2))
+
+    throw_error => default_throw_error
+    call finalize_case_objects(sim, des, prob, chkp)
+
+    @assertTrue(drifts, 'The summed times do not drift off the count')
+    write(msg, '(A,I0)') 'get_time is not the counted time at state ', &
+         time_fail
+    @assertTrue(time_fail .lt. 0, trim(msg))
+    write(msg, '(A,I0)') 'get_summed_time is not the summed time at ' // &
+         'state ', summed_fail
+    @assertTrue(summed_fail .lt. 0, trim(msg))
+    write(msg, '(A,I0)') 'get_time_state does not hold the counted ' // &
+         'times at state ', state_fail
+    @assertTrue(state_fail .lt. 0, trim(msg))
+    write(msg, '(A,I0,A)') 'Counting at a fixed time step raised ', &
+         fixed_errors, ' errors'
+    @assertTrue(fixed_errors .eq. 0, trim(msg))
+    write(msg, '(A,I0,A)') 'A step off the fixed time step raised ', &
+         off_errors, ' errors instead of one'
+    @assertTrue(off_errors .eq. 1, trim(msg))
+    @assertTrue(reset_ok, 'A reset does not stop counting the times')
+  end subroutine counted_time
+
+  !> The time of state `i` of a run at a fixed time step whose time state
+  !! drifts off the time counted in steps.
+  !! @param i Index of the state, negative for the history before the run.
+  !! @return The time the time state of the run holds.
+  pure function drifting_time(i) result(t)
+    integer, intent(in) :: i
+    real(kind=dp) :: t
+
+    t = counted_t0 + real(i, dp) * (counted_dt + drift)
+  end function drifting_time
+
+  !> The time state after step `i` of the run of `drifting_time`, 0 for
+  !! the state before the first step.
+  !! @param i Index of the step.
+  !! @param time The time state to fill.
+  subroutine drifting_time_state(i, time)
+    integer, intent(in) :: i
+    type(time_state_t), intent(inout) :: time
+    integer :: k
+
+    time%tstep = i
+    time%dt = counted_dt
+    time%t = drifting_time(i)
+    do k = 1, size(time%tlag)
+       time%tlag(k) = drifting_time(i - k)
+       time%dtlag(k) = counted_dt
+    end do
+  end subroutine drifting_time_state
 
   !> A time state of step `i` of a run with a step growing with `i`.
   !! @details Its history holds the steps before it, which grow the same
