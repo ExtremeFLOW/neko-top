@@ -68,6 +68,13 @@ add_library(objectives_user_obj OBJECT EXCLUDE_FROM_ALL
 )
 target_link_libraries(objectives_user_obj PRIVATE Neko-TOP::neko-top)
 
+# The check of the time transpose in effect, shared by the two adjoint step
+# tests below, built once for the same reason.
+add_library(time_transpose_check_obj OBJECT EXCLUDE_FROM_ALL
+    ${CMAKE_CURRENT_SOURCE_DIR}/time_transpose_check.f90
+)
+target_link_libraries(time_transpose_check_obj PRIVATE Neko-TOP::neko-top)
+
 # ============================================================================ #
 # Build the time-window driver executable
 add_executable(time_window_tester_bin EXCLUDE_FROM_ALL ${OBJECTIVES_DRIVER})
@@ -100,7 +107,8 @@ add_dependencies(end_time_step_count objectives_test_prepare)
 add_pfunit_ctest(adjoint_sample_steps
     TEST_SOURCES adjoint_sample_steps.pf
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    LINK_LIBRARIES objectives_user_obj Neko-TOP::neko-top
+    LINK_LIBRARIES objectives_user_obj time_transpose_check_obj
+        Neko-TOP::neko-top
     MAX_PES 1
 )
 target_include_directories(adjoint_sample_steps PRIVATE ${LOCAL_MOD_DIR})
@@ -113,7 +121,8 @@ add_dependencies(adjoint_sample_steps objectives_test_prepare)
 add_pfunit_ctest(adjoint_step_time
     TEST_SOURCES adjoint_step_time.pf
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    LINK_LIBRARIES objectives_user_obj Neko-TOP::neko-top
+    LINK_LIBRARIES objectives_user_obj time_transpose_check_obj
+        Neko-TOP::neko-top
     MAX_PES 1
 )
 target_include_directories(adjoint_step_time PRIVATE ${LOCAL_MOD_DIR})

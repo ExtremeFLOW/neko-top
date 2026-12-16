@@ -174,8 +174,9 @@ steps is one step off in the first. The test checks each label against the
 adjoint steps taken, `n_timesteps` less the adjoint's own `tstep`: the label
 of a sensitivity sample must be that number, plus one in the exact transpose,
 which samples after its step, and the label of a forcing gate, which comes
-before the step in both, must be that number. Each run also asserts, in
-`check_time_transpose`, that the time transpose in effect, read from
+before the step in both, must be that number. Each run also asserts, with
+`check_time_transpose` of `time_transpose_check.f90`, which
+`adjoint_step_time` shares, that the time transpose in effect, read from
 `exact_adjoint`, is the one the environment variable `TIME_TRANSPOSE` names
 (`exact` if unset), so a reverse twin that ran the exact transpose fails.
 The test is registered for both:

@@ -46,6 +46,7 @@ module adjoint_sample_steps
   use num_types, only: rp, dp, xp, i8
   use time_state, only: time_state_t
   use objectives_user, only: objectives_user_setup
+  use time_transpose_check, only: check_time_transpose
 
   implicit none
   private
@@ -430,7 +431,10 @@ contains
             'A window was sampled at a step outside the run')
     end if
 
-    call check_time_transpose(sim, failed, failure_message)
+    call check_time_transpose(sim, log_buf)
+    if (len_trim(log_buf) .gt. 0) then
+       call record_failure(failed, failure_message, trim(log_buf))
+    end if
 
     if (forcing_mismatch) then
        call record_failure(failed, failure_message, &
@@ -505,34 +509,6 @@ contains
 
     @assertTrue(.not. failed, trim(failure_message))
   end subroutine samples_the_forward_steps
-
-  !> Check that the adjoint ran with the time transpose the environment
-  !! variable `TIME_TRANSPOSE` names, `exact` if it is not set, as the
-  !! reverse twin of the test, run on a copy of the case, must replay the
-  !! time scheme in reverse.
-  !! @param sim The simulation.
-  !! @param failed Whether a failure has been recorded.
-  !! @param failure_message The first failure recorded.
-  subroutine check_time_transpose(sim, failed, failure_message)
-    type(simulation_t), intent(in) :: sim
-    logical, intent(inout) :: failed
-    character(len=*), intent(inout) :: failure_message
-    character(len=16) :: expected, actual
-    character(len=256) :: log_buf
-    integer :: status
-
-    call get_environment_variable('TIME_TRANSPOSE', expected, status = status)
-    if (status .ne. 0) expected = 'exact'
-    actual = merge('exact  ', 'reverse', sim%exact_adjoint)
-    write(log_buf, '(A,A,A,L1,A)') 'Time transpose: ', trim(actual), &
-         ' (exact_adjoint = ', sim%exact_adjoint, ')'
-    call neko_log%message(log_buf)
-    if (trim(actual) .ne. trim(expected)) then
-       write(log_buf, '(A,A,A,A)') 'The adjoint ran with time transpose ', &
-            trim(actual), ' instead of ', trim(expected)
-       call record_failure(failed, failure_message, trim(log_buf))
-    end if
-  end subroutine check_time_transpose
 
   !> Record a failure without stopping early, so that every window is
   !! reported and the resources are freed before pFUnit reports it.
