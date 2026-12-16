@@ -52,7 +52,9 @@ set_and_check(Neko-TOP_DRIVER_DIR "@PACKAGE_NEKO_TOP_DRIVER_INSTALL_DIR@")
 include(CMakeFindDependencyMacro)
 
 find_dependency(MPI COMPONENTS Fortran)
-find_dependency(OpenMP COMPONENTS Fortran)
+if ("@HAVE_OPENMP@")
+    find_dependency(OpenMP COMPONENTS Fortran)
+endif()
 
 if ("@BLAS_FOUND@")
     find_dependency(BLAS)

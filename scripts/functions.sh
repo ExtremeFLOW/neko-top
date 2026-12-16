@@ -40,6 +40,10 @@ function run {
     printf "See $logfile for the status output.\n"
     export NEKO_LOG_FILE=$logfile
 
+    # Run with one OpenMP thread per rank unless the environment, e.g. a job
+    # script, asks for another count. Only matters if Neko is built with OpenMP.
+    export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
+
     # ------------------------------------------------------------------------ #
     # Set up the environment and find neko
     prepare 2>error.log

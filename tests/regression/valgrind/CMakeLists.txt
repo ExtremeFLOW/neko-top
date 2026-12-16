@@ -51,7 +51,7 @@ add_test(NAME regression_valgrind_steady_mixer
         LD_LIBRARY_PATH=${neko_LD_LIBRARY_PATH}
         NEKO_DIR=${neko_PREFIX}
         NEKO_LOG_FILE=neko_valgrind.log
-        OMP_NUM_THREADS=8
+        OMP_NUM_THREADS=1
         OPENBLAS_NUM_THREADS=1
         VALGRIND_MESH_NX=8
         VALGRIND_MESH_NY=2
@@ -78,7 +78,7 @@ add_test(NAME regression_valgrind_unsteady_mixer
         LD_LIBRARY_PATH=${neko_LD_LIBRARY_PATH}
         NEKO_DIR=${neko_PREFIX}
         NEKO_LOG_FILE=neko_valgrind.log
-        OMP_NUM_THREADS=8
+        OMP_NUM_THREADS=1
         OPENBLAS_NUM_THREADS=1
         VALGRIND_MESH_NX=8
         VALGRIND_MESH_NY=2
