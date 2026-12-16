@@ -41,6 +41,11 @@ module adjoint_step_time
   use objectives_user, only: objectives_user_setup
 
   implicit none
+  private
+  ! The test wrapper pFUnit generates takes this from the module.
+  public :: MpiTestParameter
+  public :: test_adjoint_step_time_case
+  public :: steps_at_the_forward_times
 
   character(len=*), parameter :: case_file = 'time_window_run_length.case'
 

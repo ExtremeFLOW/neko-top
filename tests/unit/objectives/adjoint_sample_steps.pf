@@ -48,6 +48,11 @@ module adjoint_sample_steps
   use objectives_user, only: objectives_user_setup
 
   implicit none
+  private
+  ! The test wrapper pFUnit generates takes this from the module.
+  public :: MpiTestParameter
+  public :: test_adjoint_sample_steps_case
+  public :: samples_the_forward_steps
 
   character(len=*), parameter :: case_file = 'time_window_run_length.case'
 
