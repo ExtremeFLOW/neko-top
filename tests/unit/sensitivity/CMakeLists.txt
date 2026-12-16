@@ -163,6 +163,40 @@ set_tests_properties(${case_name}_sensitivity
 )
 
 # ============================================================================ #
+# Guard against a variable time step with neither `timestep` nor
+# `max_timestep` on an unsteady problem: the runs need one of them for their
+# first time step, so the run must stop at setup with a specific error.
+# PASS_REGULAR_EXPRESSION makes that error the test's pass condition instead
+# of the process exit code, so an unrelated crash is not mistaken for the
+# guard firing.
+set(case_name "unsteady_variable_timestep_without_timestep")
+add_custom_target(
+    ${case_name}_case_file
+    COMMENT "Copying case file ${case_name}.case to the test directory"
+    SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/${case_name}.case
+    COMMAND
+        ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case
+        ${CMAKE_CURRENT_BINARY_DIR}/${case_name}.case
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+add_dependencies(sensitivity_test_prepare ${case_name}_case_file)
+
+add_test(NAME ${case_name}_sensitivity
+    COMMAND $<TARGET_FILE:problem_tester_sensitivity_bin> ${case_name}.case
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(${case_name}_sensitivity
+    PROPERTIES
+        LABELS "sensitivity;unit"
+        ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+        PASS_REGULAR_EXPRESSION
+            "case\\.time\\.variable_timestep needs case\\.time\\.timestep or case\\.time\\.max_timestep"
+        TIMEOUT 300
+)
+
+# ============================================================================ #
 # The finite-difference check must stop, not pass, when the computed
 # sensitivity is identically zero. This case's objective window starts after
 # the run ends, so its adjoint is never forced, and the check would otherwise

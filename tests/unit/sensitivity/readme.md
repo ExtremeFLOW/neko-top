@@ -727,14 +727,18 @@ are read from the `local` block of the CSV file.
   start residual of the pressure is `0.22` and that of the x-velocity
   `1.4e-2`. The extrapolated errors are nonetheless at most `6.2e-4`, 0.06 of
   the tolerance, along every direction.
-- The four rejections of a variable timestep in an unsteady problem. None is
-  in `test_list`, so a change that drops one still passes the suite; each
-  passes only if the run stops with its error. They are checked by hand:
-  copy the case into this directory of the build tree, where the mesh is,
-  and run the driver there, `./problem_tester_sensitivity_bin <case>`, on:
-  - `unsteady_variable_timestep_without_timestep.case`, which has neither
-    `timestep` nor `max_timestep`. It stops with `case.time.variable_timestep
-    needs case.time.timestep or case.time.max_timestep`.
+- The rejection of a variable timestep with neither `timestep` nor
+  `max_timestep` in an unsteady problem
+  (`unsteady_variable_timestep_without_timestep.case`). The runs need one of
+  them for their first time step. The test is registered on its own and
+  passes only if the run stops with `case.time.variable_timestep needs
+  case.time.timestep or case.time.max_timestep`.
+- The other three rejections of a variable timestep in an unsteady problem.
+  None is in `test_list`, so a change that drops one still passes the suite;
+  each passes only if the run stops with its error. They are checked by
+  hand: copy the case into this directory of the build tree, where the mesh
+  is, and run the driver there, `./problem_tester_sensitivity_bin <case>`,
+  on:
   - A copy of `unsteady_variable_timestep.case` with `exact_output_time` set
     to `false`. It stops with `case.time.variable_timestep needs
     case.time.exact_output_time`.
