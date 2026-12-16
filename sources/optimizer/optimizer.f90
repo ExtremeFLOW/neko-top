@@ -46,7 +46,7 @@ module optimizer
   use logger, only: neko_log, LOG_SIZE
   use profiler, only: profiler_start_region, profiler_end_region
   use mpi_f08, only: MPI_Wtime, MPI_Allreduce, MPI_MAX, MPI_Bcast, &
-       MPI_LOGICAL, MPI_Barrier, MPI_INTEGER, MPI_CHARACTER
+       MPI_LOGICAL, MPI_Barrier, MPI_INTEGER
   use utils, only: neko_error, filename_path, filename_suffix, read_duration, &
        mkdir
   use csv_file, only: csv_file_t
@@ -768,7 +768,7 @@ contains
   !! @param[in] filename Output filename for the log.
   !! @note An optimizer at iteration 0 overwrites the target log file and
   !! writes a fresh header. Otherwise, logging appends to the existing file,
-  !! unless its header differs from that of this run, see
+  !! and a header that differs from that of this run is an error, see
   !! optimizer_check_restart_log.
   subroutine optimizer_init_log(this, problem, extra_headers, &
        include_constraints, filename)
@@ -836,6 +836,7 @@ contains
     class(problem_t), intent(in) :: problem
     real(kind=rp), intent(in), optional :: extra_values(:)
     integer :: base_size, offset, n_cont, i
+    logical :: mismatch
 
     if (.not. this%log_initialized) return
 
@@ -849,7 +850,10 @@ contains
     else
        call this%log_file%set_overwrite(.false.)
        this%log_file%header_is_written = .true.
-       if (.not. this%log_checked) call optimizer_check_restart_log(this)
+       if (.not. this%log_checked) then
+          call optimizer_check_restart_log(this, mismatch)
+          if (mismatch) return
+       end if
     end if
 
     ! Number of continuation parameters
@@ -885,70 +889,44 @@ contains
 
   end subroutine optimizer_write_log
 
-  !> Check the header of the log that a restart appends to. A log whose
-  !! header differs from that of this run, such as one written by an earlier
-  !! version or for another setup, is left as it is, and the run writes the
-  !! rest of its log to a new file instead: for the log `name.csv`, the
-  !! first of `name_1.csv`, `name_2.csv`, ... that does not exist or is
-  !! empty, which gets the header of this run, or that has the header of
-  !! this run, which the run appends to. Headers are compared without their
-  !! whitespace and line endings. A log with the header of this run is
-  !! appended to as before, and one that does not exist, is empty, or whose
-  !! first line is empty, gets the header of this run written to it first.
+  !> Check the header of the log that a restart appends to. Headers are
+  !! compared without their whitespace and line endings. A log with the
+  !! header of this run is appended to as before, and one that does not
+  !! exist, is empty, or whose first line is empty, gets the header of this
+  !! run written to it first. A log with another header, such as one written
+  !! by an earlier version or for another setup, is an error, and nothing is
+  !! written to it: the log has to be moved or renamed before the restart.
   !! A log that exists but cannot be read is an error.
   !! @param[inout] this The optimizer object.
-  subroutine optimizer_check_restart_log(this)
+  !! @param[out] mismatch Whether the log has another header, so that
+  !! nothing may be written to it.
+  subroutine optimizer_check_restart_log(this, mismatch)
     class(optimizer_t), intent(inout) :: this
-    character(len=1024) :: new_name
-    character(len=:), allocatable :: fname, stem, ext, header, first
-    character(len=16) :: number
+    logical, intent(out) :: mismatch
+    character(len=:), allocatable :: fname, first
     logical :: exists, has_header
-    integer :: k, dot
 
-    this%log_checked = .true.
     fname = trim(this%log_file%get_fname())
-    new_name = ''
     has_header = .true.
+    mismatch = .false.
 
     ! Only the rank that writes the log reads it
     if (pe_rank .eq. 0) then
-       header = without_whitespace(this%log_file%header)
        call read_log_header(fname, exists, first)
        has_header = exists .and. len(first) .gt. 0
-       if (has_header .and. first .ne. header) then
-          dot = index(fname, '.', back = .true.)
-          if (dot .gt. index(fname, '/', back = .true.) + 1) then
-             stem = fname(1:dot - 1)
-             ext = fname(dot:)
-          else
-             stem = fname
-             ext = ''
-          end if
-
-          k = 0
-          do
-             k = k + 1
-             write(number, '(I0)') k
-             new_name = stem // '_' // trim(number) // ext
-             call read_log_header(trim(new_name), exists, first)
-             if (.not. exists .or. len(first) .eq. 0) then
-                has_header = .false.
-                exit
-             else if (first .eq. header) then
-                exit
-             end if
-          end do
-       end if
+       mismatch = has_header .and. &
+            first .ne. without_whitespace(this%log_file%header)
     end if
-    call MPI_Bcast(new_name, len(new_name), MPI_CHARACTER, 0, NEKO_COMM)
     call MPI_Bcast(has_header, 1, MPI_LOGICAL, 0, NEKO_COMM)
+    call MPI_Bcast(mismatch, 1, MPI_LOGICAL, 0, NEKO_COMM)
 
-    if (len_trim(new_name) .gt. 0) then
-       call neko_log%warning('optimizer: the log "' // fname // &
-            '" has another header than this run, so that the run writes ' // &
-            'the rest of its log to "' // trim(new_name) // '".')
-       call this%log_file%init(trim(new_name))
+    if (mismatch) then
+       call neko_error('optimizer: the log "' // fname // '" has another ' // &
+            'header than this run. Move or rename it before restarting.')
+       return
     end if
+
+    this%log_checked = .true.
     this%log_file%header_is_written = has_header
 
   end subroutine optimizer_check_restart_log

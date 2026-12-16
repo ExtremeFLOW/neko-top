@@ -19,6 +19,7 @@ module optimizer_checkpoint
   use math, only: NEKO_EPS
   use device, only: DEVICE_TO_HOST
   use comm, only: pe_rank
+  use utils, only: throw_error, default_throw_error
 
   implicit none
 
@@ -31,8 +32,10 @@ module optimizer_checkpoint
 
   logical :: initialized_lock = .false.
 
-  !> The log that a restart writes to when it finds one with another header.
+  !> A numbered log, which no restart may write.
   character(len=*), parameter :: new_log = 'optimization_data_1.csv'
+  !> Number of errors raised since the last reset.
+  integer :: n_errors = 0
 contains
 
   subroutine setUp(this)
@@ -48,6 +51,9 @@ contains
 
   subroutine tearDown(this)
     class(test_optimizer_checkpoint), intent(inout) :: this
+
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
 
   end subroutine tearDown
 
@@ -336,13 +342,13 @@ contains
   end subroutine restart_keeps_checkpointed_output
 
   !> A restart that finds a log with another header, as an earlier version
-  !! wrote without the columns or with other ones, leaves that log as it is
-  !! and writes the rest of its log to optimization_data_1.csv, with the
-  !! header of the run. A second restart finds the same log, and appends
-  !! to optimization_data_1.csv, which has its header. A third restart finds
-  !! an empty log, which has no header, and writes the header of the run to
-  !! it and its rows after it, without a new log. A fourth restart finds no
-  !! log, and writes it with the header of the run.
+  !! wrote without the columns or with other ones, is an error, and writes
+  !! nothing to that log nor to any other. The errors are counted with an
+  !! error hook that returns, which lets the run go on: each write of the
+  !! restart raises the error again. A second restart finds an empty log,
+  !! which has no header, and writes the header of the run to it and its
+  !! rows after it. A third restart finds no log, and writes it with the
+  !! header of the run.
   @test(npes=[1])
   subroutine restart_with_other_log_header(this)
     class(test_optimizer_checkpoint), intent(inout) :: this
@@ -365,7 +371,6 @@ contains
     end do
     write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, k
     call remove_file(new_log)
-    call remove_file('optimization_data_2.csv')
 
     call reset_registries()
 
@@ -393,54 +398,34 @@ contains
     call write_file('optimization_data.csv', old_log)
 
     ! ------------------------------------------------------------------------ !
-    ! Restart from the checkpoint at iteration k, and run on to n
+    ! Restart from the checkpoint at iteration k, and run on to n: one error
+    ! for each of the n - k writes, and no log written
 
     call parameters%update('optimization.solver.max_iterations', n, found)
     call parameters%update('optimization.solver.restart_file', &
          trim(ckpt_file), found)
 
+    n_errors = 0
+    throw_error => count_error
     call run_optimization(parameters, last_iteration)
+    throw_error => default_throw_error
     @assertEqual(n, last_iteration, 'restart: last iteration')
+    @assertEqual(n - k, n_errors, 'restart: errors')
 
     @assertTrue(read_file('optimization_data.csv') .eq. old_log, &
          'restart: optimization_data.csv changed')
     inquire(file = new_log, exist = exists)
-    @assertTrue(exists, 'restart: ' // new_log // ' was not written')
-    if (.not. exists) return
-    @assertEqual(header, first_line(new_log), 'restart: header of ' // new_log)
-    expected = [(i, i = k + 1, n)]
-    call read_logged_iterations(new_log, logged)
-    @assertEqual(expected, logged, 'restart: iterations in ' // new_log)
+    @assertFalse(exists, 'restart: ' // new_log // ' was written')
 
     ! ------------------------------------------------------------------------ !
-    ! A second restart from the same checkpoint appends to the new log. The
-    ! checkpoints the first restart wrote are removed, as they would not be
-    ! overwritten.
+    ! A second restart from the same checkpoint, with an empty log, writes to
+    ! it. The checkpoints the first restart wrote are removed, as they would
+    ! not be overwritten.
 
     do i = k + 1, n
        write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
        call remove_file(ckpt_file)
     end do
-    call run_optimization(parameters, last_iteration)
-    @assertEqual(n, last_iteration, 'second restart: last iteration')
-
-    @assertTrue(read_file('optimization_data.csv') .eq. old_log, &
-         'second restart: optimization_data.csv changed')
-    inquire(file = 'optimization_data_2.csv', exist = exists)
-    @assertFalse(exists, 'second restart: optimization_data_2.csv was written')
-    expected = [[(i, i = k + 1, n)], [(i, i = k + 1, n)]]
-    call read_logged_iterations(new_log, logged)
-    @assertEqual(expected, logged, 'second restart: iterations in ' // new_log)
-
-    ! ------------------------------------------------------------------------ !
-    ! A third restart from the same checkpoint, with an empty log and without
-    ! the new log, writes to the empty log
-
-    do i = k + 1, n
-       write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
-       call remove_file(ckpt_file)
-    end do
-    call remove_file(new_log)
     call write_file('optimization_data.csv', '')
     call run_optimization(parameters, last_iteration)
     @assertEqual(n, last_iteration, 'empty log: last iteration')
@@ -455,7 +440,7 @@ contains
     @assertFalse(exists, 'empty log: ' // new_log // ' was written')
 
     ! ------------------------------------------------------------------------ !
-    ! A fourth restart from the same checkpoint, without a log, writes it
+    ! A third restart from the same checkpoint, without a log, writes it
 
     do i = k + 1, n
        write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
@@ -660,6 +645,16 @@ contains
     if (eol .gt. 0) line = line(1:eol - 1)
 
   end function first_line
+
+  !> Count an error instead of stopping on it.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+
+  end subroutine count_error
 
   !> Remove a file, if it exists.
   !! @param fname The name of the file.
