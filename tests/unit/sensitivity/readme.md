@@ -745,8 +745,9 @@ are read from the `local` block of the CSV file.
   sizes halved, `1.38e-1`, and with the step changed at most every third
   step, `7.43e-2` and, halved again, `5.10e-2`. The exact transpose stayed
   below `2e-8` on all of them. The test passes only if the run stops before
-  the forward run with
-  `case.adjoint_fluid.time_transpose "reverse" requires a fixed time step`.
+  the forward run with `case.adjoint_fluid.time_transpose "reverse"
+  requires a fixed time step (case.time.variable_timestep false); use
+  "exact" with a variable time step`.
   The errors of the reverse replay quoted for the variable-timestep
   cases below were measured before this rejection, with the variable time
   grid those cases still have; they are the history of why the reverse

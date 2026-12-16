@@ -471,8 +471,7 @@ contains
   subroutine simulation_init_time_transpose(this)
     class(simulation_t), intent(inout) :: this
     character(len=:), allocatable :: time_transpose
-    type(time_step_controller_t) :: dt_controller
-    logical :: freeze
+    logical :: freeze, variable_dt
 
     call json_get_or_default(this%neko_case%params, &
          'case.adjoint_fluid.time_transpose', time_transpose, 'exact')
@@ -482,11 +481,12 @@ contains
        this%exact_adjoint = .true.
     case ('reverse')
        this%exact_adjoint = .false.
-       call this%init_dt_controller(dt_controller)
-       if (dt_controller%is_variable_dt) then
+       call json_get_or_default(this%neko_case%params, &
+            'case.time.variable_timestep', variable_dt, .false.)
+       if (variable_dt) then
           call neko_error("case.adjoint_fluid.time_transpose ""reverse"" " // &
-               "requires a fixed time step, case.time.variable_timestep " // &
-               "false; use ""exact""")
+               "requires a fixed time step (case.time.variable_timestep " // &
+               "false); use ""exact"" with a variable time step")
        end if
     case default
        call neko_error("case.adjoint_fluid.time_transpose must be " // &

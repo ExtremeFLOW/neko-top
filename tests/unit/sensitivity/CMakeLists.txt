@@ -390,9 +390,14 @@ fd_message_test(fd_unknown_injection_rejected volume
 # variable time step its error in the gradient does not converge as the step
 # is refined. The variable timestep case with time_transpose set to "reverse"
 # must therefore stop while the simulation is set up, before the forward run.
+# The `.` stands for the message's semicolon, which CMake would read as a
+# list separator, splitting the expression into two that pass on their own.
+string(CONCAT reverse_rejected_regex
+    "case\\.adjoint_fluid\\.time_transpose \"reverse\" requires a fixed "
+    "time step \\(case\\.time\\.variable_timestep false\\). "
+    "use \"exact\" with a variable time step")
 fd_message_test(unsteady_variable_timestep_reverse_rejected
-    unsteady_variable_timestep ""
-    "case\\.adjoint_fluid\\.time_transpose \"reverse\" requires a fixed time step"
+    unsteady_variable_timestep "" "${reverse_rejected_regex}"
     "\"adjoint_fluid\": {"
     "\"adjoint_fluid\": {\n            \"time_transpose\": \"reverse\",")
 
