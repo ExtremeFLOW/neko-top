@@ -4,6 +4,9 @@
 # full-node MPMD layout: eight GPU-backed Neko ranks plus forty-eight CPU-only
 # Python ranks per node.
 
+# All SBATCH settings below are LUMI-G specific and were not tested outside
+# LUMI.
+
 # Queue name
 #SBATCH --partition=dev-g
 
@@ -13,7 +16,10 @@
 #SBATCH --gpus-per-node=8
 #SBATCH --mem=480GB
 
-# Time specifications (dd-hh:mm:ss)
+# Time specifications (dd-hh:mm:ss). If the case file sets the optimiser's
+# "max_runtime", keep this at least as long: the optimiser stops itself
+# before max_runtime and the job is then requeued, but a shorter --time
+# lets Slurm kill the job first, with no requeue.
 #SBATCH --time=00-00:20:00
 
 # Notification options
@@ -26,7 +32,9 @@
 
 set -e
 
-if [[ -z "$SLURM_JOB_NAME" && (($# > 0)) ]]; then
+if [[ ! -f "functions.sh" ]]; then
+    exit 0
+elif [[ -z "$SLURM_JOB_NAME" && (($# > 0)) ]]; then
     example=$1
 elif [ -n "${SLURM_JOB_NAME:-}" ]; then
     example=$SLURM_JOB_NAME
@@ -35,6 +43,8 @@ else
     exit 1
 fi
 
+# LUMI-specific, not tested outside LUMI: the GPU target and ROCm modules.
+# prepare.env may pin a ROCm version on top of this.
 ml craype-accel-amd-gfx90a rocm
 
 cat <<'EOF' > select_gpu
@@ -49,9 +59,22 @@ trap 'rm -f ./select_gpu' EXIT
 
 source functions.sh
 
+# LUMI-specific settings below were not tested outside LUMI.
 export MPICH_GPU_SUPPORT_ENABLED=1
 # Cray MPICH on LUMI requires this for srun --multi-prog MPMD launches.
 export MPICH_DMAPP_APP_IS_WORLD=1
+# End the whole job step when any rank fails, so that one side failing does
+# not leave the other waiting until the wall-clock limit (srun's
+# --kill-on-bad-exit=1).
+export SLURM_KILL_BAD_EXIT=1
+# CPU binding is left to Slurm's default. To place each Neko rank on a core
+# next to its GPU (select_gpu gives local rank i GPU i), pass a map through
+# NEKO_LAUNCHER_FLAGS. Derived from the CPU masks of
+# scripts/jobscripts/LUMI-G/standard-g.sh, untested: the first eight entries
+# are the Neko ranks, the other 48 the Python ranks.
+#   export NEKO_LAUNCHER_FLAGS="--cpu-bind=map_cpu:49,57,17,25,1,9,33,41,\
+# 2,3,4,5,6,7,10,11,12,13,14,15,18,19,20,21,22,23,26,27,28,29,30,31,\
+# 34,35,36,37,38,39,42,43,44,45,46,47,50,51,52,53,54,55,58,59,60,61,62,63"
 
 # Match the working pySEMTools/checkpointing launch path: the example-local
 # run.sh owns the shared MPMD launch and the delayed select_gpu wrapper.
@@ -62,5 +85,8 @@ export RUN_NODES="${RUN_NODES:-${SLURM_NNODES:-2}}"
 export NEKO_RANKS_PER_NODE="${NEKO_RANKS_PER_NODE:-8}"
 export PY_RANKS_PER_NODE="${PY_RANKS_PER_NODE:-48}"
 export NEKO_STARTUP_DELAY="${NEKO_STARTUP_DELAY:-20}"
+export PY_THREADS="${PY_THREADS:-1}"
+# Seconds the POD driver waits for Neko's stream (unset: pySEMTools default).
+# export NEKO_POD_OPEN_TIMEOUT=600
 
 run "$example"

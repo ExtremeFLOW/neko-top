@@ -1,6 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 
+# Launch the POD rugby-ball example: Neko-TOP and the Python POD driver in one
+# MPMD job, through mpirun or srun --multi-prog (scripts/mpmd_run_helpers.sh).
+#
+# Usage: run.sh [case file] [Python driver]
+#
+# Environment variables, all optional:
+#   NEKO_RANKS  MPI ranks for Neko-TOP (default 6).
+#   PY_RANKS    MPI ranks for the Python driver (default 6).
+#   NEKO_BIN    Neko-TOP executable (default ./neko, else ../neko).
+#   LOG_FILE    output of both programs (default mpmd_<case>.log).
+# The launcher variables (NEKO_LAUNCHER, NEKO_LAUNCHER_FLAGS,
+# NEKO_STARTUP_DELAY, PY_THREADS, PYTHON_BIN) are described in
+# scripts/mpmd_run_helpers.sh.
+
 if [ -z "${MAIN_DIR:-}" ]; then
     MAIN_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 fi
@@ -19,7 +33,7 @@ if [ ! -f "${CASE_FILE}" ]; then
     exit 1
 fi
 
-mpmd_ensure_adios2_python "${MAIN_DIR}"
+mpmd_ensure_runtime "${MAIN_DIR}"
 
 if [ -x "${CASE_DIR}/prepare.sh" ] && [ ! -f "${CASE_DIR}/box.nmsh" ]; then
     ./prepare.sh
@@ -39,8 +53,6 @@ fi
 CASE_NAME="$(basename "${CASE_FILE}")"
 CASE_BASE="${CASE_NAME%.case}"
 LOG_FILE=${LOG_FILE:-"mpmd_${CASE_BASE}.log"}
-
-rm -f globalArray_f2py.sst globalArray_py2f.sst
 
 mpmd_print_runtime_env
 mpmd_launch_shared "${CASE_FILE}" "${PY_SCRIPT}" "${NEKO_EXE}" \
