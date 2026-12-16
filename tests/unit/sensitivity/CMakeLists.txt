@@ -603,11 +603,13 @@ endforeach()
 # ============================================================================ #
 # (rho, mu) -> (s rho, s mu) invariance of the adjoint sensitivity on a
 # wall-bounded viscous-dissipation case with rho != 1. The finite-difference
-# checks above cannot see a wrong rho factor on the adjoint curl-curl load
-# (its bias is cancelled by the truncation error at the single delta they
-# assert on); this identity can. Derivation and bounds are in
-# check_scaling_invariance.py. It runs the driver three times (about 15 s
-# each) and compares the logs, so it needs no new executable.
+# checks above cannot be relied on to see a wrong rho factor on the adjoint
+# curl-curl load (at the single step the historical check asserted on, its
+# bias was cancelled by the truncation error); this identity does not depend
+# on the finite difference. Derivation and bounds are in
+# check_scaling_invariance.py. It runs the driver three times and compares
+# the analytic directional derivatives and the objective values of their
+# FD_check CSV files, so it needs no new executable.
 set(scaling_cases
     unsteady_viscous_dissipation_walls_scale_ref
     unsteady_viscous_dissipation_walls_scale_s
