@@ -79,6 +79,8 @@ module adjoint_scalar_scheme
        field_rzero, field_add2s2
   use mpi_f08, only: MPI_INTEGER, MPI_SUM
   implicit none
+  private
+  public :: adjoint_scalar_scheme_t
 
   !> Base type for a scalar advection-diffusion solver.
   type, abstract :: adjoint_scalar_scheme_t
