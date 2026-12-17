@@ -6,7 +6,8 @@
 ! with a small iteration cap stops every solve before it converges:
 !
 !   1. Without strict convergence, each unconverged solve, forward and
-!      backward, logs one warning to the file named by NEKO_LOG_FILE.
+!      backward, logs one warning to the Neko-TOP log, the file named by
+!      NEKO_TOP_LOG_FILE.
 !   2. With strict convergence, each unconverged solve raises an error. The
 !      error is redirected to a pFUnit exception, so that it can be caught.
 !   3. A converged solve neither warns nor raises an error, even with strict
@@ -37,6 +38,7 @@ module mapping_pde_filter_convergence
   use device, only: device_init, device_finalize, device_memcpy, &
        HOST_TO_DEVICE
   use logger, only: neko_log
+  use nekotop_logger, only: nekotop_log
   use utils, only: throw_error, default_throw_error
   implicit none
 
@@ -76,14 +78,17 @@ contains
        call device_init
     end if
     call comm_init
-    ! A fresh log for each test, written to the file named by NEKO_LOG_FILE.
+    ! Fresh logs for each test, written to the files named by NEKO_LOG_FILE
+    ! and NEKO_TOP_LOG_FILE. The filter warnings go to the Neko-TOP log.
     call neko_log%init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
   end subroutine setUp
 
   subroutine tearDown(this)
     class(test_pde_filter_convergence), intent(inout) :: this
     ! A test that fails early must not leave neko_error redirected.
     throw_error => default_throw_error
+    call nekotop_log%free()
     call neko_log%free()
     if (NEKO_BCKND_DEVICE .eq. 1) then
        call device_finalize
@@ -177,19 +182,19 @@ contains
 
   end subroutine make_impulse
 
-  !> Close the log and count its lines that report an unconverged filter
-  !! solve. The log is closed first, as a file may not be connected to two
-  !! units at once.
-  !! @return The number of warnings, or -1 if NEKO_LOG_FILE is not set.
+  !> Close the Neko-TOP log and count its lines that report an unconverged
+  !! filter solve. The log is closed first, as a file may not be connected to
+  !! two units at once.
+  !! @return The number of warnings, or -1 if NEKO_TOP_LOG_FILE is not set.
   function count_warnings() result(n)
     integer :: n
     character(len=1024) :: log_file, line
     integer :: log_unit, envvar_len, stat
 
-    call neko_log%free()
+    call nekotop_log%free()
 
     n = -1
-    call get_environment_variable('NEKO_LOG_FILE', log_file, envvar_len)
+    call get_environment_variable('NEKO_TOP_LOG_FILE', log_file, envvar_len)
     if (envvar_len .eq. 0) return
 
     n = 0
@@ -274,7 +279,7 @@ contains
     @assertFalse(converged(2), 'The backward solve converged')
     @assertFalse(raised(1), 'The forward solve raised an error')
     @assertFalse(raised(2), 'The backward solve raised an error')
-    @assertEqual(2, n_warnings, 'Warnings logged (-1: no NEKO_LOG_FILE)')
+    @assertEqual(2, n_warnings, 'Warnings logged (-1: no NEKO_TOP_LOG_FILE)')
 
   end subroutine test_unconverged_solve_warns
 
@@ -317,7 +322,7 @@ contains
     @assertTrue(converged(2), 'The backward solve did not converge')
     @assertFalse(raised(1), 'The forward solve raised an error')
     @assertFalse(raised(2), 'The backward solve raised an error')
-    @assertEqual(0, n_warnings, 'Warnings logged (-1: no NEKO_LOG_FILE)')
+    @assertEqual(0, n_warnings, 'Warnings logged (-1: no NEKO_TOP_LOG_FILE)')
 
   end subroutine test_converged_solve_is_silent
 

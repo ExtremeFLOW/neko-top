@@ -20,6 +20,7 @@ module design_setup_errors
   use brinkman_design, only: brinkman_design_t
   use design_3dto1d, only: design_3dto1d_t
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use neko_top, only: neko_top_register_types
   use comm, only: pe_rank
   use registry, only: neko_registry
@@ -50,6 +51,7 @@ contains
     if (.not. initialized_lock) then
        initialized_lock = .true.
        call neko_init()
+       call nekotop_log%init(env_prefix = "NEKO_TOP")
        call neko_top_register_types()
     end if
 

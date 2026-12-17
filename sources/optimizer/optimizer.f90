@@ -43,7 +43,7 @@ module optimizer
   use problem, only: problem_t
   use design, only: design_t
   use num_types, only: rp, dp
-  use logger, only: neko_log, LOG_SIZE
+  use nekotop_logger, only: nekotop_log, LOG_SIZE
   use profiler, only: profiler_start_region, profiler_end_region
   use mpi_f08, only: MPI_Wtime, MPI_Allreduce, MPI_MAX, MPI_Bcast, &
        MPI_LOGICAL, MPI_Barrier, MPI_INTEGER
@@ -99,7 +99,7 @@ module optimizer
      real(kind=rp), private :: max_runtime = -1.0_rp
      real(kind=dp), private :: start_time = 0.0_dp
      real(kind=rp), private :: average_time = 0.0_rp
-     real(kind=rp), private :: step_count = 0.0_rp
+     integer, private :: step_count = 0
 
      ! Logging state
      logical, private :: log_initialized = .false.
@@ -417,7 +417,7 @@ contains
     if (this%max_runtime .gt. 0.0_rp) then
        write(msg, '(A,F0.0,A)') 'Optimizer will stop after: ', &
             this%max_runtime, ' seconds.'
-       call neko_log%message(msg)
+       call nekotop_log%message(msg)
     end if
 
     ! If no restart file have been specified, look for the latest checkpoint
@@ -466,7 +466,7 @@ contains
 
     this%start_time = 0.0_dp
     this%average_time = 0.0_dp
-    this%step_count = 0.0_dp
+    this%step_count = 0
     this%current_iteration = 0
     this%norm_design_change = 0.0_rp
     call this%log_data%free()
@@ -577,11 +577,13 @@ contains
     type(simulation_t), optional, intent(inout) :: simulation
     real(kind=rp) :: iteration_time
     real(kind=dp) :: iteration_start
+    character(len=LOG_SIZE) :: msg
+    character(len=10) :: clock
     logical :: converged, checkpoint_saved
     integer :: stop_flag
 
     ! Initialize variables
-    stop_flag = 1
+    stop_flag = -1
     converged = .false.
 
     if (len_trim(this%restart_file) .gt. 0) then
@@ -620,13 +622,22 @@ contains
        call design%write(this%current_iteration)
     end if
 
-    call neko_log%section('Optimization Loop')
+    call nekotop_log%section('Optimization Loop')
 
     do while (this%current_iteration .lt. this%max_iterations)
        this%current_iteration = this%current_iteration + 1
-       if (pe_rank .eq. 0) then
-          write(*,*) 'Starting iteration ', this%current_iteration
-       end if
+       write(msg, '(A,I0,A,I0)') 'Iteration ', this%current_iteration, &
+            ' of ', this%max_iterations
+       call nekotop_log%section(msg)
+
+       ! A section header is only written with the first message in it. Log
+       ! the start time and flush, so that the iteration shows in the log
+       ! while it runs.
+       call date_and_time(time = clock)
+       write(msg, '(A,A,A,A,A,A)') 'Start time: ', clock(1:2), ':', &
+            clock(3:4), ':', clock(5:6)
+       call nekotop_log%message(msg)
+       call nekotop_log%flush()
 
        call profiler_start_region('Optimizer iteration')
        iteration_start = MPI_Wtime()
@@ -662,28 +673,30 @@ contains
 
        if (converged) then
           stop_flag = 0
-          exit
        else if (this%current_iteration .ge. this%max_iterations) then
           stop_flag = 1
-          exit
        else if (this%max_design_change .lt. this%stop_design_change) then
           stop_flag = 2
-          exit
        else if (this%out_of_time(iteration_time)) then
           ! The checkpoint is named like an interval checkpoint, so that a
           ! restart finds it as the latest one. An interval checkpoint of
           ! this iteration already holds the same state.
           if (.not. checkpoint_saved) call this%save_checkpoint(design)
           stop_flag = 3
-          exit
        end if
+
+       call nekotop_log%end_section()
+       if (stop_flag .ne. -1) exit
     end do
+    call nekotop_log%end_section()
+
+    ! A loop that ran no iteration, as with max_iterations = 0 or a restart
+    ! at the iteration limit, stopped at max_iterations.
+    if (stop_flag .eq. -1) stop_flag = 1
 
     ! Check that the final design is valid
     call this%validate(problem, design)
     call this%print_status(stop_flag, this%current_iteration)
-
-    call neko_log%end_section()
 
   end subroutine optimizer_run
 
@@ -721,15 +734,15 @@ contains
     case (0)
        write(msg, '(A,I0,A)') 'Optimizer converged successfully after ', &
             iteration, ' iterations.'
-       call neko_log%message(msg)
+       call nekotop_log%message(msg)
     case (1)
        write(msg, '(A,I0,A)') 'Optimizer did not converge in ', &
             this%max_iterations, ' iterations.'
-       call neko_log%warning(msg)
+       call nekotop_log%warning(msg)
     case (2)
        write(msg, '(A,A,ES12.4,A)') 'Optimizer stopped, design change ', &
             'below threshold of: ', this%stop_design_change, '.'
-       call neko_log%warning(msg)
+       call nekotop_log%warning(msg)
     case (3)
        if (pe_rank .eq. 0) then
           write(error_unit, '(A)') &
@@ -762,11 +775,12 @@ contains
     call MPI_Allreduce(step_time, step, 1, MPI_REAL_PRECISION, MPI_MAX, &
          NEKO_COMM)
 
-    this%step_count = this%step_count + 1.0_rp
-    old_avg_weight = (this%step_count - 1.0_rp) / this%step_count
+    this%step_count = this%step_count + 1
+    old_avg_weight = real(this%step_count - 1, kind=rp) / &
+         real(this%step_count, kind=rp)
 
     ! Estimate Cumulative Average iteration step
-    this%average_time = step / this%step_count + &
+    this%average_time = step / real(this%step_count, kind=rp) + &
          this%average_time * old_avg_weight
 
     ! Determine if next iteration would exceed max runtime
@@ -983,7 +997,7 @@ contains
     character(len=LOG_SIZE) :: msg
     logical :: exists, overwrite_flag
 
-    call neko_log%section('Optimizer save checkpoint')
+    call nekotop_log%section('Optimizer save checkpoint')
     call profiler_start_region('Optimizer save checkpoint')
 
     ! Ensure support for external iterators.
@@ -1047,20 +1061,20 @@ contains
     file_part = checkpoint_partial_filename(file_full)
     call remove_partial_file(file_part)
 
-    call neko_log%message('Save general optimizer components')
+    call nekotop_log%message('Save general optimizer components')
     call optimizer_save_checkpoint_hdf5(this, file_part, .false.)
 
     write(msg, '(2A)') 'Saving components of ', trim(this%optimizer_type)
-    call neko_log%message(msg)
+    call nekotop_log%message(msg)
     call this%save_checkpoint_components(file_part, .false.)
 
-    call neko_log%message('Save design checkpoint')
+    call nekotop_log%message('Save design checkpoint')
     call design%save_checkpoint(file_part, .false.)
 
     call commit_partial_file(file_part, file_full)
 
     call profiler_end_region('Optimizer save checkpoint')
-    call neko_log%end_section()
+    call nekotop_log%end_section()
 
   end subroutine optimizer_save_checkpoint
 
@@ -1157,8 +1171,9 @@ contains
     integer, intent(in), optional :: iteration
     character(len=:), allocatable :: file_full
     character(len=12) :: suffix
+    character(len=LOG_SIZE) :: msg
 
-    call neko_log%section('Optimizer loading checkpoint')
+    call nekotop_log%section('Optimizer loading checkpoint')
     call profiler_start_region('Optimizer load checkpoint')
 
     ! Check that the provided inputs are a valid combination. file_full is
@@ -1200,14 +1215,15 @@ contains
     call design%load_checkpoint(trim(file_full))
 
     ! Set the current iteration to the loaded iteration
-    if (pe_rank .eq. 0) then
-       write(*,*) 'Restarted simulation from checkpoint.'
-       write(*,*) '    Checkpoint file: "', trim(file_full), '"'
-       write(*,*) '    Iteration      : ', this%current_iteration
-    end if
+    write(msg, '(A)') 'Restarted simulation from checkpoint.'
+    call nekotop_log%message(msg)
+    write(msg, '(A,A,A)') '    Checkpoint file: "', trim(file_full), '"'
+    call nekotop_log%message(msg)
+    write(msg, '(A,I0)') '    Iteration      : ', this%current_iteration
+    call nekotop_log%message(msg)
 
     call profiler_end_region('Optimizer load checkpoint')
-    call neko_log%end_section()
+    call nekotop_log%end_section()
 
   end subroutine optimizer_load_checkpoint
 

@@ -121,11 +121,16 @@ add_pfunit_ctest(checkpoint_recompute_components
 )
 
 set(CHECKPOINT_RESTORE_ENV
-    "NEKO_LOG_FILE=checkpoint_restore_consistency.log;OMP_NUM_THREADS=1")
+    "NEKO_LOG_FILE=checkpoint_restore_consistency_neko.log;\
+NEKO_TOP_LOG_FILE=checkpoint_restore_consistency_neko-top.log;\
+OMP_NUM_THREADS=1")
 set(CHECKPOINT_GATING_ENV
-    "NEKO_LOG_FILE=checkpoint_end_of_run_gating.log;OMP_NUM_THREADS=1")
+    "NEKO_LOG_FILE=checkpoint_end_of_run_gating_neko.log;\
+NEKO_TOP_LOG_FILE=checkpoint_end_of_run_gating_neko-top.log;OMP_NUM_THREADS=1")
 set(CHECKPOINT_RECOMPUTE_ENV
-    "NEKO_LOG_FILE=checkpoint_recompute_components.log;OMP_NUM_THREADS=1")
+    "NEKO_LOG_FILE=checkpoint_recompute_components_neko.log;\
+NEKO_TOP_LOG_FILE=checkpoint_recompute_components_neko-top.log;\
+OMP_NUM_THREADS=1")
 
 set_tests_properties(checkpoint_restore_consistency PROPERTIES
     LABELS "unit;checkpointing"
@@ -191,7 +196,9 @@ if (HAVE_HDF5)
         MAX_PES 2
     )
     set(CHECKPOINT_RESTORE_HDF5_ENV
-        "NEKO_LOG_FILE=checkpoint_restore_consistency_hdf5.log;OMP_NUM_THREADS=1")
+        "NEKO_LOG_FILE=checkpoint_restore_consistency_hdf5_neko.log;\
+NEKO_TOP_LOG_FILE=checkpoint_restore_consistency_hdf5_neko-top.log;\
+OMP_NUM_THREADS=1")
     set_tests_properties(checkpoint_restore_consistency_hdf5 PROPERTIES
         LABELS "unit;checkpointing;hdf5"
         ENVIRONMENT "${CHECKPOINT_RESTORE_HDF5_ENV}"
@@ -225,7 +232,9 @@ if (HAVE_HDF5)
     )
     set_tests_properties(design_checkpoint_hdf5 PROPERTIES
         LABELS "unit;checkpointing;hdf5"
-        ENVIRONMENT "NEKO_LOG_FILE=design_checkpoint_hdf5.log;OMP_NUM_THREADS=1"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=design_checkpoint_hdf5_neko.log;\
+NEKO_TOP_LOG_FILE=design_checkpoint_hdf5_neko-top.log;OMP_NUM_THREADS=1"
         TIMEOUT 120
     )
     add_dependencies(Unit design_checkpoint_hdf5)
@@ -273,7 +282,9 @@ if (HAVE_HDF5)
         )
         set_tests_properties(${test_name} PROPERTIES
             LABELS "unit;checkpointing;hdf5"
-            ENVIRONMENT "NEKO_LOG_FILE=${test_name}.log;OMP_NUM_THREADS=1"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${test_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${test_name}_neko-top.log;OMP_NUM_THREADS=1"
             TIMEOUT 900
         )
     endforeach()

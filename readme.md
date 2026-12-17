@@ -65,5 +65,10 @@ argument.
 After successful execution of Neko, the results will be moved to the `results`
 folder and the log folder will be cleaned.
 
+Neko writes the flow and adjoint solves to `neko.log` and Neko-TOP writes the
+optimization to `neko-top.log`, both in the run directory; see
+[Running examples](documentation/pages/user_guide/examples.md) for the
+variables that change this.
+
 The `status.sh` script provide a simple way of probing the current status of an
 example.

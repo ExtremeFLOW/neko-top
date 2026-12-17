@@ -92,6 +92,17 @@ a realistic speed while still surfacing compiler warnings. See the
 [setup script variables](@ref installation-setup) for the other build types
 and `CMAKE_BUILD_TYPE`.
 
+## Test logs {#testing-logs}
+
+Neko-TOP has its own log, `nekotop_log` from the `nekotop_logger` module, next
+to Neko's `neko_log`; see [Logs](@ref examples-logs) for what goes where. The
+tests that set log files in their CMake `ENVIRONMENT` name them
+`<test>_neko.log` (`NEKO_LOG_FILE`) and `<test>_neko-top.log`
+(`NEKO_TOP_LOG_FILE`) so that the logs of different tests do not overwrite
+each other. A test that reads its log, for instance to count warnings, needs
+`NEKO_TOP_LOG_FILE` set; otherwise the Neko-TOP log goes to the standard
+output.
+
 ## Runtime checks {#testing-runtime-checks}
 
 GNU builds can additionally enable bounds/do/pointer/recursion checking,

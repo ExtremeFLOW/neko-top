@@ -31,6 +31,7 @@ module objective_weight_continuation
   use objective, only: objective_wrapper_t, objective_factory
   use continuation_scheduler, only: nekotop_continuation
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use neko_top, only: neko_top_register_types
   use logger, only: neko_log
   use objectives_user, only: objectives_user_setup
@@ -64,6 +65,7 @@ contains
     initialized = .true.
 
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
     call neko_top_register_types()
   end subroutine setUp
 
