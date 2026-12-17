@@ -354,9 +354,11 @@ and the transfer of the modes, plus the adjoint run with the reconstruction of
 every state. To size `--time`, run a copy of the case with
 `optimization.solver.max_iterations` set to 2 on the `dev-g` partition (the
 `low_Re_2nodes` job script asks for 20 minutes there), subtract the start-up
-from the elapsed time that `sacct` reports, and scale. If the case sets the
-optimiser's `max_runtime`, keep `--time` at least as long; the case files of the
-examples do not set it.
+from the elapsed time that `sacct` reports, and scale. The example
+[Low-Re POD, pilot](@ref low-re-pod-pilot) is such a shortened `low_Re`, with a
+job script that records step times and memory. If the case sets the
+optimiser's `max_runtime`, keep `--time` at least as long; of the examples only
+the pilot sets it.
 
 **`NEKO_POD_OPEN_TIMEOUT`.** The Python driver starts waiting for Neko-TOP as
 soon as it starts, while Neko-TOP opens its side only after it has initialised
@@ -381,7 +383,8 @@ is a starting point and not a measurement.
 - **No requeue.** POD jobs are not set up for the optimiser's `max_runtime`
   pattern. The run scripts forward Neko-TOP's runtime-limit message to
   `error.log`, where the generic job function looks for it, but a requeued POD
-  job has not been run; the design iteration in flight is lost, and the mode
+  job has not been run ([Low-Re POD, pilot](@ref low-re-pod-pilot) is set up to
+  try it); the design iteration in flight is lost, and the mode
   files of the new job overwrite those of the old. The comment in the LUMI-G job
   scripts that the job is then requeued describes the generic mechanism, not a
   tested POD behaviour.
