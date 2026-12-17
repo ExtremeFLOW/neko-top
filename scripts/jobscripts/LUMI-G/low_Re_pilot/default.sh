@@ -136,6 +136,11 @@ source functions.sh
 # ============================================================================ #
 # Settings of the run
 
+# scripts/functions.sh requeues the job at the runtime limit only with
+# SCHEDULER=slurm. run.sh --submit exports it; this covers a job submitted
+# with sbatch directly.
+export SCHEDULER=${SCHEDULER:-slurm}
+
 export MPICH_GPU_SUPPORT_ENABLED=1
 # Cray MPICH on LUMI requires this for srun --multi-prog MPMD launches.
 export MPICH_DMAPP_APP_IS_WORLD=1
@@ -145,7 +150,7 @@ export MPICH_DMAPP_APP_IS_WORLD=1
 export SLURM_KILL_BAD_EXIT=1
 
 # GPU-aware MPI for the gather-scatter, the only variant that has been stable
-# on LUMI. The pilot reports what the Neko-TOP log says was used.
+# on LUMI. The pilot reports what Neko's log (neko.log) says was used.
 export NEKO_GS_COMM=MPIGPU
 export NEKO_GS_STRTGY=3
 
