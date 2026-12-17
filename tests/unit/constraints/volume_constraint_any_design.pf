@@ -53,7 +53,7 @@ module volume_constraint_any_design
   use vector, only: vector_t
   use coefs, only: coef_t
   use num_types, only: rp
-  use math, only: glsum, glmax, glmin, glimax, glimin
+  use math, only: glsum, glmax, glmin, glimax, glimin, abscmp
   use comm, only: pe_rank
   use registry, only: neko_registry
   use scratch_registry, only: neko_scratch_registry
@@ -427,7 +427,7 @@ contains
     ! would be constant without one, or the mapping is inert, and the mask
     ! must zero it outside.
     scale = glmax(abs(s_b%x), n)
-    inside = s_b%x .ne. 0.0_rp
+    inside = abscmp(scale, 0.0_rp)
     @assertGreaterThan(glmax([maxval(s_b%x, mask = inside)], 1) - &
          glmin([minval(s_b%x, mask = inside)], 1), 1.0e-2_rp * scale, &
          "filter is inert")
@@ -703,7 +703,7 @@ contains
     real(kind=rp), intent(in) :: x
     real(kind=rp) :: y
 
-    if (glmax([x], 1) .eq. glmin([x], 1)) then
+    if (abscmp(glmax([x], 1), glmin([x], 1))) then
        y = x
     else
        y = huge(x)
