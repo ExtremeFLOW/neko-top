@@ -192,15 +192,15 @@ module mma
   ! interface for cpu backend module subroutines
 
   interface
-     !> CPU update function, runs one iteration of MMA.
-     !! @param this The MMA object.
-     !! @param iter The outer iteration number.
-     !! @param x The design variables, updated in place.
-     !! @param df0dx The sensitivities of the objective.
-     !! @param fval The constraint values, of size m. Required when m > 0,
-     !! not referenced when m = 0.
-     !! @param dfdx The constraint sensitivities, m x n. Required when
-     !! m > 0, not referenced when m = 0.
+     ! CPU update function, runs one iteration of MMA.
+     ! @param this The MMA object.
+     ! @param iter The outer iteration number.
+     ! @param x The design variables, updated in place.
+     ! @param df0dx The sensitivities of the objective.
+     ! @param fval The constraint values, of size m. Required when m > 0,
+     ! not referenced when m = 0.
+     ! @param dfdx The constraint sensitivities, m x n. Required when
+     ! m > 0, not referenced when m = 0.
      module subroutine mma_update_cpu(this, iter, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        integer, intent(in) :: iter
@@ -210,14 +210,14 @@ module mma
        real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
      end subroutine mma_update_cpu
 
-     !> CPU KKT check for convergence.
-     !! @param this The MMA object.
-     !! @param x The design variables.
-     !! @param df0dx The sensitivities of the objective.
-     !! @param fval The constraint values, of size m. Required when m > 0,
-     !! not referenced when m = 0.
-     !! @param dfdx The constraint sensitivities, m x n. Required when
-     !! m > 0, not referenced when m = 0.
+     ! CPU KKT check for convergence.
+     ! @param this The MMA object.
+     ! @param x The design variables.
+     ! @param df0dx The sensitivities of the objective.
+     ! @param fval The constraint values, of size m. Required when m > 0,
+     ! not referenced when m = 0.
+     ! @param dfdx The constraint sensitivities, m x n. Required when
+     ! m > 0, not referenced when m = 0.
      module subroutine mma_KKT_cpu(this, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        real(kind=rp), dimension(this%n), intent(in) :: x
@@ -229,16 +229,16 @@ module mma
      ! ========================================================================== !
      ! interface for device backend module subroutines
 
-     !> Device update function, runs one iteration of MMA.
-     !! @param this The MMA object.
-     !! @param iter The outer iteration number.
-     !! @param x The device pointer of the design variables, updated in
-     !! place.
-     !! @param df0dx The device pointer of the sensitivities of the objective.
-     !! @param fval The device pointer of the constraint values. Required
-     !! when m > 0, not referenced when m = 0.
-     !! @param dfdx The device pointer of the constraint sensitivities.
-     !! Required when m > 0, not referenced when m = 0.
+     ! Device update function, runs one iteration of MMA.
+     ! @param this The MMA object.
+     ! @param iter The outer iteration number.
+     ! @param x The device pointer of the design variables, updated in
+     ! place.
+     ! @param df0dx The device pointer of the sensitivities of the objective.
+     ! @param fval The device pointer of the constraint values. Required
+     ! when m > 0, not referenced when m = 0.
+     ! @param dfdx The device pointer of the constraint sensitivities.
+     ! Required when m > 0, not referenced when m = 0.
      module subroutine mma_update_device(this, iter, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        integer, intent(in) :: iter
@@ -247,14 +247,14 @@ module mma
        type(c_ptr), intent(in), optional :: fval, dfdx
      end subroutine mma_update_device
 
-     !> Device KKT check for convergence.
-     !! @param this The MMA object.
-     !! @param x The device pointer of the design variables.
-     !! @param df0dx The device pointer of the sensitivities of the objective.
-     !! @param fval The device pointer of the constraint values. Required
-     !! when m > 0, not referenced when m = 0.
-     !! @param dfdx The device pointer of the constraint sensitivities.
-     !! Required when m > 0, not referenced when m = 0.
+     ! Device KKT check for convergence.
+     ! @param this The MMA object.
+     ! @param x The device pointer of the design variables.
+     ! @param df0dx The device pointer of the sensitivities of the objective.
+     ! @param fval The device pointer of the constraint values. Required
+     ! when m > 0, not referenced when m = 0.
+     ! @param dfdx The device pointer of the constraint sensitivities.
+     ! Required when m > 0, not referenced when m = 0.
      module subroutine mma_KKT_device(this, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        type(c_ptr), intent(in) :: x, df0dx
