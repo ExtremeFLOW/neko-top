@@ -136,11 +136,11 @@ if [ -n "$CLUSTER" ]; then
     esac
 
     if command -v bsub >/dev/null 2>&1; then
-	    SCHEDULER="lsf"
+        export SCHEDULER="lsf"
     elif command -v sbatch >/dev/null 2>&1; then
-	    SCHEDULER="slurm"
+        export SCHEDULER="slurm"
     else
-	    print >&2 "\e[1;31mUnrecognised scheduler\e[m"
+        print >&2 "\e[1;31mUnrecognised scheduler\e[m"
     fi
 fi
 
