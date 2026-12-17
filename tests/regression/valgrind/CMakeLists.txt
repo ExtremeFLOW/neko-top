@@ -52,7 +52,7 @@ add_test(NAME regression_valgrind_steady_mixer
         NEKO_DIR=${neko_PREFIX}
         NEKO_LOG_FILE=valgrind_neko.log
         NEKO_TOP_LOG_FILE=valgrind_neko-top.log
-        OMP_NUM_THREADS=8
+        OMP_NUM_THREADS=1
         OPENBLAS_NUM_THREADS=1
         VALGRIND_MESH_NX=8
         VALGRIND_MESH_NY=2
@@ -80,7 +80,7 @@ add_test(NAME regression_valgrind_unsteady_mixer
         NEKO_DIR=${neko_PREFIX}
         NEKO_LOG_FILE=valgrind_neko.log
         NEKO_TOP_LOG_FILE=valgrind_neko-top.log
-        OMP_NUM_THREADS=8
+        OMP_NUM_THREADS=1
         OPENBLAS_NUM_THREADS=1
         VALGRIND_MESH_NX=8
         VALGRIND_MESH_NY=2

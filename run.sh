@@ -38,7 +38,7 @@ function help() {
     printf "  -%-1s %-60s\n" "NEKO_DIR" "Path to the Neko installation."
     printf "  -%-1s %-60s\n" "NPROCS" "Same as -p, --procs."
     printf "  -%-1s %-60s\n" "OMP_NUM_THREADS" "OpenMP threads per rank, if Neko was built with OpenMP."
-    printf "  %-16s %-60s\n" "" "run.sh never sets it; with --submit, the job script in"
+    printf "  %-16s %-60s\n" "" "Defaults to 1; with --submit, the job script in"
     printf "  %-16s %-60s\n" "" "scripts/jobscripts/<CLUSTER>/ may set it."
 
     printf "\n\e[4mAvailable case files:\e[0m\n"

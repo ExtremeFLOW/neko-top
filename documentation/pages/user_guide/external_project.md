@@ -30,9 +30,9 @@ Neko and JSON-Fortran are not installed with Neko-TOP. The package
 configuration records the directories in which pkg-config found them when
 Neko-TOP was built, and finds them there again, so they must stay in place.
 It also records the device backend, and stops with an error if the Neko it
-finds was built for another one. The other dependencies, MPI, OpenMP,
-BLAS/LAPACK, HDF5 and the CUDA or HIP libraries of a device build, are found
-with `find_package` as in the build of Neko-TOP:
+finds was built for another one. The other dependencies, MPI, OpenMP if Neko
+was built with it, BLAS/LAPACK, HDF5 and the CUDA or HIP libraries of a device
+build, are found with `find_package` as in the build of Neko-TOP:
 
 - HDF5 is looked for where the build of Neko-TOP found it, if that still
   exists, unless `HDF5_ROOT` is set, as a CMake or an environment variable.

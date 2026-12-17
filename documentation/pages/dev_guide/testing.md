@@ -53,6 +53,13 @@ wraps these: `unit` and `regression` run `ctest -L <name>`, while
 `sensitivity` and `mma` run `tests/regression/sensitivity/run.sh` and
 `tests/regression/mma/run.sh`.
 
+The tests run with one OpenMP thread per rank, which only matters if Neko was
+built with OpenMP: both `ctest` (through `tests/CTestCustom.cmake`, copied to
+the build tree) and `tests/test.sh` set `OMP_NUM_THREADS=1` when it is not set
+in the environment. Export another value to test threaded runs. Tests that set
+`OMP_NUM_THREADS` themselves, such as the valgrind and checkpointing tests,
+always run with one thread.
+
 The sensitivity regression tests compare the adjoint gradient with finite
 differences. The fast tier (the unsteady cases) always runs. The slow tier (the
 steady-state cases, about 50 minutes in total) is skipped unless `NEKO_TOP_RUN_SENSITIVITY_REGRESSION` is set to a non-empty

@@ -16,6 +16,8 @@ function help() {
     echo -e "\t-q, --quiet       Suppress output"
     echo -e "\t-d, --device      Device type to compile for: CPU (default),"
     echo -e "\t                  CUDA or HIP"
+    echo -e "\t    --openmp      Build Neko with OpenMP (default: off). Neko-TOP"
+    echo -e "\t                  uses OpenMP if the Neko it finds does"
     echo -e "\t-j, --jobs N      Number of parallel build jobs (default: no"
     echo -e "\t                  limit)"
     echo -e "\t-e, --examples    Build the examples"
@@ -63,13 +65,14 @@ BUILD_JOBS=""
 
 NEKO_CLEAN=false
 NEKO_TEST=OFF
+NEKO_OPENMP=false
 
 # Load the environment files.
 source $MAIN_DIR/config/dependency-versions.env
 [ -f $MAIN_DIR/prepare.env ] && source $MAIN_DIR/prepare.env
 
 # List possible options
-OPTIONS=help,tests,clean,clean-neko,test-neko,quiet,device:,docs,examples,jobs:
+OPTIONS=help,tests,clean,clean-neko,test-neko,quiet,device:,docs,examples,jobs:,openmp
 OPT=h,t,c,q,d:,e,j:
 
 # Parse the inputs for options
@@ -91,6 +94,7 @@ while true; do
     "--docs") DOCS="ON" && shift ;;             # Build the documentation
     "--clean-neko") NEKO_CLEAN=true && shift ;; # Clean Neko
     "--test-neko") NEKO_TEST="true" && shift ;; # Test Neko
+    "--openmp") NEKO_OPENMP=true && shift ;;    # Build Neko with OpenMP
 
     # End of options
     "--") shift && break ;;
@@ -100,7 +104,7 @@ done
 # Set Dependent Variables
 [ "$NEKO_CLEAN" == true ] && CLEAN=true
 
-export TEST CLEAN NEKO_CLEAN QUIET DEVICE_TYPE NEKO_TEST BUILD_JOBS
+export TEST CLEAN NEKO_CLEAN QUIET DEVICE_TYPE NEKO_TEST NEKO_OPENMP BUILD_JOBS
 
 # Check for valid settings
 
@@ -190,6 +194,10 @@ printf "\t$NEKO_DIR\n"
 printf "Supported features:\n"
 printf "\tMPI:           YES\n"
 printf "\tDevice:        $DEVICE_TYPE\n"
+printf "\tOpenMP:        " \
+    && grep -q '^HAVE_OPENMP:INTERNAL=TRUE$' "$MAIN_DIR/build/CMakeCache.txt" \
+        2>/dev/null \
+    && printf "YES\n" || printf "NO\n"
 printf "\tTests:         " && [[ "$TEST" == "ON" ]] && printf "YES\n" || printf "NO\n"
 printf "\tExamples:      " && [[ "$EXAMPLES" == "ON" ]] && printf "YES\n" || printf "NO\n"
 printf "\tDocumentation: " && [[ "$DOCS" == "ON" ]] && printf "YES\n" || printf "NO\n"
