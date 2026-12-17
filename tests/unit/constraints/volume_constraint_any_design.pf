@@ -343,6 +343,7 @@ contains
        rho = des%values%x
     end select
 
+    allocate(b(n))
     b = reshape(coef%B, [n])
     zone => neko_point_zone_registry%get_point_zone("optimization_domain")
     allocate(indicator(n))
@@ -435,7 +436,7 @@ contains
     call con_b%free()
     call con_t%free()
     call des%free()
-    deallocate(des)
+    deallocate(des, b, indicator, rho, inside)
     call brinkman%free()
     call free_simulation(sim)
     call parameters%destroy()
