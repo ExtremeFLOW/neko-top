@@ -99,14 +99,16 @@ listed under [Environment variables](@ref pod_env).
 
 In `results/POD_rugby_ball`:
 
-- `POD_rugby_ball.log`: Neko-TOP's log of rank 0, with one line `POD: streaming
+- `neko.log`: Neko's log of rank 0, with one line `POD: streaming
   snapshot at step <n>, t = <time>` per streamed snapshot of every forward run.
-  `scripts/functions.sh` sets `NEKO_LOG_FILE` to this name when `run.sh` runs
-  the example.
+  `neko-top.log` is Neko-TOP's own log of rank 0. `scripts/functions.sh` sets
+  `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE` to these names when `run.sh` runs the
+  example.
 - `mpmd_POD_rugby_ball.log`: the output of the Python driver, with its `POD
   energy capture` lines at the end of every forward run, and the standard error
   of both programs. If the example's own `run.sh` is started directly, without
-  `NEKO_LOG_FILE`, this file holds Neko-TOP's log as well.
+  `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE`, this file holds the logs of Neko and
+  Neko-TOP as well.
 - `pod_time_coeffs.csv`: the header `t,a1,...,a5` and one row per snapshot (121
   by the count above), overwritten at every iteration because `write_modes` is
   off.

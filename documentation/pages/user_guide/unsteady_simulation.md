@@ -531,8 +531,9 @@ more nodes needs to keep its file below that size.
 
 | File | Written by | Content |
 | ---- | ---------- | ------- |
-| `<case>.log` (for instance `low_Re.log`) | Neko-TOP rank 0, when `NEKO_LOG_FILE` is set | Neko-TOP's own log. The top-level `run.sh` and the LUMI-G job scripts set `NEKO_LOG_FILE` through `scripts/functions.sh` to the name of the case file with `.log`; Neko's logger then writes rank 0's log there and not to standard output. |
-| `mpmd.log`, or `mpmd_<case>.log` for the rugby ball | the launch script | the standard output and standard error of the launch; `LOG_FILE` renames it. Without `NEKO_LOG_FILE`, the log of Neko-TOP rank 0 is in it. With `NEKO_LOG_FILE`, it holds the output of the Python driver and the standard error of both programs. |
+| `neko.log` | Neko's logger, rank 0, when `NEKO_LOG_FILE` is set | Neko's log, which holds the lines of the simulation and of POD state recovery, such as `POD: streaming snapshot at step <n>`. The top-level `run.sh` and the LUMI-G job scripts set `NEKO_LOG_FILE` through `scripts/functions.sh`, to `neko.log` unless it is already set; Neko's logger then writes rank 0's log there and not to standard output. |
+| `neko-top.log` | Neko-TOP's logger, rank 0, when `NEKO_TOP_LOG_FILE` is set | Neko-TOP's own log, separate from Neko's: its banner and build information, and what the other Neko-TOP components write (optimiser, problem, design, mappings, MMA, objectives and constraints, checkpointing; the full list is in [Logs](@ref examples-logs)). `scripts/functions.sh` sets `NEKO_TOP_LOG_FILE` to `neko-top.log` unless it is already set. See [Logs](@ref examples-logs). |
+| `mpmd.log`, or `mpmd_<case>.log` for the rugby ball | the launch script | the standard output and standard error of the launch; `LOG_FILE` renames it. It holds the output of the Python driver and the standard error of both programs, and, for each of `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE` that is not set, the log of Neko or of Neko-TOP rank 0. |
 | `output.log`, `error.log` | `run.sh`, the job | `output.log` is what the example's run script prints (the Python, launcher and search paths in use, the launch line); `error.log` is its standard error, which includes the error lines of Neko-TOP and a failed launch. |
 | `pod_time_coeffs.csv` | driver, every forward run | header `t,a1,...,a<n_modes>`; one row per snapshot, the first at `t = 0` (the initial condition), then the time of each streamed state, measured as time steps times `dt` from the start of the forward run. With `write_modes`, the previous file is kept as `pod_time_coeffs_001.csv`, `_002`, and so on; otherwise it is overwritten. |
 | `pod_singular_values.csv` | driver, every forward run | header `iteration,total_energy,sigma1,...`; one row per forward run, `total_energy` being the sum of the squares of the kept singular values. The first forward run of a process keeps an existing file under a numbered name; later runs append. |
@@ -542,23 +543,25 @@ more nodes needs to keep its file below that size.
 
 #### Which log to read {#pod_logs}
 
-Which file holds what depends on how the run was started, because Neko's
-logger writes rank 0's log to the file named by `NEKO_LOG_FILE` when that
-variable is set, and to standard output otherwise.
+Which file holds what depends on how the run was started, because the logger
+of Neko writes rank 0's log to the file named by `NEKO_LOG_FILE` when that
+variable is set, and that of Neko-TOP to the file named by `NEKO_TOP_LOG_FILE`;
+a log whose variable is not set goes to standard output.
 
 - **`./run.sh <example>`, and a LUMI-G job** (`./run.sh --submit LUMI-G
   <example>`). The example is staged in `logs/<example>`, and
-  `scripts/functions.sh` sets `NEKO_LOG_FILE` to `<case>.log` before it calls
-  the example's `run.sh`. Neko-TOP's log of rank 0 is then in `<case>.log`
-  (`POD_rugby_ball.log`, `low_Re.log`, `low_Re_2nodes.log`). The file
+  `scripts/functions.sh` sets `NEKO_LOG_FILE` to `neko.log` and
+  `NEKO_TOP_LOG_FILE` to `neko-top.log` before it calls the example's
+  `run.sh`, unless you have set them. Neko's log of rank 0 is then in
+  `neko.log` and Neko-TOP's in `neko-top.log`. The file
   `mpmd.log`, or `mpmd_<case>.log` for the rugby ball, holds the output of the
   Python driver and the standard error of both programs. `output.log` and
   `error.log` are as in the table above. When the run ends without error,
   `run.sh` moves the files to `results/<example>`.
-- **The example's own `run.sh` started directly**, with `NEKO_LOG_FILE` unset:
-  `mpmd.log`, or `mpmd_<case>.log`, holds the output of both programs,
-  Neko-TOP's log included, and the run script prints on its own standard
-  output.
+- **The example's own `run.sh` started directly**, with `NEKO_LOG_FILE` and
+  `NEKO_TOP_LOG_FILE` unset: `mpmd.log`, or `mpmd_<case>.log`, holds the output
+  of both programs, the logs of Neko and of Neko-TOP included, and the run
+  script prints on its own standard output.
 
 A failure of the Python side appears in `mpmd*.log` as a traceback with every
 line prefixed by `[py world r=<rank>/<size>]`; one of Neko-TOP as `*** ERROR:`
@@ -573,14 +576,15 @@ effect), which is the quickest check that it read the case file you meant. The r
 script itself prints, before the launch, the Python, the MPI launcher and the
 search paths it uses.
 
-A healthy run shows one line of Neko-TOP per snapshot streamed in the forward
-run, of the form `POD: streaming snapshot at step <n>, t = <time>`, in
-`<case>.log` (in `mpmd*.log` for a direct start), and `POD energy capture` lines
-of the driver in `mpmd*.log` at the end of each forward run, followed by the
-reconstruction of the adjoint run. In `mpmd*.log` the pySEMTools log of the driver adds a
+A healthy run shows one line per snapshot streamed in the forward run, of the
+form `POD: streaming snapshot at step <n>, t = <time>`. It is written through
+Neko's log, so it is in `neko.log` (in `mpmd*.log` for a direct start), not in
+`neko-top.log`. The run also shows `POD energy capture` lines of the driver in
+`mpmd*.log` at the end of each forward run, followed by the reconstruction of
+the adjoint run. In `mpmd*.log` the pySEMTools log of the driver adds a
 line `Loaded snapshot in buffer in pos: <n>` per snapshot (unless
-`PYSEMTOOLS_HIDE_LOG=1` is set); Neko-TOP's own lines per time step and per
-snapshot are in `<case>.log`. If neither those lines nor the file
+`PYSEMTOOLS_HIDE_LOG=1` is set); Neko's own lines per time step and the lines
+per snapshot are in `neko.log`. If neither those lines nor the file
 size of the logs move for much longer than the time of a snapshot interval, the
 run is waiting: see [Failure behaviour](@ref pod_failure).
 
@@ -667,7 +671,7 @@ The example run scripts read, in addition:
 | `NEKO_RANKS`, `PY_RANKS` | rugby ball 6 and 6; `low_Re` 8 and 48 | Ranks of Neko-TOP and of the driver. |
 | `RUN_NODES`, `NEKO_RANKS_PER_NODE`, `PY_RANKS_PER_NODE` | `SLURM_NNODES` (else 2), 8, 48 | Layout of `low_Re_2nodes`; with `srun` the two per-node counts must add to 56. |
 | `NEKO_BIN` | `./neko`, else `../neko` (rugby ball) | The Neko-TOP executable. |
-| `LOG_FILE` | `mpmd.log` or `mpmd_<case>.log` | The log of the launch: output of the Python driver and standard error of both programs, and Neko-TOP's own log too if `NEKO_LOG_FILE` is not set (see [Which log to read](@ref pod_logs)). |
+| `LOG_FILE` | `mpmd.log` or `mpmd_<case>.log` | The log of the launch: output of the Python driver and standard error of both programs, and the logs of Neko and of Neko-TOP too if `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE` are not set (see [Which log to read](@ref pod_logs)). |
 | `CASE_FILE`, `PYTHON_SCRIPT` | the example case, `scripts/python/pod_state_recover.py` | `low_Re*` only. |
 | `NEKO_GS_COMM` | `MPI` | `low_Re*` under `srun` only: Neko's gather-scatter communication, which the script sets for the Neko ranks. |
 

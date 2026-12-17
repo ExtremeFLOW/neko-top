@@ -86,14 +86,15 @@ at once.
 
 In `results/low_Re`, once the run has ended without error:
 
-- `low_Re.log`: Neko-TOP's log of rank 0, with one line `POD: streaming snapshot
-  at step <n>, t = <time>` per streamed snapshot of every forward run. It is
-  written when `run.sh` or the job runs the example, because
-  `scripts/functions.sh` sets `NEKO_LOG_FILE`.
+- `neko.log`: Neko's log of rank 0, with one line `POD: streaming snapshot
+  at step <n>, t = <time>` per streamed snapshot of every forward run.
+  `neko-top.log` is Neko-TOP's own log of rank 0. Both are written when `run.sh`
+  or the job runs the example, because `scripts/functions.sh` sets
+  `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE`.
 - `mpmd.log`: the output of the Python driver, with its `POD energy capture`
   lines at the end of every forward run, and the standard error of both
-  programs. Without `NEKO_LOG_FILE`, in a direct start of the example's
-  `run.sh`, it holds Neko-TOP's log as well.
+  programs. Without `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE`, in a direct start
+  of the example's `run.sh`, it holds the logs of Neko and Neko-TOP as well.
 - `pod_time_coeffs.csv`: the header `t,a1,...,a21` and one row per snapshot (21
   by the count above), overwritten at every iteration because `write_modes` is
   off.

@@ -68,9 +68,10 @@ Python environment has to be active, or `PYTHON_BIN` set; see
 ## Expected output
 
 The same files as for [Low-Re POD](@ref low-re-pod), in `results/low_Re_2nodes`:
-`low_Re_2nodes.log` (Neko-TOP's log of rank 0), `mpmd.log` (the output of the
-Python driver and the standard error of both programs), `pod_time_coeffs.csv`
-with 21 rows (by arithmetic), and `pod_singular_values.csv`.
+`neko.log` (Neko's log of rank 0), `neko-top.log` (Neko-TOP's log of rank 0),
+`mpmd.log` (the output of the Python driver and the standard error of both
+programs), `pod_time_coeffs.csv` with 21 rows (by arithmetic), and
+`pod_singular_values.csv`.
 
 The agreement with the checkpoint recovery was measured only on a coarse
 version of `low_Re` (see [Measured agreement](@ref pod_measured)); this case,

@@ -20,7 +20,10 @@
 # optimiser's "max_runtime"; if you set it, keep this at least as long. The
 # optimiser stops before that limit and writes the checkpoint of its last
 # iteration, and scripts/functions.sh requeues the job, which resumes the
-# optimisation from that checkpoint. A requeued POD job has not been run.
+# optimisation from that checkpoint. The requeue happens only if SCHEDULER=slurm
+# is exported, which run.sh --submit does and the job inherits; a job submitted
+# with sbatch directly must export it itself. A requeued POD job has not been
+# run.
 # POD state recovery rejects only case.restart_file, a restart of the forward
 # run.
 #SBATCH --time=00-15:10:00
