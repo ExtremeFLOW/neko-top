@@ -68,16 +68,22 @@ adjoint solve). With these times the first part is expected to stop after
 iteration 2 (47 + 51 + 51 = 149 s after iteration 1, no stop; 47 + 93 + 46.5 =
 186.5 s after iteration 2, stop) and the second part to run iterations 3 and 4.
 These timings are from one run, made with a limit of 4 minutes, with which it
-finished all four iterations without stopping; the stop and the requeue
-themselves have not been exercised yet. A run more than about 10 % slower stops
-after iteration 1 already, and one more than about a quarter faster does not
-stop at all. How long the restarted part needs before its first iteration, and
-whether it needs a new forward and adjoint solve for it, has not been observed;
-if that start-up plus two iterations exceeds the threshold, the second part
-stops once more after iteration 3. A slower run stops earlier and is requeued
-more often; every part advances by at least one iteration, so there are at most
-three requeues. The job script refuses to start a part after the fourth requeue
-(`PILOT_MAX_RESTARTS`), so that a restart that does not advance cannot loop.
+finished all four iterations without stopping. The stop and the requeue have
+not been exercised on LUMI-G yet; on a reduced case without Slurm, the stop,
+the exit status 37 and the restart from the checkpoint gave results identical
+to an uninterrupted run. A run more than about 13 % slower stops after
+iteration 1 already (the check there is 149 s against the threshold of
+168.3 s), and one more than about a quarter faster does not stop at all. A
+restarted part first evaluates the restored design again (a forward and an
+adjoint solve) before its first iteration, so its start-up is at least as long
+as that of a fresh run. Whether the second part then fits two iterations under
+the limit is close with the measured LUMI-G times, so the pilot ends in two or
+three parts; if the start-up plus two iterations exceeds the threshold, the
+second part stops once more after iteration 3. A slower run stops earlier and
+is requeued more often; every part advances by at least one iteration, so there
+are at most three requeues. The job script refuses to start a part after the
+fourth requeue (`PILOT_MAX_RESTARTS`), so that a restart that does not advance
+cannot loop.
 
 ## Before submitting
 
