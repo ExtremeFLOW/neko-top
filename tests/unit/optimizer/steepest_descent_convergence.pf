@@ -28,6 +28,7 @@ module steepest_descent_convergence
   use optimizer, only: optimizer_t, optimizer_factory
   use continuation_scheduler, only: nekotop_continuation
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use comm, only: pe_rank, pe_size, NEKO_COMM, MPI_REAL_PRECISION
   use device, only: DEVICE_TO_HOST, HOST_TO_DEVICE
 
@@ -92,6 +93,7 @@ contains
     if (initialized_lock) return
     initialized_lock = .true.
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
   end subroutine setUp
 
   !> Free whatever the test built, even if an assertion returned early --

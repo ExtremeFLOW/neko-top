@@ -96,7 +96,6 @@ find_package(LAPACK QUIET)
 
 # Check for the optional libraries.
 find_package(MPI REQUIRED)
-find_package(OpenMP REQUIRED COMPONENTS Fortran)
 
 # We need PKG Config to find the JSON-Fortran and Neko libraries
 find_package(PkgConfig REQUIRED)
@@ -167,6 +166,35 @@ pkg_get_variable(DEVICE_TYPE neko backend)
 # Recorded for the installed package configuration
 pkg_get_variable(NEKO_PC_DIR neko pcfiledir)
 restore_pkg_config_path()
+
+# ............................................................................ #
+# OpenMP Support
+#
+# OpenMP is picked up through Neko: Neko-TOP uses it if, and only if, Neko was
+# configured with --enable-openmp. Neko then records the OpenMP flag its
+# configure found for the compiler in the Cflags of neko.pc. The flags below
+# are those Neko's configure tries (m4/ax_openmp.m4).
+
+set(_neko_openmp_flags
+    -fopenmp -qopenmp -openmp -homp -mp -Kopenmp -xopenmp -omp -qsmp=omp)
+set(_neko_has_openmp FALSE)
+foreach(_flag IN LISTS neko_CFLAGS_OTHER)
+    if (_flag IN_LIST _neko_openmp_flags)
+        set(_neko_has_openmp TRUE)
+    endif()
+endforeach()
+
+if (_neko_has_openmp)
+    # Provides the flags to link with, which neko.pc does not carry.
+    find_package(OpenMP REQUIRED COMPONENTS Fortran)
+    set(HAVE_OPENMP TRUE CACHE INTERNAL "Neko-TOP OpenMP support enabled")
+else()
+    set(HAVE_OPENMP FALSE CACHE INTERNAL "Neko-TOP OpenMP support disabled")
+endif()
+message(STATUS "OpenMP (through Neko): ${HAVE_OPENMP}")
+unset(_neko_openmp_flags)
+unset(_neko_has_openmp)
+unset(_flag)
 
 # ............................................................................ #
 # HDF5 Support

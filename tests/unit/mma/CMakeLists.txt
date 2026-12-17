@@ -48,7 +48,9 @@ add_dependencies(Unit
 
 set_tests_properties(mma_device_maxval3 PROPERTIES
     LABELS "unit;mma"
-    ENVIRONMENT "NEKO_LOG_FILE=mma_device_maxval3.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=mma_device_maxval3_neko.log;\
+NEKO_TOP_LOG_FILE=mma_device_maxval3_neko-top.log"
     TIMEOUT 120
 )
 
@@ -72,7 +74,9 @@ add_dependencies(Unit
 # Set test properties
 set_tests_properties(mma_kkt_nan PROPERTIES
     LABELS "unit;mma"
-    ENVIRONMENT "NEKO_LOG_FILE=mma_kkt_nan.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=mma_kkt_nan_neko.log;\
+NEKO_TOP_LOG_FILE=mma_kkt_nan_neko-top.log"
     TIMEOUT 120
 )
 
@@ -96,7 +100,9 @@ add_dependencies(Unit
 
 set_tests_properties(mma_empty_rank PROPERTIES
     LABELS "unit;mma"
-    ENVIRONMENT "NEKO_LOG_FILE=mma_empty_rank.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=mma_empty_rank_neko.log;\
+NEKO_TOP_LOG_FILE=mma_empty_rank_neko-top.log"
     TIMEOUT 120
 )
 
@@ -119,7 +125,9 @@ add_dependencies(Unit
 
 set_tests_properties(mma_dip_bisection PROPERTIES
     LABELS "unit;mma"
-    ENVIRONMENT "NEKO_LOG_FILE=mma_dip_bisection.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=mma_dip_bisection_neko.log;\
+NEKO_TOP_LOG_FILE=mma_dip_bisection_neko-top.log"
     TIMEOUT 120
 )
 
@@ -143,7 +151,9 @@ if (HAVE_HDF5)
 
     set_tests_properties(mma_checkpoint_cpu_backend PROPERTIES
         LABELS "unit;mma"
-        ENVIRONMENT "NEKO_LOG_FILE=mma_checkpoint_cpu_backend.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=mma_checkpoint_cpu_backend_neko.log;\
+NEKO_TOP_LOG_FILE=mma_checkpoint_cpu_backend_neko-top.log"
         TIMEOUT 120
     )
 
@@ -166,7 +176,9 @@ if (HAVE_HDF5)
 
     set_tests_properties(mma_empty_rank_hdf5 PROPERTIES
         LABELS "unit;mma"
-        ENVIRONMENT "NEKO_LOG_FILE=mma_empty_rank_hdf5.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=mma_empty_rank_hdf5_neko.log;\
+NEKO_TOP_LOG_FILE=mma_empty_rank_hdf5_neko-top.log"
         TIMEOUT 120
     )
 

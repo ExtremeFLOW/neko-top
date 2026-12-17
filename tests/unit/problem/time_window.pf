@@ -9,6 +9,7 @@ module time_window
   use pfunit
   use num_types, only: rp, dp
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use time_state, only: time_state_t
   use vector, only: vector_t
   use vector_math, only: vector_cfill
@@ -68,6 +69,7 @@ contains
     if (initialized) return
     initialized = .true.
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
 
   end subroutine setUp
 

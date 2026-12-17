@@ -31,22 +31,38 @@ function help() {
 function step_progress() {
     tac "$1" 2>/dev/null | LC_ALL=C awk -v adjoint="$2" '
         /[|] Adjoint / { seen = 1 }
-        /Starting (simulation|iteration)/ { exit }
+        /Starting simulation|Iteration [0-9]+ of [0-9]+/ { exit }
         /Step = +[0-9]+ +t = +[-+0-9.Ee]+ +[[] *[-0-9.]+% []]/ {
             if (adjoint != "" && !seen) next
             sub(/.*[[] */, ""); sub(/%.*/, ""); print; exit
         }'
 }
 
+# Print the last optimizer iteration in a log: the section header
+# "Iteration N of M", or "Iteration : N" when restarting from a checkpoint.
+# Iteration 0 is the evaluation of the initial design. Two matches cover a
+# partly written last line.
+# Usage: optimizer_iteration <log file>
+function optimizer_iteration() {
+    tac "$1" 2>/dev/null |
+        LC_ALL=C grep -a -m 2 -E -e 'Iteration +:' \
+            -e 'Iteration [0-9]+ of [0-9]+' |
+        LC_ALL=C awk '/Iteration +:[ \t]+[0-9]+[ \t]*$/ { print $NF; exit }
+            /Iteration [0-9]+ of [0-9]+/ {
+                sub(/.*Iteration /, ""); sub(/ .*/, ""); print; exit
+            }'
+}
+
 # Print the progress of a running example. A flow solve gives the percentage
 # of its last step, e.g. "[ 73.63% ]". An optimization gives the optimizer
 # iteration, the phase (F: forward, A: adjoint) and the completed fraction of
-# that phase, e.g. "[  12 A  26.37% ]"; this needs the default log level
-# (NEKO_LOG_LEVEL >= 1).
-# Usage: example_progress <log file> <case file> <output.log>
+# that phase, e.g. "[  12 A  26.37% ]"; this needs the default log levels
+# (NEKO_LOG_LEVEL and NEKO_TOP_LOG_LEVEL >= 1).
+# Usage: example_progress <Neko log> <case file> <output.log> [<Neko-TOP log>]
 function example_progress() {
-    local log=$1 case_file=$2 out=$3
+    local log=$1 case_file=$2 out=$3 top=${4:-$3}
     local iter marker phase=F pct unsteady=0
+    [ -f "$top" ] || top=$out
 
     if ! grep -Eq '"optimization"[[:space:]]*:' "$case_file"; then
         pct=$(step_progress "$log")
@@ -54,24 +70,18 @@ function example_progress() {
         return
     fi
 
-    # The iteration is printed to stdout: "Starting iteration N", or
-    # "Iteration : N" when restarting from a checkpoint. Iteration 0 is the
-    # evaluation of the initial design. Two matches cover a partly written
-    # last line.
-    iter=$(tac "$out" 2>/dev/null |
-        LC_ALL=C grep -a -m 2 -F -e 'Starting iteration' -e 'Iteration      :' |
-        LC_ALL=C awk '/(Starting iteration|Iteration +:)[ \t]+[0-9]+[ \t]*$/ {
-            print $NF; exit }')
+    # The iteration is in the Neko-TOP log, or in output.log without one.
+    iter=$(optimizer_iteration "$top")
 
     # The phase is that of the last solve started, "Starting simulation" or
     # "Adjoint Starting simulation"; the forward steps the adjoint re-runs
     # from its checkpoints print no such header. Only adjoint steps print
-    # "| Adjoint" solver rows, so one of those ends the search early. With the
-    # log in output.log, "Starting iteration" means the iteration's forward
-    # solve has not started yet.
+    # "| Adjoint" solver rows, so one of those ends the search early. With
+    # both logs in output.log, an iteration header means the iteration's
+    # forward solve has not started yet.
     marker=$(tac "$log" 2>/dev/null |
-        LC_ALL=C grep -a -m 1 -F -e '| Adjoint ' -e 'Starting simulation' \
-            -e 'Starting iteration')
+        LC_ALL=C grep -a -m 1 -E -e '[|] Adjoint ' -e 'Starting simulation' \
+            -e 'Iteration [0-9]+ of [0-9]+')
     if [ -z "$marker" ]; then
         # Nothing solved yet, or an optimization without a flow solve.
         [ -n "$iter" ] && printf '[%4d ]' "$iter"
@@ -85,9 +95,9 @@ function example_progress() {
         pct=$(step_progress "$log")
     fi
 
-    # output.log is written at once, a separate log through a buffer: an
-    # iteration announced after the last flush has not shown its forward yet.
-    if [[ "$phase" == "A" && "$out" -nt "$log" ]]; then
+    # An iteration announced after the last flush of the Neko log has not
+    # shown its forward yet.
+    if [[ "$phase" == "A" && "$top" -nt "$log" ]]; then
         phase=F pct=""
     fi
 
@@ -102,6 +112,18 @@ function example_progress() {
             p = p < 0 ? 0 : p > 100 ? 100 : p
             printf "[ %3d %s %6.2f%% ]", i, ph, p
         }'
+}
+
+# The log files of the run script, see run() in scripts/functions.sh. A log
+# file set in NEKO_LOG_FILE or NEKO_TOP_LOG_FILE takes precedence.
+NEKO_LOG=${NEKO_LOG_FILE:-neko.log}
+NEKO_TOP_LOG=${NEKO_TOP_LOG_FILE:-neko-top.log}
+
+# Print the path of a log file: an absolute name as it is, a relative one in
+# the log directory of the example.
+# Usage: log_path <log file> <log directory>
+function log_path() {
+    if [[ "$1" == /* ]]; then echo "$1"; else echo "$2/$1"; fi
 }
 
 # Variable setups
@@ -160,9 +182,10 @@ for test in ${tests[@]}; do
 
     # If the last entry of the output file is a requeue report that.
     if $(tail -n 1 $LPATH/$test/output.log | xargs | grep -qe "Job"); then
-        iter=$(tac "$LPATH/$test/output.log" 2>/dev/null |
-            LC_ALL=C grep -a -m 2 -F -e 'Iteration      :' |
-            LC_ALL=C awk '/(Iteration +:)[ \t]+[0-9]+[ \t]*$/ { print $NF; exit }')
+        # The iteration is in the Neko-TOP log, or in output.log without one.
+        toplogfile=$(log_path "$NEKO_TOP_LOG" "$LPATH/$test")
+        [ -f "$toplogfile" ] || toplogfile=$LPATH/$test/output.log
+        iter=$(optimizer_iteration "$toplogfile")
 
         printf '\t%-12s [ %3d ] %-s\n' "Requeued:" "$iter" "$test"
         continue
@@ -190,7 +213,8 @@ for test in ${tests[@]}; do
             printf '\t%-12s %s %-s\n' "Pending:" "$test"
         elif [ ${#file} -gt 0 ]; then
             for f in ${file[@]}; do
-                logfile=${f%.*}.log
+                logfile=$(log_path "$NEKO_LOG" "$LPATH/$test")
+                toplogfile=$(log_path "$NEKO_TOP_LOG" "$LPATH/$test")
 
                 # Without NEKO_LOG_FILE, Neko writes its log to stdout, which
                 # ends up in output.log next to the iteration lines.
@@ -207,7 +231,8 @@ for test in ${tests[@]}; do
                     stat="Complete:"
                 else
                     stat="Running:"
-                    progress=$(example_progress "$logfile" "$f" "$LPATH/$test/output.log")
+                    progress=$(example_progress "$logfile" "$f" \
+                        "$LPATH/$test/output.log" "$toplogfile")
                 fi
                 printf '\t\e[1;33m%-12s\e[m' "$stat"
                 if [[ "$stat" == "Running:" && ! -z "$progress" ]]; then

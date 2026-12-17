@@ -47,6 +47,7 @@ module mapping_pde_filter_lifecycle
   use device, only: device_init, device_finalize, device_memcpy, &
        HOST_TO_DEVICE, DEVICE_TO_HOST
   use logger, only: neko_log
+  use nekotop_logger, only: nekotop_log
   use utils, only: throw_error, default_throw_error
   implicit none
 
@@ -79,12 +80,14 @@ contains
     end if
     call comm_init
     call neko_log%init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
   end subroutine setUp
 
   subroutine tearDown(this)
     class(test_pde_filter_lifecycle), intent(inout) :: this
     ! A test that fails early must not leave neko_error redirected.
     throw_error => default_throw_error
+    call nekotop_log%free()
     call neko_log%free()
     if (NEKO_BCKND_DEVICE .eq. 1) then
        call device_finalize
