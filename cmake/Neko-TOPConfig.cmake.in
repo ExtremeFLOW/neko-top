@@ -178,17 +178,21 @@ if ("@HAVE_OPENMP@")
     set(_neko_top_openmp_flags "@NEKO_OPENMP_FLAGS@")
     get_target_property(_neko_top_options PkgConfig::neko
         INTERFACE_COMPILE_OPTIONS)
-    set(_neko_top_fortran_options "")
-    foreach(_neko_top_flag IN LISTS _neko_top_options)
-        list(FIND _neko_top_openmp_flags "${_neko_top_flag}" _neko_top_index)
-        if (NOT _neko_top_index EQUAL -1)
-            set(_neko_top_flag
-                "$<$<COMPILE_LANGUAGE:Fortran>:${_neko_top_flag}>")
-        endif()
-        list(APPEND _neko_top_fortran_options "${_neko_top_flag}")
-    endforeach()
-    set_property(TARGET PkgConfig::neko
-        PROPERTY INTERFACE_COMPILE_OPTIONS "${_neko_top_fortran_options}")
+    # Unset (NOTFOUND) if the caller created PkgConfig::neko without Cflags.
+    if (_neko_top_options)
+        set(_neko_top_fortran_options "")
+        foreach(_neko_top_flag IN LISTS _neko_top_options)
+            list(FIND _neko_top_openmp_flags "${_neko_top_flag}"
+                _neko_top_index)
+            if (NOT _neko_top_index EQUAL -1)
+                set(_neko_top_flag
+                    "$<$<COMPILE_LANGUAGE:Fortran>:${_neko_top_flag}>")
+            endif()
+            list(APPEND _neko_top_fortran_options "${_neko_top_flag}")
+        endforeach()
+        set_property(TARGET PkgConfig::neko
+            PROPERTY INTERFACE_COMPILE_OPTIONS "${_neko_top_fortran_options}")
+    endif()
     unset(_neko_top_openmp_flags)
     unset(_neko_top_options)
     unset(_neko_top_fortran_options)

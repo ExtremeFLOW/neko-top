@@ -306,15 +306,18 @@ if (NEKO_OPENMP_FLAGS)
     # installed package configuration.
     get_target_property(_neko_options PkgConfig::neko
         INTERFACE_COMPILE_OPTIONS)
-    set(_neko_fortran_options "")
-    foreach(_flag IN LISTS _neko_options)
-        if (_flag IN_LIST NEKO_OPENMP_FLAGS)
-            set(_flag "$<$<COMPILE_LANGUAGE:Fortran>:${_flag}>")
-        endif()
-        list(APPEND _neko_fortran_options "${_flag}")
-    endforeach()
-    set_property(TARGET PkgConfig::neko
-        PROPERTY INTERFACE_COMPILE_OPTIONS "${_neko_fortran_options}")
+    # Unset (NOTFOUND) if PkgConfig::neko was created without Cflags.
+    if (_neko_options)
+        set(_neko_fortran_options "")
+        foreach(_flag IN LISTS _neko_options)
+            if (_flag IN_LIST NEKO_OPENMP_FLAGS)
+                set(_flag "$<$<COMPILE_LANGUAGE:Fortran>:${_flag}>")
+            endif()
+            list(APPEND _neko_fortran_options "${_flag}")
+        endforeach()
+        set_property(TARGET PkgConfig::neko
+            PROPERTY INTERFACE_COMPILE_OPTIONS "${_neko_fortran_options}")
+    endif()
     unset(_neko_options)
     unset(_neko_fortran_options)
 else()
