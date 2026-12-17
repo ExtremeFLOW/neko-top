@@ -176,11 +176,15 @@ OpenMP is opt-in and is enabled in Neko: `--openmp` adds `--enable-openmp` to
 Neko's `configure`. Neko-TOP has no switch of its own. It uses OpenMP if, and
 only if, the Neko it finds was built with it, which CMake reads from the OpenMP
 flag in the `Cflags` of `neko.pc` and reports as `OpenMP (through Neko)` when
-configuring. As for the device type, `./setup.sh --openmp` stops if an existing
-Neko installation was built without OpenMP; add `--clean-neko` to reconfigure
-and rebuild it. Without `--openmp` an existing Neko is used as it is, with or
-without OpenMP. `run.sh`, `tests/test.sh` and `ctest` use one thread per rank
-unless `OMP_NUM_THREADS` is set.
+configuring. OpenMP flags given to Neko only through `NEKO_FCFLAGS` or
+`NEKO_CFLAGS` do not reach `neko.pc`, so Neko-TOP does not see them; with the
+Cray compiler and a GPU target module the executables then fail to link with
+`undefined reference to '__tgt_unregister_lib'`. Request OpenMP with
+`--openmp` instead. As for the device type, `./setup.sh --openmp` stops if an
+existing Neko installation was built without OpenMP; add `--clean-neko` to
+reconfigure and rebuild it. Without `--openmp` an existing Neko is used as it
+is, with or without OpenMP. `run.sh`, `tests/test.sh` and `ctest` use one
+thread per rank unless `OMP_NUM_THREADS` is set.
 
 When Neko-TOP is configured with CMake directly rather than through `setup.sh`,
 an installation found under `NEKO_DIR` or `JSON_FORTRAN_DIR`, including their
