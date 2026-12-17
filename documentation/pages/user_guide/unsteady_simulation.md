@@ -614,10 +614,11 @@ What can still leave a job waiting:
 - The first stream opens. Each side waits for the other, up to a time-out (see
   `NEKO_POD_OPEN_TIMEOUT`). On the Neko side the time-out is set inside Neko and
   cannot be changed from Neko-TOP. Neko's Fortran interface to its C++ layer
-  declares the argument without `value`, while the C++ function takes it by
-  value (`src/io/data_streamer.F90`, `src/io/nek_adios2.cpp`), so the C++ layer
-  need not receive the number of seconds Neko means; this has not been tested,
-  and it is a matter for Neko itself.
+  declares the argument without `value`, so a Neko whose C++ function takes it
+  by value (`src/io/data_streamer.F90`, `src/io/nek_adios2.cpp`) does not hand
+  the number of seconds Neko means to ADIOS2, and its ranks may stop at once;
+  see the troubleshooting entry on `SstReader did not find active Writer contact
+  info` below.
 - The two sides disagreeing on the number of fields per snapshot. The driver
   counts the scalars from the case file in the way Neko does, so this should not
   happen with an unmodified case file.
@@ -675,6 +676,36 @@ first.
   available in such a build; the POD job scripts select an MPI one
   (`NEKO_GS_COMM`). The remedy has not been rerun on LUMI-G since. See also
   [POD on LUMI-G](@ref lumi-pod-steps).
+- All Neko ranks abort a few seconds after Neko starts, before the first solve,
+  and `mpmd.log` holds
+
+  ```
+  terminate called after throwing an instance of 'std::runtime_error'
+    what():  SstReader did not find active Writer contact info in file "globalArray_py2f.sst". Timeout or non-current SST contact file?
+  ```
+
+  after which `srun` or `mpirun` stops the Python ranks. The failure is
+  intermittent: the same binaries can pass on the next launch. Both contact
+  files, `globalArray_f2py.sst` and `globalArray_py2f.sst`, are left in the run
+  directory. The cause is in Neko. In versions in which `adios2_initialize_` in
+  `src/io/nek_adios2.cpp` takes the stream-open time-out by value (`const int
+  timeout_seconds`), the ADIOS2 SST engine receives a meaningless
+  `OpenTimeoutSecs`, because the Fortran side passes the argument by reference.
+  In about half of the launches Neko's reader then does not wait for the Python
+  driver to create `globalArray_py2f.sst` and gives up at once. The remedy is a
+  Neko in which that argument is a pointer (`const int *timeout_seconds`,
+  dereferenced in the `SetParameters` call), a two-line change in that one
+  file. Rebuild and install Neko, then relink Neko-TOP, which links `libneko.a`
+  statically. To tell which Neko you have, look at that line of
+  `nek_adios2.cpp` in its sources. To tell from a run, set the environment
+  variable `SstVerbose=4`: SST then prints `Looking for writer contact in file
+  globalArray_py2f.sst, with timeout <N> secs`, and `N` must be 300, the default
+  of Neko's streamer. Two similar failures have other causes. The same exception
+  from the Python ranks, about `globalArray_f2py.sst`, after the open time-out
+  (`NEKO_POD_OPEN_TIMEOUT`, 300 s by default) means that Neko never opened its
+  stream: look for an error of Neko earlier in the logs. Stale contact files of
+  an interrupted run are removed by the launch scripts (see
+  [Failure behaviour](@ref pod_failure)).
 
 ### Environment variables {#pod_env}
 

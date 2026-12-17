@@ -389,7 +389,10 @@ stops at configure if `ADIOS2_DIR` is set and the Neko it links was built
 without ADIOS2, and tells you to rebuild Neko (`./setup.sh --clean-neko`, with
 `ADIOS2_DIR` set) or to unset `ADIOS2_DIR`. A Neko you configured yourself
 needs `--with-adios2=<ADIOS2 prefix>` in its `configure` call and the ADIOS2 C++
-libraries in `LIBS` (see the note below).
+libraries in `LIBS` (see the note below). In `src/io/nek_adios2.cpp` of that
+Neko, `adios2_initialize_` has to take the stream-open time-out as a pointer
+(`const int *timeout_seconds`), not by value; see
+[Troubleshooting](@ref pod_troubleshooting).
 
 \note The ADIOS2 C++ libraries have to follow `libneko.a` on the link line, which
 `setup.sh` takes care of (it asks `adios2-config`, and adds `-lstdc++`). Add to
