@@ -72,6 +72,7 @@ contains
     class(test_mma_optimizer_log), intent(inout) :: this
     type(json_file) :: parameters
     character(len=1024) :: header, row
+    character(len=:), allocatable :: msg
     integer :: unit, ios
 
     call this%des%init([0.25_rp, 0.5_rp, 0.75_rp])
@@ -96,8 +97,8 @@ contains
     @assertTrue(index(header, 'KKTmax') .gt. 0, message = trim(header))
     @assertTrue(index(header, 'KKTnorm2') .gt. 0, message = trim(header))
     @assertEqual(0, index(header, 'scaling factor'), message = trim(header))
-    @assertEqual(count_fields(header), count_fields(row), &
-         message = "fields of the header and the row")
+    msg = "fields of the header and the row"
+    @assertEqual(count_fields(header), count_fields(row), message = msg)
   end subroutine no_scaling_factor_without_constraints
 
   !> The number of comma-separated fields of a line.

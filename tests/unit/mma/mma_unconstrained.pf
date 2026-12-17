@@ -228,6 +228,8 @@ contains
     class(test_mma_unconstrained_case), intent(inout) :: this
     real(kind=rp), dimension(n_global) :: x_first, x_second, x_spread
     real(kind=rp), dimension(2) :: kkt_first, kkt_second, kkt_spread
+    real(kind=rp) :: diff
+    character(len=:), allocatable :: msg
 
     ! The runs with an empty rank go first, so that neither of them can
     ! pass on state left behind by the spread run
@@ -241,14 +243,16 @@ contains
     @assertTrue(maxval(abs(x_first - x0)) .gt. 0.05_rp, message = "moved")
     @assertTrue(kkt_first(1) .gt. 1.0e-3_rp, message = "residual not zero")
 
-    @assertEqual(0.0_rp, maxval(abs(x_second - x_first)), &
-         message = "design, either rank empty")
-    @assertEqual(0.0_rp, maxval(abs(kkt_second - kkt_first)), &
-         message = "KKT, either rank empty")
-    @assertEqual(0.0_rp, maxval(abs(x_spread - x_first)), tol_exact, &
-         message = "design, spread")
-    @assertEqual(0.0_rp, maxval(abs(kkt_spread - kkt_first) / kkt_first), &
-         tol_exact, message = "KKT, spread")
+    msg = "design, either rank empty"
+    @assertEqual(0.0_rp, maxval(abs(x_second - x_first)), message = msg)
+    msg = "KKT, either rank empty"
+    @assertEqual(0.0_rp, maxval(abs(kkt_second - kkt_first)), message = msg)
+    diff = maxval(abs(x_spread - x_first))
+    msg = "design, spread"
+    @assertEqual(0.0_rp, diff, tol_exact, message = msg)
+    diff = maxval(abs(kkt_spread - kkt_first) / kkt_first)
+    msg = "KKT, spread"
+    @assertEqual(0.0_rp, diff, tol_exact, message = msg)
 
   end subroutine empty_ranks_agree_with_spread
 
@@ -262,6 +266,8 @@ contains
     class(test_mma_unconstrained_case), intent(inout) :: this
     real(kind=rp), dimension(n_global) :: x_free, x_constrained
     real(kind=rp), dimension(2) :: kkt_free, kkt_constrained
+    real(kind=rp) :: diff
+    character(len=:), allocatable :: msg
     integer :: half
 
     half = n_global / 2
@@ -272,10 +278,11 @@ contains
     ! Guard against a vacuous pass: the designs have moved
     @assertTrue(maxval(abs(x_free - x0)) .gt. 0.2_rp, message = "moved")
 
-    @assertEqual(0.0_rp, maxval(abs(x_constrained - x_free)), 1.0e-8_rp, &
-         message = "design vs inactive constraint")
-    @assertEqual(kkt_free(1), kkt_constrained(1), 1.0e-8_rp, &
-         message = "KKT max-norm vs inactive constraint")
+    diff = maxval(abs(x_constrained - x_free))
+    msg = "design vs inactive constraint"
+    @assertEqual(0.0_rp, diff, 1.0e-8_rp, message = msg)
+    msg = "KKT max-norm vs inactive constraint"
+    @assertEqual(kkt_free(1), kkt_constrained(1), 1.0e-8_rp, message = msg)
 
   end subroutine same_design_as_inactive_constraint
 
@@ -284,7 +291,8 @@ contains
   @test(npes=[2])
   subroutine kkt_at_known_designs(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
-    real(kind=rp) :: expected_max, expected_norm
+    real(kind=rp) :: expected_max, expected_norm, residual
+    character(len=:), allocatable :: msg
     integer :: n, offset, j
 
     n = n_global / this%getNumProcesses()
@@ -305,10 +313,12 @@ contains
     expected_norm = sqrt(expected_norm)
 
     @assertTrue(expected_max .gt. 0.5_rp, message = "start is not optimal")
-    @assertEqual(expected_max, this%mma%get_residumax(), tol_exact, &
-         message = "max-norm at the start")
-    @assertEqual(expected_norm, this%mma%get_residunorm(), tol_exact, &
-         message = "2-norm at the start")
+    residual = this%mma%get_residumax()
+    msg = "max-norm at the start"
+    @assertEqual(expected_max, residual, tol_exact, message = msg)
+    residual = this%mma%get_residunorm()
+    msg = "2-norm at the start"
+    @assertEqual(expected_norm, residual, tol_exact, message = msg)
 
     ! At the minimiser the gradient of the interior variables is exactly
     ! zero, as x_j = t_j, and the variables on a bound have a gradient that
@@ -320,18 +330,18 @@ contains
     call evaluate(this%x, offset, this%df0dx)
     call this%mma%kkt(this%x, this%df0dx)
 
-    @assertEqual(0.0_rp, this%mma%get_residumax(), &
-         message = "max-norm, optimum")
-    @assertEqual(0.0_rp, this%mma%get_residunorm(), &
-         message = "2-norm, optimum")
+    msg = "max-norm, optimum"
+    @assertEqual(0.0_rp, this%mma%get_residumax(), message = msg)
+    msg = "2-norm, optimum"
+    @assertEqual(0.0_rp, this%mma%get_residunorm(), message = msg)
 
     ! The control: the same designs with the gradient of the variables on a
     ! bound flipped, so that it points into the box, are not stationary
     this%df0dx%x = -this%df0dx%x
     call this%df0dx%copy_from(HOST_TO_DEVICE, sync = .true.)
     call this%mma%kkt(this%x, this%df0dx)
-    @assertTrue(this%mma%get_residumax() .gt. 0.1_rp, &
-         message = "flipped gradient is not stationary")
+    msg = "flipped gradient is not stationary"
+    @assertTrue(this%mma%get_residumax() .gt. 0.1_rp, message = msg)
 
   end subroutine kkt_at_known_designs
 
@@ -394,6 +404,7 @@ contains
   @test(npes=[2])
   subroutine update_missing_constraint_data(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
+    character(len=:), allocatable :: msg
     integer :: n
 
     n = n_global / this%getNumProcesses()
@@ -406,8 +417,8 @@ contains
     n_errors = 0
     call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
     @assertEqual(0, n_errors, message = "errors, update with data")
-    @assertTrue(maxval(abs(this%x%x - x0)) .gt. 0.01_rp, &
-         message = "design moved with data")
+    msg = "design moved with data"
+    @assertTrue(maxval(abs(this%x%x - x0)) .gt. 0.01_rp, message = msg)
 
     ! Each of the other calls raises one error, and returns with the design
     ! left where it was
@@ -426,8 +437,8 @@ contains
     call this%mma%update(2, this%x%x, this%df0dx%x, dfdx = this%dfdx%x)
     @assertEqual(6, n_errors, message = "errors, cpu update, no fval")
 
-    @assertEqual(0.0_rp, maxval(abs(this%x%x - x0)), &
-         message = "design untouched by the failed updates")
+    msg = "design untouched by the failed updates"
+    @assertEqual(0.0_rp, maxval(abs(this%x%x - x0)), message = msg)
 
   end subroutine update_missing_constraint_data
 
@@ -435,6 +446,7 @@ contains
   subroutine kkt_missing_constraint_data(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
     real(kind=rp) :: residual
+    character(len=:), allocatable :: msg
     integer :: n
 
     n = n_global / this%getNumProcesses()
@@ -448,8 +460,8 @@ contains
     call this%mma%update(1, this%x, this%df0dx, this%fval, this%dfdx)
     call this%mma%kkt(this%x, this%df0dx, this%fval, this%dfdx)
     @assertEqual(0, n_errors, message = "errors, kkt with data")
-    @assertTrue(this%mma%get_residumax() .lt. huge(0.0_rp), &
-         message = "residual set with data")
+    msg = "residual set with data"
+    @assertTrue(this%mma%get_residumax() .lt. huge(0.0_rp), message = msg)
     residual = this%mma%get_residumax()
 
     ! Each of the other calls raises one error, and leaves the residual as
@@ -467,8 +479,8 @@ contains
     @assertEqual(5, n_errors, message = "errors, cpu kkt, no dfdx")
     call this%mma%kkt(this%x%x, this%df0dx%x, dfdx = this%dfdx%x)
     @assertEqual(6, n_errors, message = "errors, cpu kkt, no fval")
-    @assertEqual(residual, this%mma%get_residumax(), &
-         message = "residual untouched by the failed checks")
+    msg = "residual untouched by the failed checks"
+    @assertEqual(residual, this%mma%get_residumax(), message = msg)
 
   end subroutine kkt_missing_constraint_data
 
@@ -483,6 +495,7 @@ contains
     real(kind=rp) :: scale, scale_off
     logical :: auto_scale, auto_scale_off
     real(kind=rp), allocatable :: x_on(:)
+    character(len=:), allocatable :: msg
     integer :: n
 
     n = n_global / this%getNumProcesses()
@@ -523,8 +536,8 @@ contains
 
     ! Guard against a vacuous pass: the update moved the design
     @assertTrue(maxval(x_on) .lt. x0 - 0.01_rp, message = "design moved")
-    @assertEqual(0.0_rp, maxval(abs(this%x%x - x_on)), &
-         message = "design, auto_scale true vs false, m = 0")
+    msg = "design, auto_scale true vs false, m = 0"
+    @assertEqual(0.0_rp, maxval(abs(this%x%x - x_on)), message = msg)
     @assertEqual(scale_off, scale, message = "scale, auto_scale true vs false")
     @assertFalse(auto_scale_off, message = "auto_scale false, m = 0")
     deallocate(x_on)
@@ -546,6 +559,7 @@ contains
     real(kind=rp) :: scale
     logical :: auto_scale
     real(kind=rp), allocatable :: x_set(:), xmin(:), xmax(:)
+    character(len=:), allocatable :: msg
     integer :: n, logged(3), logged_m0(3), logged_m1(3)
 
     n = n_global / this%getNumProcesses()
@@ -599,8 +613,8 @@ contains
 
     ! Guard against a vacuous pass: the update moved the design
     @assertTrue(maxval(x_set) .lt. x0 - 0.01_rp, message = "design moved")
-    @assertEqual(0.0_rp, maxval(abs(this%x%x - x_set)), &
-         message = "design, with vs without them, m = 0")
+    msg = "design, with vs without them, m = 0"
+    @assertEqual(0.0_rp, maxval(abs(this%x%x - x_set)), message = msg)
     if (pe_rank .eq. 0) then
        @assertTrue(all(logged .ge. 0), message = "log file not readable")
        @assertEqual(logged, logged_m0, message = "logged, m = 0")
@@ -811,6 +825,8 @@ contains
   !! @param this The test case, owning the objects.
   subroutine step_and_check(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
+    real(kind=rp) :: residual
+    character(len=:), allocatable :: msg
 
     call reset_design(this)
     call this%mma%update(1, this%x, this%df0dx)
@@ -823,10 +839,11 @@ contains
 
     ! The variables are strictly inside the box and the gradient is 1
     call this%mma%kkt(this%x, this%df0dx)
-    @assertEqual(1.0_rp, this%mma%get_residumax(), tol_exact, &
-         message = "max-norm, linear objective")
-    @assertEqual(sqrt(real(n_global, rp)), this%mma%get_residunorm(), &
-         tol_exact, message = "2-norm, linear objective")
+    msg = "max-norm, linear objective"
+    @assertEqual(1.0_rp, this%mma%get_residumax(), tol_exact, message = msg)
+    residual = this%mma%get_residunorm()
+    msg = "2-norm, linear objective"
+    @assertEqual(sqrt(real(n_global, rp)), residual, tol_exact, message = msg)
 
   end subroutine step_and_check
 
@@ -1003,6 +1020,8 @@ contains
     character(len=*), intent(in) :: bcknd
     real(kind=rp), dimension(n_global) :: x_final, x_exact
     real(kind=rp), dimension(2) :: kkt, kkt_first
+    real(kind=rp) :: diff, tol_norm
+    character(len=:), allocatable :: msg
     logical, dimension(n_global) :: inside
     integer :: j
 
@@ -1019,23 +1038,26 @@ contains
 
     ! Guard against a vacuous pass: the minimiser is far from the start, on
     ! both bounds and inside, and the residual started far from zero
-    @assertTrue(maxval(abs(x_exact - x0)) .gt. 0.4_rp, &
-         message = "minimiser far from the start")
+    msg = "minimiser far from the start"
+    @assertTrue(maxval(abs(x_exact - x0)) .gt. 0.4_rp, message = msg)
     ! The minimiser is clipped to the box, so that it is on a bound exactly
     ! when it is not inside it
     @assertTrue(count(x_exact .ge. 1.0_rp) .ge. 1, message = "upper bound")
     @assertTrue(count(x_exact .le. 0.0_rp) .ge. 1, message = "lower bound")
     @assertTrue(count(inside) .ge. 1, message = "inside the box")
-    @assertTrue(kkt_first(1) .gt. 100.0_rp * tol_kkt, &
-         message = "residual after one step")
+    msg = "residual after one step"
+    @assertTrue(kkt_first(1) .gt. 100.0_rp * tol_kkt, message = msg)
 
-    @assertEqual(0.0_rp, maxval(abs(x_final - x_exact), mask = inside), &
-         tol_design, message = "design inside the box")
-    @assertEqual(0.0_rp, maxval(abs(x_final - x_exact), mask = .not. inside), &
-         tol_exact, message = "design on the bounds")
+    diff = maxval(abs(x_final - x_exact), mask = inside)
+    msg = "design inside the box"
+    @assertEqual(0.0_rp, diff, tol_design, message = msg)
+    diff = maxval(abs(x_final - x_exact), mask = .not. inside)
+    msg = "design on the bounds"
+    @assertEqual(0.0_rp, diff, tol_exact, message = msg)
     @assertEqual(0.0_rp, kkt(1), tol_kkt, message = "KKT max-norm")
-    @assertEqual(0.0_rp, kkt(2), sqrt(real(n_global, rp)) * tol_kkt, &
-         message = "KKT 2-norm")
+    tol_norm = sqrt(real(n_global, rp)) * tol_kkt
+    msg = "KKT 2-norm"
+    @assertEqual(0.0_rp, kkt(2), tol_norm, message = msg)
 
   end subroutine solve_and_check
 

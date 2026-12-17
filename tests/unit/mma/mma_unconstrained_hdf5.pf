@@ -193,6 +193,7 @@ contains
   @test(npes=[2])
   subroutine other_m_mismatch(this)
     class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+    character(len=:), allocatable :: msg
     integer :: n, offset
 
     n = n_global / 2
@@ -211,8 +212,8 @@ contains
 
     ! m = 2 of an earlier version into m = 0
     call make_legacy('mma_unconstrained_m2.h5')
-    @assertEqual(0, has_format('mma_unconstrained_m2.h5'), &
-         message = "format attribute removed, m = 2")
+    msg = "format attribute removed, m = 2"
+    @assertEqual(0, has_format('mma_unconstrained_m2.h5'), message = msg)
     call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
     call count_load_errors(this%loaded, 'mma_unconstrained_m2.h5')
     @assertEqual(1, n_errors, message = "errors, earlier m = 2 into m = 0")
@@ -225,8 +226,8 @@ contains
     @assertEqual(1, n_errors, message = "errors, m = 1 into m = 2")
 
     ! m = 1 of this version into m = 0
-    @assertEqual(1, has_format('mma_unconstrained_m1.h5'), &
-         message = "format attribute, m = 1")
+    msg = "format attribute, m = 1"
+    @assertEqual(1, has_format('mma_unconstrained_m1.h5'), message = msg)
     call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
     call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
     @assertEqual(1, n_errors, message = "errors, m = 1 into m = 0")
@@ -273,7 +274,8 @@ contains
     real(kind=rp), dimension(n_global) :: x_initial, x_updated
     real(kind=rp), dimension(n_global) :: x_saved_next, x_loaded_next
     real(kind=rp), dimension(n_global, size(dist_names)) :: first, second
-    real(kind=rp) :: checks(8)
+    real(kind=rp) :: checks(8), diff
+    character(len=:), allocatable :: msg
     integer :: n, offset, k, iter, ierr, n_older
 
     n = n_local(pe_rank + 1)
@@ -369,21 +371,23 @@ contains
     @assertEqual(0.0_rp, checks(1), message = "saved file vs saved state")
     @assertEqual(0.0_rp, checks(2), message = "asymptotes around the design")
     @assertEqual(0.0_rp, checks(3), message = "loaded file vs saved file")
-    @assertEqual(0.0_rp, checks(4), &
-         message = "datasets a0, a, c, d in the file")
+    msg = "datasets a0, a, c, d in the file"
+    @assertEqual(0.0_rp, checks(4), message = msg)
     @assertEqual(0.0_rp, checks(5), message = "dataset xmin in the file")
-    @assertEqual(real(n_older, kind=rp), checks(6), &
-         message = "max_iter, epsimin in the saved file")
-    @assertEqual(0.0_rp, checks(7), &
-         message = "max_iter, epsimin in the loaded file")
+    msg = "max_iter, epsimin in the saved file"
+    @assertEqual(real(n_older, kind=rp), checks(6), message = msg)
+    msg = "max_iter, epsimin in the loaded file"
+    @assertEqual(0.0_rp, checks(7), message = msg)
     @assertEqual(2.0_rp, checks(8), message = "asyinit in the files")
 
     ! Guard against a vacuous pass: the update moved the design on, so that
     ! the two objects agreeing is not two copies of a design at rest
-    @assertTrue(maxval(abs(x_saved_next - x_updated)) .gt. 1.0e-3_rp, &
-         message = "third update moved the design")
-    @assertEqual(0.0_rp, maxval(abs(x_loaded_next - x_saved_next)), &
-         message = "update after the load vs without")
+    diff = maxval(abs(x_saved_next - x_updated))
+    msg = "third update moved the design"
+    @assertTrue(diff .gt. 1.0e-3_rp, message = msg)
+    diff = maxval(abs(x_loaded_next - x_saved_next))
+    msg = "update after the load vs without"
+    @assertEqual(0.0_rp, diff, message = msg)
 
   end subroutine check_round_trip
 
@@ -553,7 +557,8 @@ contains
     real(kind=rp), dimension(n_global) :: x_updated
     real(kind=rp), dimension(n_global) :: x_dummy_next, x_loaded_next
     real(kind=rp), dimension(n_global, size(dist_names)) :: first, second
-    real(kind=rp) :: checks(9)
+    real(kind=rp) :: checks(9), diff
+    character(len=:), allocatable :: msg
     integer :: n, offset, k, iter, ierr
 
     n = n_global / 2
@@ -633,16 +638,18 @@ contains
     @assertEqual(0.0_rp, checks(5), message = "a0, a, c, d in the loaded file")
     @assertEqual(0.0_rp, checks(6), message = "format in the m = 1 file")
     @assertEqual(1.0_rp, checks(7), message = "format in the loaded file")
-    @assertEqual(2.0_rp, checks(8), &
-         message = "max_iter, epsimin in the m = 1 file")
-    @assertEqual(0.0_rp, checks(9), &
-         message = "max_iter, epsimin in the loaded file")
+    msg = "max_iter, epsimin in the m = 1 file"
+    @assertEqual(2.0_rp, checks(8), message = msg)
+    msg = "max_iter, epsimin in the loaded file"
+    @assertEqual(0.0_rp, checks(9), message = msg)
 
     ! Guard against a vacuous pass: the update moved the design on
-    @assertTrue(maxval(abs(x_dummy_next - x_updated)) .gt. 1.0e-3_rp, &
-         message = "third update moved the design")
-    @assertEqual(0.0_rp, maxval(abs(x_loaded_next - x_dummy_next)), &
-         tol_dummy, message = "update after the load vs dummy constraint")
+    diff = maxval(abs(x_dummy_next - x_updated))
+    msg = "third update moved the design"
+    @assertTrue(diff .gt. 1.0e-3_rp, message = msg)
+    diff = maxval(abs(x_loaded_next - x_dummy_next))
+    msg = "update after the load vs dummy constraint"
+    @assertEqual(0.0_rp, diff, tol_dummy, message = msg)
 
   end subroutine check_dummy_constraint
 

@@ -360,7 +360,7 @@ contains
     character(len=*), parameter :: ckpt_base = 'restart_log'
 
     character(len=256) :: ckpt_file
-    character(len=:), allocatable :: header, old_log, other_header
+    character(len=:), allocatable :: header, old_log, other_header, msg
     integer, allocatable :: logged(:), expected(:)
     integer :: i, last_iteration
     logical :: found, exists
@@ -412,8 +412,8 @@ contains
     @assertEqual(n, last_iteration, 'restart: last iteration')
     @assertEqual(n - k, n_errors, 'restart: errors')
 
-    @assertTrue(read_file('optimization_data.csv') .eq. old_log, &
-         'restart: optimization_data.csv changed')
+    msg = 'restart: optimization_data.csv changed'
+    @assertTrue(read_file('optimization_data.csv') .eq. old_log, msg)
     inquire(file = new_log, exist = exists)
     @assertFalse(exists, 'restart: ' // new_log // ' was written')
 
@@ -430,12 +430,12 @@ contains
     call run_optimization(parameters, last_iteration)
     @assertEqual(n, last_iteration, 'empty log: last iteration')
 
-    @assertEqual(header, first_line('optimization_data.csv'), &
-         'empty log: header of optimization_data.csv')
+    msg = 'empty log: header of optimization_data.csv'
+    @assertEqual(header, first_line('optimization_data.csv'), msg)
     expected = [(i, i = k + 1, n)]
     call read_logged_iterations('optimization_data.csv', logged)
-    @assertEqual(expected, logged, &
-         'empty log: iterations in optimization_data.csv')
+    msg = 'empty log: iterations in optimization_data.csv'
+    @assertEqual(expected, logged, msg)
     inquire(file = new_log, exist = exists)
     @assertFalse(exists, 'empty log: ' // new_log // ' was written')
 
@@ -450,11 +450,11 @@ contains
     call run_optimization(parameters, last_iteration)
     @assertEqual(n, last_iteration, 'no log: last iteration')
 
-    @assertEqual(header, first_line('optimization_data.csv'), &
-         'no log: header of optimization_data.csv')
+    msg = 'no log: header of optimization_data.csv'
+    @assertEqual(header, first_line('optimization_data.csv'), msg)
     call read_logged_iterations('optimization_data.csv', logged)
-    @assertEqual(expected, logged, &
-         'no log: iterations in optimization_data.csv')
+    msg = 'no log: iterations in optimization_data.csv'
+    @assertEqual(expected, logged, msg)
     inquire(file = new_log, exist = exists)
     @assertFalse(exists, 'no log: ' // new_log // ' was written')
 
@@ -527,14 +527,14 @@ contains
     inquire(file = trim(fname), exist = exists)
 
     if (.not. expected) then
-       write(msg, '(A)') run // ': ' // trim(fname) // ' was written'
+       msg = trim(run) // ': ' // trim(fname) // ' was written'
        @assertFalse(exists, trim(msg))
        return
     end if
 
-    write(msg, '(A)') run // ': ' // trim(fname) // ' was not written'
+    msg = trim(run) // ': ' // trim(fname) // ' was not written'
     @assertTrue(exists, trim(msg))
-    write(msg, '(A)') run // ': ' // trim(fname) // ' holds another iteration'
+    msg = trim(run) // ': ' // trim(fname) // ' holds another iteration'
     @assertEqual(idx, nint(fld_time(fname)), trim(msg))
 
   end subroutine check_output
