@@ -55,17 +55,17 @@ export EXTERNAL_DIR="$MAIN_DIR/external"
 # Parse the options
 
 # Assign default values to the options
-DEVICE_TYPE="CPU"
-CLEAN=false
-QUIET=false
-TEST=OFF
-DOCS=OFF
-EXAMPLES=OFF
-BUILD_JOBS=""
+DEVICE_TYPE=${NEKO_TOP_DEVICE_TYPE:-"CPU"}
+CLEAN=${NEKO_TOP_CLEAN:-false}
+QUIET=${NEKO_TOP_QUIET:-false}
+TEST=${NEKO_TOP_TEST:-OFF}
+DOCS=${NEKO_TOP_DOCS:-OFF}
+EXAMPLES=${NEKO_TOP_EXAMPLES:-OFF}
+BUILD_JOBS=${NEKO_TOP_BUILD_JOBS:-""}
 
-NEKO_CLEAN=false
-NEKO_TEST=OFF
-NEKO_OPENMP=false
+NEKO_CLEAN=${NEKO_CLEAN:-false}
+NEKO_TEST=${NEKO_TEST:-OFF}
+NEKO_OPENMP=${NEKO_OPENMP:-false}
 
 # Load the environment files.
 source $MAIN_DIR/config/dependency-versions.env
