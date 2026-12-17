@@ -52,6 +52,7 @@ add_subdirectory(${EXAMPLES_DIR}/unsteady_rugby_ball)
 add_subdirectory(${EXAMPLES_DIR}/heat_compliance)
 add_subdirectory(${EXAMPLES_DIR}/low_Re)
 add_subdirectory(${EXAMPLES_DIR}/low_Re_2nodes)
+add_subdirectory(${EXAMPLES_DIR}/low_Re_pilot)
 add_subdirectory(${EXAMPLES_DIR}/POD_rugby_ball)
 add_subdirectory(${EXAMPLES_DIR}/wiggles)
 

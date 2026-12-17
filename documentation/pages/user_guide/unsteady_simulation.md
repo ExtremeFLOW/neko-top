@@ -154,8 +154,9 @@ This section describes what POD state recovery does, how to configure it, how
 to size it and how a coupled run behaves. How to install the software it needs
 is described in [Installation](@ref installation-pod), how to run the examples
 in the example pages ([POD rugby ball](@ref pod-rugby-ball),
-[Low-Re POD](@ref low-re-pod) and [Low-Re POD, two nodes](@ref low-re-pod-2nodes))
-and how to run on LUMI-G in [POD on LUMI-G](@ref lumi-pod).
+[Low-Re POD](@ref low-re-pod), [Low-Re POD, two nodes](@ref low-re-pod-2nodes)
+and [Low-Re POD, pilot](@ref low-re-pod-pilot)) and how to run on LUMI-G in
+[POD on LUMI-G](@ref lumi-pod).
 
 ### What it is and when to use it {#pod_overview}
 
