@@ -86,20 +86,20 @@ fi
 
 # A failed launch is reported in the standard error of the run script,
 # error.log; the launch log says why.
-launch_failures=$(cat "${error_logs[@]}" 2>/dev/null |
+launch_failures=$(cat /dev/null "${error_logs[@]}" 2>/dev/null |
     awk '/MPMD launch through .* failed/' | sort | uniq -c)
 if [ -n "$launch_failures" ]; then
     report CHECK "the coupled launch failed:"
     awk '{ print "         " $0 }' <<< "$launch_failures"
 fi
 
-ranks=$(grep -a -h -m 1 'Running on:' "${neko_logs[@]}" 2>/dev/null | head -n 1)
+ranks=$(grep -a -h -m 1 'Running on:' /dev/null "${neko_logs[@]}" 2>/dev/null | head -n 1)
 [ -n "$ranks" ] && report INFO "$(echo "$ranks" | sed 's/^ *//')"
 if echo "$ranks" | grep -q 'thrds'; then
     report CHECK "Neko ran with more than one thread per rank (OMP_NUM_THREADS)"
 fi
 
-comm=$(grep -a -h 'Comm  *:' "${neko_logs[@]}" 2>/dev/null |
+comm=$(grep -a -h 'Comm  *:' /dev/null "${neko_logs[@]}" 2>/dev/null |
     sed 's/.*: *//' | sort | uniq -c | awk '{ printf "%s%s (%d)", s, $2 (NF > 2 ? " " $3 : ""), $1; s = ", " }')
 if [ -z "$comm" ]; then
     report CHECK "no gather-scatter line in the Neko log"
@@ -109,7 +109,7 @@ else
     report OK "gather-scatter communication: $comm"
 fi
 
-errors=$(cat "${mpmd_logs[@]}" "${error_logs[@]}" 2>/dev/null |
+errors=$(cat /dev/null "${mpmd_logs[@]}" "${error_logs[@]}" 2>/dev/null |
     grep -a -i '\*\*\* error' |
     grep -v 'Optimizer stopped due to runtime limit' | sort | uniq -c)
 if [ -n "$errors" ]; then
@@ -126,11 +126,11 @@ echo "Optimisation, checkpoints and restart"
 forward=$(count_in 'POD energy capture' "${mpmd_logs[@]}")
 # The optimiser's iteration: the section header "Iteration N of M", or
 # "Iteration : N" after a restart from a checkpoint.
-last_iteration=$(cat "${top_logs[@]}" 2>/dev/null | awk '
+last_iteration=$(cat /dev/null "${top_logs[@]}" 2>/dev/null | awk '
     /Iteration [0-9]+ of [0-9]+/ {
         i = $0; sub(/.*Iteration /, "", i); sub(/ .*/, "", i)
     }
-    /Iteration +:[ \t]+[0-9]+[ \t]*$/ { i = $NF }
+    /Iteration +:[ \t]+[0-9]+[ \t]*$/ { i = $(NF) }
     END { print i }')
 stops=$(count_in 'Optimizer stopped due to runtime limit' "${mpmd_logs[@]}")
 restarts=$(count_in 'Restarted simulation from checkpoint' "${top_logs[@]}")
@@ -168,7 +168,7 @@ echo "Neko log"
 # One line per solve: the mean step time leaves out the first 10 steps, which
 # hold the autotuning. $(NF) rather than $NF: with the latter, mawk 1.3.4 sets
 # NF to 0 in the other rules, which breaks the pressure and CFL columns.
-solves=$(cat "${neko_logs[@]}" 2>/dev/null | awk '
+solves=$(cat /dev/null "${neko_logs[@]}" 2>/dev/null | awk '
     function flush_solve(state) {
         if (n == 0) return
         printf "%s\t%s\t%d\t%.4f\t%.2f\t%.3f\n", kind, state, n,
