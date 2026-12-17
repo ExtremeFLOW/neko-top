@@ -178,7 +178,7 @@ contains
     type(volume_constraint_t) :: con
     type(vector_t) :: s
     real(kind=rp) :: mean, log_values(2)
-    real(kind=rp), parameter :: n_global = real(n_ranks * n_local, kind=rp)
+    real(kind=rp), parameter :: inv_n = 1.0_rp / (n_ranks * n_local)
     integer :: i
 
     parameters = json_read_file(case_file)
@@ -190,8 +190,7 @@ contains
     @assertEqual(0, uniform(n_errors), "errors creating the design")
     @assertEqual(n_local, uniform(des%size()), "local design size")
     @assertEqual(n_ranks * n_local, des%size_global(), "global design size")
-    @assertTrue(all_ranks(.not. des%has_mass_matrix()), &
-         "design has a mass matrix")
+    @assertTrue(all_ranks(.not. des%has_mass_matrix()), "has a mass matrix")
 
     ! Values 1/20, ..., 14/20 over the two ranks: the global mean is 3/8,
     ! while the mean on either rank alone is 1/5 or 11/20.
@@ -212,10 +211,8 @@ contains
     call con%update_sensitivity(des)
     call get_host_sensitivity(con, s)
     @assertEqual(n_local, uniform(s%size()), "sensitivity size")
-    @assertEqual(-1.0_rp / n_global, glmin(s%x, n_local), tol, &
-         "min sensitivity")
-    @assertEqual(-1.0_rp / n_global, glmax(s%x, n_local), tol, &
-         "min sensitivity")
+    @assertEqual(-inv_n, glmin(s%x, n_local), tol, "min sensitivity")
+    @assertEqual(-inv_n, glmax(s%x, n_local), tol, "min sensitivity")
 
     ! Maximum volume: V < limit, value = V - limit.
     call con%init_from_components(des, sim, "volume", "", .true., limit)
@@ -225,10 +222,8 @@ contains
     @assertEqual(mean, uniform(log_values(2)), tol, "max volume ratio")
     call con%update_sensitivity(des)
     call get_host_sensitivity(con, s)
-    @assertEqual(1.0_rp / n_global, glmin(s%x, n_local), tol, &
-         "max sensitivity")
-    @assertEqual(1.0_rp / n_global, glmax(s%x, n_local), tol, &
-         "max sensitivity")
+    @assertEqual(inv_n, glmin(s%x, n_local), tol, "max sensitivity")
+    @assertEqual(inv_n, glmax(s%x, n_local), tol, "max sensitivity")
 
     call s%free()
     call con%free()
@@ -271,8 +266,7 @@ contains
           is_max = k .eq. 1
           call con%init_from_components(des, sim, "volume", "", is_max, &
                limit)
-          @assertEqual(0, uniform(n_errors), &
-               "design without a mass matrix rejected")
+          @assertEqual(0, uniform(n_errors), "no-mass design rejected")
           call con%update_sensitivity(des)
           call get_host_sensitivity(con, s)
           value_0 = con%get_value()
@@ -289,13 +283,12 @@ contains
                 fd_error = max(fd_error, abs(fd - s%x(i)))
              end if
           end do
-          @assertEqual(0.0_rp, glmax([fd_error], 1), fd_tol, &
-               "sensitivity is not the FD")
+          fd_error = glmax([fd_error], 1)
+          @assertEqual(0.0_rp, fd_error, fd_tol, "sensitivity is not the FD")
        end do
 
        ! The finite difference must not be inert, on any rank.
-       @assertTrue(glmin([abs(fd)], 1) > 1.0e-2_rp, &
-            "finite difference is inert")
+       @assertTrue(glmin([abs(fd)], 1) > 1.0e-2_rp, "the FD is inert")
     end select
 
     call s%free()
@@ -325,6 +318,7 @@ contains
     class(point_zone_t), pointer :: zone
     real(kind=rp), allocatable :: b(:), indicator(:), rho(:)
     real(kind=rp) :: scale, expected, value_0, fd, fd_error
+    real(kind=rp) :: value_b, value_t, s_diff, variation
     logical, allocatable :: inside(:)
     integer :: n, i, j
 
@@ -341,8 +335,7 @@ contains
     throw_error => count_error
     call make_test_design(des, sim, .true.)
     @assertTrue(all_ranks(des%has_mass_matrix()), "design has no mass matrix")
-    @assertTrue(all_ranks(brinkman%has_mass_matrix()), &
-         "Brinkman has no mass matrix")
+    @assertTrue(all_ranks(brinkman%has_mass_matrix()), "Brinkman has no mass")
     select type (des)
     type is (test_design_t)
        call brinkman%get_values(des%values)
@@ -358,8 +351,7 @@ contains
 
     ! The initial design must vary, or the mass weights could not matter.
     @assertGreaterThan(glsum(rho, n), 0.0_rp, "design is empty")
-    @assertLessThan(glsum(rho, n), real(des%size_global(), kind=rp), &
-         "design is full")
+    @assertLessThan(glsum(rho, n) / des%size_global(), 1.0_rp, "design is full")
 
     ! Without a mask or a mapping: the mass-weighted mean, and -1/|Omega|.
     expected = limit - glsum(b * rho, n) / glsum(b, n)
@@ -391,8 +383,8 @@ contains
              fd_error = max(fd_error, abs(fd - b(i) * s_t%x(i)))
           end if
        end do
-       @assertEqual(0.0_rp, glmax([fd_error], 1), fd_tol, &
-            "mass times sensitivity is not the FD")
+       fd_error = glmax([fd_error], 1)
+       @assertEqual(0.0_rp, fd_error, fd_tol, "FD is not mass * sensitivity")
     end select
 
     ! With a mask: the mass-weighted mean over the point zone.
@@ -401,25 +393,22 @@ contains
          "optimization_domain", .false., limit)
     call con_t%init_from_components(des, sim, "volume", &
          "optimization_domain", .false., limit)
-    @assertEqual(0, uniform(n_errors), &
-         "design with a mass matrix and a mask rejected")
-    @assertEqual(expected, uniform(con_b%get_value()), tol, &
-         "masked Brinkman value")
+    @assertEqual(0, uniform(n_errors), "mask rejected with a mass matrix")
+    @assertEqual(expected, uniform(con_b%get_value()), tol, "masked Brinkman")
     @assertEqual(expected, uniform(con_t%get_value()), tol, "masked value")
     call con_b%update_sensitivity(brinkman)
     call get_host_sensitivity(con_b, s_b)
     call con_t%update_sensitivity(des)
     call get_host_sensitivity(con_t, s_t)
-    @assertEqual(0.0_rp, glmax(abs(s_t%x - s_b%x), n), tol, &
-         "masked sensitivity differs")
+    s_diff = glmax(abs(s_t%x - s_b%x), n)
+    @assertEqual(0.0_rp, s_diff, tol, "masked sensitivity differs")
 
     ! With the mask and the PDE_filter mapping of the case file.
     call con_b%init(constraint_parameters, brinkman, sim)
     call con_b%update_sensitivity(brinkman)
     call get_host_sensitivity(con_b, s_b)
     call con_t%init(constraint_parameters, des, sim)
-    @assertEqual(0, uniform(n_errors), &
-         "design with a mass matrix and a mapping rejected")
+    @assertEqual(0, uniform(n_errors), "mapping rejected with a mass matrix")
     call con_t%update_sensitivity(des)
     call get_host_sensitivity(con_t, s_t)
 
@@ -427,19 +416,19 @@ contains
     ! would be constant without one, or the mapping is inert, and the mask
     ! must zero it outside.
     scale = glmax(abs(s_b%x), n)
-    inside = abscmp(scale, 0.0_rp)
-    @assertGreaterThan(glmax([maxval(s_b%x, mask = inside)], 1) - &
-         glmin([minval(s_b%x, mask = inside)], 1), 1.0e-2_rp * scale, &
-         "filter is inert")
+    inside = abs(s_b%x) .gt. 0.0_rp
+    variation = glmax([maxval(s_b%x, mask = inside)], 1) - &
+         glmin([minval(s_b%x, mask = inside)], 1)
+    @assertGreaterThan(variation, 1.0e-2_rp * scale, "filter is inert")
     @assertEqual(0.0_rp, glmin(abs(s_b%x), n), tol, "mask is inert")
     ! Both values must agree across the ranks, or uniform would make them
     ! equal as huge.
-    @assertLessThan(uniform(con_b%get_value()), huge(1.0_rp), &
-         "Brinkman value differs between ranks")
-    @assertEqual(uniform(con_b%get_value()), uniform(con_t%get_value()), &
-         tol, "value differs")
-    @assertEqual(0.0_rp, glmax(abs(s_t%x - s_b%x), n) / scale, tol, &
-         "sensitivity differs")
+    value_b = uniform(con_b%get_value())
+    value_t = uniform(con_t%get_value())
+    @assertLessThan(value_b, huge(1.0_rp), "Brinkman value differs by rank")
+    @assertEqual(value_b, value_t, tol, "value differs")
+    s_diff = glmax(abs(s_t%x - s_b%x), n) / scale
+    @assertEqual(0.0_rp, s_diff, tol, "sensitivity differs")
 
     call s_b%free()
     call s_t%free()
@@ -485,8 +474,7 @@ contains
     call constraint_parameters%load_from_string('{"type": "volume", ' // &
          '"mask_name": "optimization_domain", "limit": 0.2}')
     call constraint_factory(con_f, constraint_parameters, des, sim)
-    @assertEqual(1, uniform(n_errors), &
-         "mask accepted without a mass matrix by the factory")
+    @assertEqual(1, uniform(n_errors), "mask accepted by the factory")
 
     throw_error => default_throw_error
     if (allocated(con_f)) then
@@ -512,6 +500,7 @@ contains
     type(simulation_t), target :: sim
     class(design_t), allocatable :: des
     class(constraint_t), allocatable :: con_f
+    integer :: n
 
     parameters = json_read_file(case_file)
     call sim%init(parameters)
@@ -527,15 +516,14 @@ contains
          '"limit": 0.2, "mapping": [{"type": "PDE_filter", "r": 0.2, ' // &
          '"tol": 1.0e-10}]}')
     call constraint_factory(con_f, constraint_parameters, des, sim)
-    @assertEqual(1, uniform(n_errors), &
-         "mapping accepted without a mass matrix by the factory")
+    @assertEqual(1, uniform(n_errors), "mapping accepted by the factory")
 
     ! The mask stops the set-up before the mapping is reached.
-    @assertEqual(1, uniform(factory_errors('{"type": "volume", ' // &
+    n = uniform(factory_errors('{"type": "volume", ' // &
          '"mask_name": "optimization_domain", "limit": 0.2, ' // &
          '"mapping": [{"type": "PDE_filter", "r": 0.2, "tol": 1.0e-10}]}', &
-         des, sim)), &
-         "mask and mapping without a mass matrix not one error")
+         des, sim))
+    @assertEqual(1, n, "mask and mapping without a mass matrix not one error")
 
     throw_error => default_throw_error
     if (allocated(con_f)) then
@@ -561,36 +549,35 @@ contains
     type(simulation_t), target :: sim
     class(design_t), allocatable :: des
     type(volume_constraint_t) :: con
+    integer :: n_fluid, n
     character(len=*), parameter :: mapping = &
          '"mapping": [{"type": "PDE_filter", "r": 0.2, "tol": 1.0e-10}]'
 
     parameters = json_read_file(case_file)
     call sim%init(parameters)
+    n_fluid = sim%neko_case%fluid%c_Xh%dof%size()
 
     n_errors = 0
     throw_error => count_error
     call make_test_design(des, sim, .true., n_local)
     @assertEqual(0, uniform(n_errors), "errors creating the design")
     @assertTrue(all_ranks(des%has_mass_matrix()), "design has no mass matrix")
-    @assertTrue(all_ranks(des%size() .ne. &
-         sim%neko_case%fluid%c_Xh%dof%size()), &
-         "design has one value per fluid node")
+    @assertTrue(all_ranks(des%size() .ne. n_fluid), "one value per fluid node")
 
     call con%init_from_components(des, sim, "volume", &
          "optimization_domain", .false., limit)
-    @assertEqual(1, uniform(n_errors), &
-         "mask accepted for a design of another size")
+    @assertEqual(1, uniform(n_errors), "mask accepted for another size")
 
-    @assertEqual(1, uniform(factory_errors('{"type": "volume", ' // &
-         '"mask_name": "optimization_domain", "limit": 0.2}', des, sim)), &
-         "mask accepted for a design of another size by the factory")
-    @assertEqual(1, uniform(factory_errors('{"type": "volume", ' // &
-         '"limit": 0.2, ' // mapping // '}', des, sim)), &
-         "mapping accepted for a design of another size by the factory")
-    @assertEqual(1, uniform(factory_errors('{"type": "volume", ' // &
+    n = uniform(factory_errors('{"type": "volume", ' // &
+         '"mask_name": "optimization_domain", "limit": 0.2}', des, sim))
+    @assertEqual(1, n, "mask accepted for another size by the factory")
+    n = uniform(factory_errors('{"type": "volume", ' // &
+         '"limit": 0.2, ' // mapping // '}', des, sim))
+    @assertEqual(1, n, "mapping accepted for another size by the factory")
+    n = uniform(factory_errors('{"type": "volume", ' // &
          '"mask_name": "optimization_domain", "limit": 0.2, ' // mapping // &
-         '}', des, sim)), &
-         "mask and mapping for a design of another size not one error")
+         '}', des, sim))
+    @assertEqual(1, n, "mask and mapping for another size not one error")
 
     throw_error => default_throw_error
     call con%free()
@@ -612,7 +599,7 @@ contains
     type(simulation_t), target :: sim
     class(design_t), allocatable :: des
     type(volume_constraint_t) :: con
-    integer :: n_fluid
+    integer :: n_fluid, wrong, n
     character(len=*), parameter :: mapping = &
          '"mapping": [{"type": "PDE_filter", "r": 0.2, "tol": 1.0e-10}]'
 
@@ -625,17 +612,17 @@ contains
     call make_test_design(des, sim, .true., merge(n_fluid, n_local, &
          pe_rank .eq. 0))
     @assertEqual(0, uniform(n_errors), "errors creating the design")
-    @assertEqual(1, glimax([merge(1, 0, des%size() .ne. n_fluid)], 1) - &
-         glimin([merge(1, 0, des%size() .ne. n_fluid)], 1), &
-         "the design size does not differ between the ranks")
+    wrong = merge(1, 0, des%size() .ne. n_fluid)
+    n = glimax([wrong], 1) - glimin([wrong], 1)
+    @assertEqual(1, n, "the design size does not differ between the ranks")
 
     call con%init_from_components(des, sim, "volume", &
          "optimization_domain", .false., limit)
-    @assertEqual(1, uniform(n_errors), &
-         "mask accepted for a design of another size on one rank")
-    @assertEqual(1, uniform(factory_errors('{"type": "volume", ' // &
-         '"limit": 0.2, ' // mapping // '}', des, sim)), &
-         "mapping accepted for a design of another size on one rank")
+    n = uniform(n_errors)
+    @assertEqual(1, n, "mask accepted for another size on one rank")
+    n = uniform(factory_errors('{"type": "volume", ' // &
+         '"limit": 0.2, ' // mapping // '}', des, sim))
+    @assertEqual(1, n, "mapping accepted for another size on one rank")
 
     throw_error => default_throw_error
     call con%free()
