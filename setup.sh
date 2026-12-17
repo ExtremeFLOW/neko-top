@@ -23,6 +23,12 @@ function help() {
     echo -e "\t-e, --examples    Build the examples"
     echo -e "\t    --docs        Build the documentation"
     echo -e ""
+    echo -e "The options can also be set with environment variables, which"
+    echo -e "fall back to the defaults when unset or empty: NEKO_TOP_TEST,"
+    echo -e "NEKO_TEST, NEKO_TOP_CLEAN, NEKO_CLEAN, NEKO_TOP_QUIET,"
+    echo -e "NEKO_TOP_DEVICE_TYPE, NEKO_OPENMP, NEKO_TOP_BUILD_JOBS,"
+    echo -e "NEKO_TOP_EXAMPLES and NEKO_TOP_DOCS."
+    echo -e ""
     echo -e "Compilation and setup of Neko-TOP, this script will install all"
     echo -e "the dependencies and compile the Neko-TOP code."
     echo -e ""
@@ -54,6 +60,10 @@ export EXTERNAL_DIR="$MAIN_DIR/external"
 # ============================================================================ #
 # Parse the options
 
+# Load the environment files.
+source $MAIN_DIR/config/dependency-versions.env
+[ -f $MAIN_DIR/prepare.env ] && source $MAIN_DIR/prepare.env
+
 # Assign default values to the options
 DEVICE_TYPE=${NEKO_TOP_DEVICE_TYPE:-"CPU"}
 CLEAN=${NEKO_TOP_CLEAN:-false}
@@ -67,9 +77,6 @@ NEKO_CLEAN=${NEKO_CLEAN:-false}
 NEKO_TEST=${NEKO_TEST:-OFF}
 NEKO_OPENMP=${NEKO_OPENMP:-false}
 
-# Load the environment files.
-source $MAIN_DIR/config/dependency-versions.env
-[ -f $MAIN_DIR/prepare.env ] && source $MAIN_DIR/prepare.env
 
 # List possible options
 OPTIONS=help,tests,clean,clean-neko,test-neko,quiet,device:,docs,examples,jobs:,openmp
