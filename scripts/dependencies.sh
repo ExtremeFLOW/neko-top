@@ -399,6 +399,7 @@ function find_neko() {
 
         # Determine available features
         FEATURES="--enable-contrib"
+        [ "$NEKO_OPENMP" == true ] && FEATURES+=" --enable-openmp"
         [ -n "$GSLIB_DIR" ] && FEATURES+=" --with-gslib=$GSLIB_DIR"
         [ -n "$BLAS_DIR" ] && FEATURES+=" --with-blas=$BLAS_DIR"
         [ -n "$HDF5_DIR" ] && FEATURES+=" --with-hdf5=$HDF5_DIR"
@@ -517,6 +518,21 @@ function find_neko() {
             error "Please ensure that the Neko installation is correct."
             error "Requested device type: $DEVICE_TYPE"
             error "Neko device type: $NEKO_DEVICE"
+            exit 1
+        fi
+    fi
+
+    # Check that Neko supports OpenMP if it was requested. Neko records the
+    # OpenMP flag of its compiler in the Cflags of neko.pc, which is also where
+    # Neko-TOP picks it up. An already configured Neko is not reconfigured, so
+    # the request would otherwise be silently ignored.
+    if [[ "$NEKO_OPENMP" == true && -f "$NEKO_LIB/pkgconfig/neko.pc" ]]; then
+        PATTERN='^Cflags:.*\s-(fopenmp|qopenmp|openmp|homp|mp|Kopenmp|xopenmp|omp|qsmp=omp)(\s|$)'
+        if ! grep -qP "$PATTERN" $NEKO_LIB/pkgconfig/neko.pc; then
+            error "OpenMP was requested, but Neko is built without it:"
+            error "\t$(realpath $NEKO_LIB/../)"
+            error "Please rerun with --clean-neko to reconfigure and rebuild"
+            error "Neko with OpenMP."
             exit 1
         fi
     fi

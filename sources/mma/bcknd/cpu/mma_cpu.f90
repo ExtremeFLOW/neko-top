@@ -1218,7 +1218,7 @@ contains
        write(log_buf, '(A,I0,A,ES10.2E3,A,ES12.4E3)') 'MMA dip: ', &
             n_unconverged, ' eps levels at max_iter, res ', last_residual, &
             ', max lambda ', last_lambda
-       call neko_log%warning(trim(log_buf))
+       call nekotop_log%warning(log_buf)
     end if
 
     ! Save the new designx

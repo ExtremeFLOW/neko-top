@@ -50,7 +50,9 @@ add_pfunit_ctest(design_3dto1d_write
 add_dependencies(Unit design_3dto1d_write)
 set_tests_properties(design_3dto1d_write PROPERTIES
     LABELS "unit;design"
-    ENVIRONMENT "NEKO_LOG_FILE=design_3dto1d_write.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=design_3dto1d_write_neko.log;\
+NEKO_TOP_LOG_FILE=design_3dto1d_write_neko-top.log"
     TIMEOUT 120
 )
 
@@ -101,7 +103,9 @@ add_dependencies(Unit brinkman_design_no_mapping)
 
 set_tests_properties(brinkman_design_no_mapping PROPERTIES
     LABELS "unit;design"
-    ENVIRONMENT "NEKO_LOG_FILE=brinkman_design_no_mapping.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=brinkman_design_no_mapping_neko.log;\
+NEKO_TOP_LOG_FILE=brinkman_design_no_mapping_neko-top.log"
     TIMEOUT 120
 )
 
@@ -159,7 +163,9 @@ add_dependencies(Unit design_norm)
 
 set_tests_properties(design_norm PROPERTIES
     LABELS "unit;design"
-    ENVIRONMENT "NEKO_LOG_FILE=design_norm.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=design_norm_neko.log;\
+NEKO_TOP_LOG_FILE=design_norm_neko-top.log"
     TIMEOUT 120
 )
 
@@ -178,7 +184,9 @@ add_dependencies(Unit design_setup_errors)
 
 set_tests_properties(design_setup_errors PROPERTIES
     LABELS "unit;design"
-    ENVIRONMENT "NEKO_LOG_FILE=design_setup_errors.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=design_setup_errors_neko.log;\
+NEKO_TOP_LOG_FILE=design_setup_errors_neko-top.log"
     TIMEOUT 120
 )
 
@@ -194,7 +202,8 @@ add_dependencies(Unit design_registry)
 set_tests_properties(design_registry PROPERTIES
     LABELS "unit;design"
     ENVIRONMENT
-    "NEKO_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/design_registry.log"
+    "NEKO_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/design_registry_neko.log;\
+NEKO_TOP_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/design_registry_neko-top.log"
     TIMEOUT 120
 )
 

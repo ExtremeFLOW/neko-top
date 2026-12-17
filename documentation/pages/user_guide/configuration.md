@@ -381,18 +381,28 @@ the following pattern: `path/base_iter.extension`, where `path` is the path
 specified by the user for checkpoint files, `base` is the base name specified by
 the user for checkpoint files, `iter` is the iteration number at which the
 checkpoint was emitted, and `extension` is the file extension corresponding to
-the chosen checkpoint format. A special case is the runtime-based checkpointing,
-which will be named as `path/optimizer_rt_checkpoint.extension`.
+the chosen checkpoint format. The checkpoint emitted when the maximum runtime is
+reached follows the same pattern, with the iteration at which the optimization
+stopped. If that iteration also emits a regular checkpoint, only one file is
+written. Each checkpoint is first written to `path/base_iter.partial.extension`
+and renamed to its final name once complete, so a job whose process is killed
+while saving never leaves an incomplete checkpoint that a restart would pick up.
+A `*.partial.*` file left behind by such a job is removed at the next save of
+the same iteration. With `checkpoint.overwrite`, an existing checkpoint is
+replaced as a whole by the new one.
 
 In order to restart an optimization from a checkpoint, the user can specify the
 checkpoint file to restart from in the case file under
 `optimization.solver.restart_file`. When this parameter is set, the
 optimization will be restarted from the specified checkpoint file. Please note
 that the checkpoint file must be compatible with the current case file and
-Neko-TOP version in order for the restart to work correctly. If a runtime-based
-checkpoint exists and the user has not specified a checkpoint file to restart
-from, the optimization will automatically restart from the runtime-based
-checkpoint.
+Neko-TOP version in order for the restart to work correctly. If the user has
+not specified a checkpoint file to restart from, the optimization automatically
+restarts from the checkpoint with the highest iteration number, up to
+`max_iterations`, found under `checkpoint.path` with the base name
+`checkpoint.base`. This covers both the regular checkpoints and the one emitted
+when the maximum runtime was reached, so a job that is resubmitted, by the user
+or by the scheduler, continues from its most recent state.
 
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the
@@ -405,13 +415,14 @@ checkpoint already wrote them: the output continues with the next iteration.
 Parameters related to checkpointing can be set under the `optimization.solver`
 section of the case file.
 
-| Parameter             | Type    | Default                  | Description                                                                                                                                                                                               |
-| --------------------- | ------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `restart_file`        | string  | `""`                     | Filename of a checkpoint file to restart from. If this parameter is set, the optimization will be restarted from the specified checkpoint file.                                                           |
-| `checkpoint.interval` | integer | -1                       | Interval (in iterations) at which checkpoints are emitted. If set to a positive value, a checkpoint will be emitted every `checkpoint.interval` iterations. If set to -1, no checkpoints will be emitted. |
-| `checkpoint.path`     | string  | `"./checkpoints/"`       | Path where checkpoint files will be saved.                                                                                                                                                                |
-| `checkpoint.base`     | string  | `"optimizer_checkpoint"` | Base name for checkpoint files.                                                                                                                                                                           |
-| `checkpoint.format`   | string  | `"hdf5"`                 | Format for checkpoint files. Accepted spellings are `"h5"`, `"hdf5"`, `"hf5"` and `"hdf"`, all of which write an HDF5 file.                                                                               |
+| Parameter              | Type    | Default                  | Description                                                                                                                                                                                                                                                                                 |
+| ---------------------- | ------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `restart_file`         | string  | `""`                     | Filename of a checkpoint file to restart from. If this parameter is set, the optimization will be restarted from the specified checkpoint file.                                                                                                                                             |
+| `checkpoint.interval`  | integer | -1                       | Interval (in iterations) at which checkpoints are emitted. If set to a positive value, a checkpoint will be emitted every `checkpoint.interval` iterations. If set to 0 or a negative value, no regular checkpoints are emitted; the checkpoint on reaching `max_runtime` is still written. |
+| `checkpoint.overwrite` | logical | `false`                  | Whether an existing checkpoint file of the same name may be overwritten. Applies to the regular checkpoints and to the one written on reaching `max_runtime` alike; if `false`, finding the file already present is an error.                                                               |
+| `checkpoint.path`      | string  | `"./checkpoints/"`       | Path where checkpoint files will be saved.                                                                                                                                                                                                                                                  |
+| `checkpoint.base`      | string  | `"optimizer_checkpoint"` | Base name for checkpoint files.                                                                                                                                                                                                                                                             |
+| `checkpoint.format`    | string  | `"hdf5"`                 | Format for checkpoint files. Accepted spellings are `"h5"`, `"hdf5"`, `"hf5"` and `"hdf"`, all of which write an HDF5 file.                                                                                                                                                                 |
 
 ## Adjoint over-integration (dealiasing) {#configuration-adjoint-dealias}
 

@@ -116,7 +116,8 @@ cases=$(find cases/ -type f -name "*.case")
 for case in ${cases[@]}; do
     case=${case#./}
     case_name=$(basename "$case")
-    export NEKO_LOG_FILE="neko_${case_name%.*}.log"
+    export NEKO_LOG_FILE="${case_name%.*}_neko.log"
+    export NEKO_TOP_LOG_FILE="${case_name%.*}_neko-top.log"
     echo "Running ${case} with mpirun -n $NP"
     mpirun -n "$NP" "$SENSITIVITY_BIN" "${case}" || exit 1
     mv steady_state_data.csv steady_state_data_${case_name%.*}.csv

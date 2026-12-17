@@ -51,7 +51,7 @@ module state_recover
   use time_state, only: time_state_t
   use time_scheme_controller, only: time_scheme_controller_t
   use utils, only: neko_error
-  use logger, only: neko_log, LOG_SIZE
+  use nekotop_logger, only: nekotop_log, LOG_SIZE
   implicit none
   private
 
@@ -356,10 +356,10 @@ contains
        if (transfer(time%dt, 0_i8) .ne. transfer(this%dt_hist(1), 0_i8)) then
           write(log_buf, '(A,I0,A,ES24.17)') 'Time step ', n, ': dt = ', &
                time%dt
-          call neko_log%message(log_buf)
+          call nekotop_log%message(log_buf)
           write(log_buf, '(A,ES24.17)') 'Time step 1: dt = ', &
                this%dt_hist(1)
-          call neko_log%message(log_buf)
+          call nekotop_log%message(log_buf)
           call neko_error("The state recovery counts the times in " // &
                "steps, which takes a fixed time step")
        end if

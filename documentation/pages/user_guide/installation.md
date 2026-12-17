@@ -30,8 +30,8 @@ Neko library and the Neko-TOP library. The system dependencies are:
 3. Make and Git
 4. A C compiler
 5. A C++ compiler
-6. An MPI library with the Fortran 2008 module (`mpi_f08`), and an OpenMP
-   capable Fortran compiler
+6. An MPI library with the Fortran 2008 module (`mpi_f08`), and, for a build
+   with OpenMP (`--openmp`), an OpenMP capable Fortran compiler
 7. A BLAS/LAPACK library
 8. Autotools (`aclocal`, `autoconf` and `automake`, used to build Neko)
 9. PKG-Config
@@ -90,9 +90,40 @@ cd neko-top
 | `--clean-neko`        | Also clean, reconfigure and rebuild Neko (implies `--clean`).                 |
 | `-q`, `--quiet`       | Suppress output.                                                              |
 | `-d`, `--device TYPE` | Device backend to build for: `CPU` (default), `CUDA` or `HIP`.                |
+| `--openmp`            | Configure Neko with OpenMP (`--enable-openmp`). Off by default.               |
 | `-j`, `--jobs N`      | Number of parallel build jobs.                                                |
 | `-e`, `--examples`    | Build the examples.                                                           |
 | `--docs`              | Build the documentation.                                                      |
+
+Each option can also be set with an environment variable:
+
+| Option                | Variable               | Values (default)                      |
+| --------------------- | ---------------------- | ------------------------------------- |
+| `-t`, `--tests`       | `NEKO_TOP_TEST`        | `ON` or `OFF` (`OFF`)                 |
+| `--test-neko`         | `NEKO_TEST`            | `true` runs the Neko tests (`OFF`)    |
+| `-c`, `--clean`       | `NEKO_TOP_CLEAN`       | `true` or `false` (`false`)           |
+| `--clean-neko`        | `NEKO_CLEAN`           | `true` or `false` (`false`)           |
+| `-q`, `--quiet`       | `NEKO_TOP_QUIET`       | `true` or `false` (`false`)           |
+| `-d`, `--device TYPE` | `NEKO_TOP_DEVICE_TYPE` | `CPU`, `CUDA` or `HIP` (`CPU`)        |
+| `--openmp`            | `NEKO_OPENMP`          | `true` or `false` (`false`)           |
+| `-j`, `--jobs N`      | `NEKO_TOP_BUILD_JOBS`  | A positive integer (empty: no limit)  |
+| `-e`, `--examples`    | `NEKO_TOP_EXAMPLES`    | `ON` or `OFF` (`OFF`)                 |
+| `--docs`              | `NEKO_TOP_DOCS`        | `ON` or `OFF` (`OFF`)                 |
+
+`setup.sh` settles each setting in the following order, where a later step
+overrides an earlier one:
+
+1. The default in the table.
+2. The variable, if it is set and not empty in the shell that calls `setup.sh`.
+3. The variable as assigned in `prepare.env`, which is loaded before the
+   variables are read.
+4. The option on the command line. `-d` and `-j` replace the value. The other
+   options can only turn a setting on, so a setting turned on in step 2 or 3
+   is turned off by removing the variable, not on the command line.
+
+The values are compared as written, so use the spelling in the table:
+`NEKO_TOP_TEST=true`, for example, is not taken as `-t`, so `setup.sh` neither
+looks for pFUnit nor defaults the build type to `Testing`.
 
 The tests are run with `ctest --test-dir build` once Neko-TOP is built with `-t`.
 
@@ -131,6 +162,16 @@ relative to the `external` folder of Neko-TOP.
 builds and installs Neko in place, configuring it first if it has no `Makefile`
 (or with `--clean-neko`); see below for already configured trees.
 
+OpenMP is opt-in and is enabled in Neko: `--openmp` adds `--enable-openmp` to
+Neko's `configure`. Neko-TOP has no switch of its own. It uses OpenMP if, and
+only if, the Neko it finds was built with it, which CMake reads from the OpenMP
+flag in the `Cflags` of `neko.pc` and reports as `OpenMP (through Neko)` when
+configuring. As for the device type, `./setup.sh --openmp` stops if an existing
+Neko installation was built without OpenMP; add `--clean-neko` to reconfigure
+and rebuild it. Without `--openmp` an existing Neko is used as it is, with or
+without OpenMP. `run.sh`, `tests/test.sh` and `ctest` use one thread per rank
+unless `OMP_NUM_THREADS` is set.
+
 When Neko-TOP is configured with CMake directly rather than through `setup.sh`,
 an installation found under `NEKO_DIR` or `JSON_FORTRAN_DIR`, including their
 `external/` defaults, takes precedence over any matching package on
@@ -142,8 +183,10 @@ empty build directory.
 
 `CMAKE_BUILD_TYPE` only selects the optimisation/debug-symbol flags
 (`-O3 -funroll-loops` for `Release`, `-g -Og` for `Debug`, `-g -O2` for
-`Testing`, on GNU); it does not turn compiler warnings into errors. Warnings
-are compiled in for `Debug` and `Testing` but are not fatal unless
+`Testing`, on GNU); it does not turn compiler warnings into errors. The `-O3`
+of `Release` and the `-g` of `Debug` are CMake's defaults for the build type
+(`CMAKE_Fortran_FLAGS_RELEASE` and `CMAKE_Fortran_FLAGS_DEBUG`), so setting
+either variable replaces them. Warnings are compiled in for `Debug` and `Testing` but are not fatal unless
 `-DCMAKE_COMPILE_WARNING_AS_ERROR=ON` (CMake 3.24 or newer) is also passed,
 e.g. by configuring with `cmake -B build -S . -DCMAKE_COMPILE_WARNING_AS_ERROR=ON`
 directly — see the [contributing guide](@ref contributing). Note that
@@ -165,7 +208,8 @@ them to `N` jobs, for example `./setup.sh -t -j 4`.
 
 These can be defined either on the command line by the user or in a
 `prepare.env` file which is loaded by the setup script if it exists in the root
-of Neko-TOP. This preparation script will also be loaded by the `run.sh` script,
+of Neko-TOP. `prepare.env` is loaded before these variables are read, so a
+value it assigns overrides the one from the shell. This preparation script will also be loaded by the `run.sh` script,
 so it is possible to define environment variables for the execution of the
 examples as well. The prepare script provide a convenient way to use module
 systems such as `spack` or similar to activate environments and such before

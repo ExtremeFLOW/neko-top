@@ -43,8 +43,8 @@ module objective
   use time_state, only: time_state_t
   use source_term, only: source_term_t
   use source_term_handler, only: source_term_handler_t
-  use utils, only: neko_error
-  use logger, only: neko_log
+  use utils, only: neko_error, NEKO_FNAME_LEN
+  use nekotop_logger, only: nekotop_log
   use continuation_scheduler, only: nekotop_continuation
   implicit none
   private
@@ -324,6 +324,7 @@ contains
     type(simulation_t), intent(in) :: simulation
     real(kind=rp), intent(out) :: start_time
     real(kind=rp), intent(out) :: end_time
+    character(len=NEKO_FNAME_LEN) :: log_buf
 
     start_time = 0.0_rp
     end_time = huge(0.0_rp)
@@ -332,8 +333,9 @@ contains
     if (.not. simulation%unsteady .and. &
          (this%start_time .gt. 0.0_dp .or. this%end_time .lt. huge(0.0_dp)) &
          ) then
-       call neko_log%message("Note: objective '" // this%get_name() // &
-            "' has a time window, which a steady problem ignores.")
+       log_buf = "Note: objective '" // this%get_name() // &
+            "' has a time window, which a steady problem ignores."
+       call nekotop_log%message(log_buf)
     end if
   end subroutine objective_get_forcing_window
 

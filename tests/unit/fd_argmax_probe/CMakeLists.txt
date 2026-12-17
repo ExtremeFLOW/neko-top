@@ -29,7 +29,9 @@ add_dependencies(Unit fd_argmax_probe_test)
 
 set_tests_properties(fd_argmax_probe_test PROPERTIES
     LABELS "unit;sensitivity"
-    ENVIRONMENT "NEKO_LOG_FILE=fd_argmax_probe_test.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=fd_argmax_probe_test_neko.log;\
+NEKO_TOP_LOG_FILE=fd_argmax_probe_test_neko-top.log"
     TIMEOUT 120
 )
 
