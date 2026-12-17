@@ -44,6 +44,7 @@ module mapping_finite_difference
        HOST_TO_DEVICE, DEVICE_TO_HOST
   use field_math, only: field_cfill
   use logger, only: neko_log
+  use nekotop_logger, only: nekotop_log
   implicit none
 
   !> Central-difference step sizes.
@@ -83,11 +84,12 @@ contains
        call device_init
     end if
     call comm_init
-    ! Initialize the log once for the whole suite, such that it
-    ! logs to the file named by NEKO_LOG_FILE. Initializing it in
-    ! every setUp would replace the file each time.
+    ! Initialize the logs once for the whole suite, such that they
+    ! log to the files named by NEKO_LOG_FILE and NEKO_TOP_LOG_FILE.
+    ! Initializing them in every setUp would replace the files each time.
     if (.not. log_initialized) then
        call neko_log%init()
+       call nekotop_log%init(env_prefix = "NEKO_TOP")
        log_initialized = .true.
     end if
   end subroutine setUp

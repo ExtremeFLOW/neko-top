@@ -23,6 +23,7 @@ program time_window_tester
 
   ! Standard modules shared by most of our tests
   use neko, only: neko_init, neko_finalize
+  use nekotop_logger, only: nekotop_log
   use json_module, only: json_file
   use json_utils, only: json_get, json_get_or_default
   use json_utils_ext, only: json_read_file
@@ -67,6 +68,7 @@ program time_window_tester
   ! Initialize the Neko environment
 
   call neko_init()
+  call nekotop_log%init(env_prefix = "NEKO_TOP")
   call neko_top_register_types()
 
   ! -------------------------------------------------------------------------- !
@@ -219,6 +221,7 @@ program time_window_tester
   call des%free()
   call sim%free()
 
+  call nekotop_log%free()
   call neko_finalize()
 
 contains

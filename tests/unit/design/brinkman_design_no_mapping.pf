@@ -38,6 +38,7 @@ module brinkman_design_no_mapping
   use simulation_m, only: simulation_t
   use brinkman_design, only: brinkman_design_t
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use neko_top, only: neko_top_register_types
   use neko_ext, only: field_to_vector
   use vector, only: vector_t
@@ -78,6 +79,7 @@ contains
     initialized_lock = .true.
 
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
     call neko_top_register_types()
 
   end subroutine setUp

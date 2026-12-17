@@ -172,7 +172,9 @@ foreach(lifecycle_test
     set_tests_properties(${lifecycle_test}
         PROPERTIES
             LABELS "objectives;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${lifecycle_test}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${lifecycle_test}_neko.log;\
+NEKO_TOP_LOG_FILE=${lifecycle_test}_neko-top.log"
             TIMEOUT 120
     )
 endforeach()
@@ -210,7 +212,9 @@ foreach(case_file ${test_list} ${steady_test_list})
     set_tests_properties(${case_name}
         PROPERTIES
             LABELS "objectives;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
             TIMEOUT 300
     )
 endforeach()
@@ -221,7 +225,7 @@ endforeach()
 function(add_steady_log_check case_name frozen at_end converged end_time)
     add_test(NAME ${case_name}_steady_log
         COMMAND ${CMAKE_COMMAND}
-            -DLOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/${case_name}.log
+            -DLOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/${case_name}_neko.log
             -DFROZEN=${frozen} -DAT_END=${at_end} -DCONVERGED=${converged}
             -DEND_TIME=${end_time}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/check_steady_log.cmake
@@ -269,7 +273,9 @@ add_test(NAME steady_output_filename
 )
 set_tests_properties(steady_output_filename PROPERTIES
     LABELS "objectives;unit"
-    ENVIRONMENT "NEKO_LOG_FILE=steady_output_filename.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=steady_output_filename_neko.log;\
+NEKO_TOP_LOG_FILE=steady_output_filename_neko-top.log"
     TIMEOUT 120
 )
 
@@ -280,21 +286,27 @@ set_tests_properties(steady_output_filename PROPERTIES
 set_tests_properties(end_time_step_count
     PROPERTIES
         LABELS "objectives;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=end_time_step_count.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=end_time_step_count_neko.log;\
+NEKO_TOP_LOG_FILE=end_time_step_count_neko-top.log"
         TIMEOUT 300
 )
 
 set_tests_properties(adjoint_sample_steps
     PROPERTIES
         LABELS "objectives;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=adjoint_sample_steps.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=adjoint_sample_steps_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_sample_steps_neko-top.log"
         TIMEOUT 300
 )
 
 set_tests_properties(adjoint_step_time
     PROPERTIES
         LABELS "objectives;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=adjoint_step_time.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=adjoint_step_time_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_step_time_neko-top.log"
         TIMEOUT 300
 )
 

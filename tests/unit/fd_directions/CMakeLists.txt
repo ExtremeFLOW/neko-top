@@ -20,7 +20,9 @@ add_dependencies(Unit fd_directions_test)
 
 set_tests_properties(fd_directions_test PROPERTIES
     LABELS "unit;fd_criterion"
-    ENVIRONMENT "NEKO_LOG_FILE=fd_directions_test.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=fd_directions_test_neko.log;\
+NEKO_TOP_LOG_FILE=fd_directions_test_neko-top.log"
     TIMEOUT 120
 )
 

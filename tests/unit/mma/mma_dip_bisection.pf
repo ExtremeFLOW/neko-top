@@ -24,6 +24,7 @@ module mma_dip_bisection
   use pfunit
   use num_types, only: rp
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use neko_config, only: NEKO_BCKND_DEVICE
   use comm, only: pe_rank
   use mma, only: mma_t
@@ -31,7 +32,6 @@ module mma_dip_bisection
   use matrix, only: matrix_t
   use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
   use utils, only: throw_error, default_throw_error
-  use logger, only: neko_log
   use json_module, only: json_file
 
   implicit none
@@ -81,6 +81,7 @@ contains
     if (initialized) return
     initialized = .true.
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
 
   end subroutine setUp
 
@@ -451,8 +452,8 @@ contains
 
   end subroutine build_problem
 
-  !> Count the lines of the log file holding a text. The log file is
-  !! written by rank 0 only.
+  !> Count the lines of the Neko-TOP log file holding a text. The log file
+  !! is written by rank 0 only.
   !! @param text The text to look for.
   !! @return The number of lines holding the text, or -1 on the other
   !! ranks and if there is no log file.
@@ -465,8 +466,8 @@ contains
     n_found = -1
     if (pe_rank .ne. 0) return
     ! The parameter lines are buffered until a flush
-    call neko_log%flush()
-    call get_environment_variable('NEKO_LOG_FILE', fname, length)
+    call nekotop_log%flush()
+    call get_environment_variable('NEKO_TOP_LOG_FILE', fname, length)
     if (length .le. 0) return
 
     open(newunit = unit, file = trim(fname), status = 'old', &
