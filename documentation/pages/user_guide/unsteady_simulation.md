@@ -647,6 +647,34 @@ first.
 - `globalArray_*.sst` files are left in the run directory after an aborted job
   (see above): the next launch through the helper removes them, a launch line of
   your own does not.
+- On LUMI-G with the Cray compiler, every Neko rank aborts at program start,
+  before any Neko output, and `mpmd.log` holds the line
+
+  ```
+  neko: /workspace/src/ext/pmi/pmi_utils.c:477: smai_pmi_get_clique_ranks: Assertion `csize == _smai_pmi_cliquesize' failed.
+  ```
+
+  followed by `srun: error: ... Aborted`; the Python ranks are reported
+  `Terminated`, and the launch script ends with `the MPMD launch through srun
+  failed with exit status 143`. The runtime check of the Python side had passed.
+  The cause, read from the core file of such a failure, is that Neko was built
+  without `-hnocaf` in `NEKO_FCFLAGS`. With the Cray compiler Neko's configure
+  then finds coarray support (the line `Coarray Fortran:` of its summary) and
+  compiles its coarray gather-scatter code in. A program with coarrays starts
+  the Cray coarray runtime (libpgas-shmem, libsma) before `main`, and that
+  runtime aborted in the job step that mixes it with other programs, as the
+  coupled launch does. Why exactly the runtime rejects a mixed step has not been
+  established. The remedy: add `-hnocaf` to `NEKO_FCFLAGS`, rebuild Neko from a
+  clean configure (`./setup.sh --clean-neko`; `NEKO_FCFLAGS` reaches Neko's
+  configure only, and the coarray decision is made there), and confirm that its
+  configure summary reads `Coarray Fortran: no`. On an existing executable,
+  `nm -D --undefined-only <neko executable>` lists `__pgas_...` or `__caf_...`
+  symbols when the coarray runtime is linked in; they were seen on the failing
+  executable, and that a build with `-hnocaf` lists none is expected, not
+  observed. The price is that Neko's coarray gather-scatter backend is not
+  available in such a build; the POD job scripts select an MPI one
+  (`NEKO_GS_COMM`). The remedy has not been rerun on LUMI-G since. See also
+  [POD on LUMI-G](@ref lumi-pod-steps).
 
 ### Environment variables {#pod_env}
 

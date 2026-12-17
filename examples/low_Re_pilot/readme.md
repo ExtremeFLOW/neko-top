@@ -11,7 +11,7 @@ and answers in one submission:
   them;
 - what do a forward and an adjoint time step cost, and how much memory do the
   Neko ranks, the Python ranks and the GPUs use;
-- is the Neko-TOP log whole at the end of the run.
+- are the logs of Neko and of Neko-TOP whole at the end of the run.
 
 None of this had been confirmed on LUMI with this version when the pilot was
 written (see [POD on LUMI-G](@ref lumi-pod)). The pilot has not been run.
@@ -71,6 +71,11 @@ The job script refuses to start a part after the fourth requeue
    for the longer runs ([POD on LUMI-G](@ref lumi-pod)):
    `./setup.sh -d HIP -e`. The pilot is only as good a test as the build is
    the real one.
+   `NEKO_FCFLAGS` in `prepare.env` has to contain `-hnocaf`, and Neko's
+   configure summary has to read `Coarray Fortran: no`: with the Cray compiler a
+   Neko built without it aborts at start-up in the coupled launch (see
+   [Troubleshooting](@ref pod_troubleshooting) and the check in
+   [POD on LUMI-G](@ref lumi-pod-steps)).
 2. Start from an empty log folder. The optimiser resumes from any checkpoint it
    finds in `logs/low_Re_pilot/checkpoints`, so files of an earlier pilot would
    turn a fresh run into a restart.
@@ -97,7 +102,7 @@ stays in `logs/low_Re_pilot`.
 | `pilot_metrics/node_<host>.tsv` | Every 5 s on the first node: memory in use, resident memory of the Neko ranks and of the Python ranks, number of optimiser checkpoints, VRAM per GCD. MiB. The columns are listed at the top of `monitor.sh`. |
 | `pilot_metrics/job_<id>_<part>.tsv` | Job, nodes, commits of Neko-TOP and Neko, md5 sum of the executable, for every part of the job. |
 | `pilot_metrics/sacct_<id>.txt` | Slurm accounting of all parts of the job (elapsed time, MaxRSS). |
-| `mpmd.log`, `low_Re_pilot.log` | The launch log and the Neko-TOP log of the last part of the job; those of the earlier parts are in `run_01`, `run_02`, ... |
+| `mpmd.log`, `neko.log`, `neko-top.log` | The launch log (output of the Python driver and standard error of both programs), Neko's log of rank 0 (job header, time steps, `POD: streaming snapshot`) and Neko-TOP's log of rank 0 (the optimiser), of the last part of the job; those of the earlier parts are in `run_01`, `run_02`, ... The two logs are written under these names when `run.sh` or the job runs the example, and under the names in `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE` if you set them (see [Which log to read](@ref pod_logs)). |
 | `checkpoints/` | The optimiser checkpoints, one per iteration. |
 
 `./summarise.sh <folder>` prints the summary again, for a results folder or for
@@ -116,7 +121,7 @@ look at before a longer run is submitted.
 | Iterations | iteration 4 of 4 reached | The job did not finish; the launch log of the last part says why. |
 | Optimiser checkpoints | one `.h5` file per iteration | None means they were not written, which a build without HDF5 cannot do; the launch log has the message. |
 | Runtime limit and restart | stopped at least once, and restarted as often | A stop without a restart means the requeued part started from scratch or did not start. Never stopped means the run was faster than expected: lower `max_runtime` in the case file to exercise the requeue. |
-| Whole solves in the Neko-TOP log | two per forward run of the driver, less one for the last | Fewer means the Neko-TOP log stops before the run does. This happened in earlier POD runs on LUMI-G, where the log stopped at a step in which Neko wrote another file while the run went on. |
+| Whole solves in the logs | two per forward run of the driver, less one for the last | Fewer means the log stops before the run does. This happened in earlier POD runs on LUMI-G, where the log stopped at a step in which Neko wrote another file while the run went on. |
 | Seconds per step | see below | |
 | Energy captured | printed for information | It depends on the flow, which is not developed here. |
 | Memory | Python peak of the order of 6 GB on one node, by the [estimate](@ref pod_sizing) | Much more means the estimate is off for this layout; size the Python memory of the longer run from the measured value. |

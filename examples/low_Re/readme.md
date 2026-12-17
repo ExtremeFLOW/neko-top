@@ -43,6 +43,10 @@ is built with the others:
 ./setup.sh -e
 ```
 
+With the Cray compiler, Neko has to be built with `-hnocaf` in `NEKO_FCFLAGS`,
+or the coupled launch aborts at start-up; see
+[Troubleshooting](@ref pod_troubleshooting).
+
 ## Running on LUMI-G
 
 For a LUMI submission, run `./run.sh --submit LUMI-G low_Re`. The step by step

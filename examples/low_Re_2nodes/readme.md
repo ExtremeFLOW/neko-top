@@ -27,6 +27,9 @@ development partition.
 
 As for `low_Re`: the POD software stack of the
 [installation page](@ref installation-pod), then `./setup.sh -e`.
+With the Cray compiler, Neko has to be built with `-hnocaf` in `NEKO_FCFLAGS`,
+or the coupled launch aborts at start-up; see
+[Troubleshooting](@ref pod_troubleshooting).
 
 ## Running on LUMI-G
 

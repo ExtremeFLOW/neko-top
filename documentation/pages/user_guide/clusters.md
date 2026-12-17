@@ -224,7 +224,9 @@ your own, needs a file in the same form.
    export MPIFC=ftn MPICC=cc MPICXX=CC FC=ftn CC=cc
    export CMAKE_BUILD_TYPE=Release
 
-   # Neko build flags
+   # Neko build flags. -hnocaf is required for the coupled POD launch with the
+   # Cray compiler (see the troubleshooting entry of the POD page); the
+   # optimisation level is your choice
    export NEKO_CFLAGS="-O3"
    export NEKO_FCFLAGS="-O0 -m4 -hnocaf"
    export HIP_DIR="${ROCM_PATH}"
@@ -288,6 +290,18 @@ your own, needs a file in the same form.
    The ADIOS2 build and the C++ flags it may need are described under
    [Installation](@ref installation-adios2).
 
+   Check the configure summary that Neko's `configure` prints to the terminal
+   when `setup.sh` configures it: the line `Coarray Fortran:` has to read
+   `no`. If it reads anything
+   else, `-hnocaf` did not reach Neko's configure (the flags are read only when
+   Neko is configured; rebuild it with `./setup.sh --clean-neko`), and the
+   coupled launch will abort at start-up (see
+   [Troubleshooting](@ref pod_troubleshooting) of the POD page). On an existing
+   executable, `nm -D --undefined-only <neko executable>` lists symbols named
+   `__pgas_...` or `__caf_...` when the coarray runtime is linked in; they were
+   seen on the failing executable, and that a build with `-hnocaf` lists none is
+   expected, not observed.
+
 4. **Submit** from the root of Neko-TOP:
 
    ```bash
@@ -318,7 +332,7 @@ the settings has been confirmed on LUMI with this version.
 | ------- | ----- | ------ | ------------- | ------ |
 | Modules | `CrayEnv cce/20.0.0 cray-mpich/9.0.1 buildtools`, `cray-hdf5-parallel/1.14.3.7`, `craype-accel-amd-gfx90a`, `rocm/6.3.4` | earlier LUMI-G run; the first group and HDF5 also in the Cray recipe above | No | The job script loads `craype-accel-amd-gfx90a` and `rocm` without versions, on top of what `prepare.env` loads. |
 | Compilers | `ftn`, `cc`, `CC` | earlier LUMI-G run | No | |
-| `NEKO_FCFLAGS` | `-O0 -m4 -hnocaf` | earlier LUMI-G run | No | **Re-examine.** `-O0` switches the optimiser off for the whole of Neko, which looks like a debugging state. The recipe above on this page has `-O0 -m4` without `-hnocaf`; why `-hnocaf` was added is not recorded. |
+| `NEKO_FCFLAGS` | `-hnocaf` plus the flags you choose; the earlier LUMI-G runs had `-O0 -m4 -hnocaf` | earlier LUMI-G run | No | **`-hnocaf` is required** for the coupled launch with the Cray compiler: without it Neko's configure finds coarray support, the coarray runtime of the Cray compiler starts before `main`, and every Neko rank aborts at start-up in the job step that also holds the Python ranks (see [Troubleshooting](@ref pod_troubleshooting) of the POD page). The cost is that Neko's coarray gather-scatter backend is not available; the POD job scripts select an MPI one (`NEKO_GS_COMM`). **Re-examine `-O0`**: it switches the optimiser off for the whole of Neko, which looks like a debugging state, and the level is your choice. The recipe above on the page for the Cray CPU environment has `-O0 -m4` without `-hnocaf`, which does not suit the coupled launch. A pilot build used `-O2 -m4 -homp` and, from now on, `-hnocaf`; that combination has not been confirmed on LUMI. |
 | `NEKO_CFLAGS` | `-O3` | earlier LUMI-G run | No | |
 | `NEKO_CONFIG_FLAGS` | `--enable-device-mpi` | earlier LUMI-G run | No | |
 | HIP | `gfx90a` targets, `NEKO_HIPCC_FLAGS` | earlier LUMI-G run | No | |
