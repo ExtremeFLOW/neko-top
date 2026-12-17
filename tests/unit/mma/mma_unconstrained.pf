@@ -115,24 +115,24 @@ contains
   ! Lifecycle of an object without constraints
 
   @test(npes=[2])
-  subroutine init_without_constraint_parameters(this)
+  subroutine init_no_constraint_parameters(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
 
     call check_lifecycle(this, 'cpu')
 
-  end subroutine init_without_constraint_parameters
+  end subroutine init_no_constraint_parameters
 
   ! The device backend exists in a device build only, so this one passes
   ! without checking anything in a CPU build
 
   @test(npes=[2])
-  subroutine init_without_constraint_parameters_device(this)
+  subroutine init_no_constraint_parameters_device(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
 
     if (NEKO_BCKND_DEVICE .eq. 0) return
     call check_lifecycle(this, 'device')
 
-  end subroutine init_without_constraint_parameters_device
+  end subroutine init_no_constraint_parameters_device
 
   @test(npes=[2])
   subroutine init_from_json_without_constraints(this)
@@ -551,7 +551,7 @@ contains
   !! they are not read, checked or logged, from the case file or from the
   !! components, and the update is the one without them.
   @test(npes=[2])
-  subroutine subsolver_parameters_without_constraints(this)
+  subroutine subsolver_params_without_constraints(this)
     class(test_mma_unconstrained_case), intent(inout) :: this
     character(len=*), parameter :: invalid = '{"mma": {"subsolver": ' // &
          '"pdip", "epsimin": -1.0, "max_iter": 0, "bisection": true}}'
@@ -622,7 +622,7 @@ contains
     end if
     deallocate(x_set, xmin, xmax)
 
-  end subroutine subsolver_parameters_without_constraints
+  end subroutine subsolver_params_without_constraints
 
   !> An object initialised without constraints after one with constraints
   !! keeps none of the parameters of the subsolvers of the first: the
