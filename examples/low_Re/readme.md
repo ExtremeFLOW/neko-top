@@ -104,7 +104,17 @@ In `results/low_Re`, once the run has ended without error:
 No mode files and no reconstruction output are written. See
 [Files in the run directory](@ref pod_files) for the details.
 
+Measured: the agreement with the checkpoint recovery, on a 12 x 4 x 4 element
+version of this case with 400 time steps (see
+[Measured agreement](@ref pod_measured)), and the Python memory of that case
+(see [the sizing](@ref pod_sizing)). The `POD energy capture` lines do not show
+the truncation error of a run (see [Judging a run](@ref pod_judging)).
+
+Not run: the shipped mesh, to completion. In a container limited to 8 GiB and shared
+with other jobs it was killed during the set-up of the adjoint, with four Neko
+ranks at 3.9 GB between them; the estimated peak of the Python side alone is 12 GB.
+
 Not measured: the run time per iteration and of the whole case, on CPU or on
 LUMI-G. POD state recovery has not been exercised on a GPU backend, with Cray
-MPICH or on more than one node; see the note in
+MPICH, on more than one node or with a requeued job; see the note in
 [POD state recovery](@ref unsteady_pod).

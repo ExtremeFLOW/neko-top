@@ -72,6 +72,11 @@ The same files as for [Low-Re POD](@ref low-re-pod), in `results/low_Re_2nodes`:
 Python driver and the standard error of both programs), `pod_time_coeffs.csv`
 with 21 rows (by arithmetic), and `pod_singular_values.csv`.
 
+The agreement with the checkpoint recovery was measured only on a coarse
+version of `low_Re` (see [Measured agreement](@ref pod_measured)); this case,
+with a larger mesh, was not run. The Python memory estimate for it is under
+[sizing](@ref pod_sizing).
+
 Not measured: the run time, local or on LUMI-G. POD state recovery has not been
-exercised on a GPU backend, with Cray MPICH or on more than one node; see the
-note in [POD state recovery](@ref unsteady_pod).
+exercised on a GPU backend, with Cray MPICH, on more than one node or with a
+requeued job; see the note in [POD state recovery](@ref unsteady_pod).

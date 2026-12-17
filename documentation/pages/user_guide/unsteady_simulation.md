@@ -183,8 +183,10 @@ Compared with `checkpoint`, POD recovery therefore:
 
 Use it when the approximation is acceptable for your objective and the
 recomputation of the checkpoint recovery is what you want to avoid. How close
-the POD adjoint comes to the checkpoint adjoint has not been measured yet, so
-compare the two on a smaller case of your problem before relying on POD.
+the POD adjoint came to the checkpoint adjoint on one coarse case is given
+under [Measured agreement](@ref pod_measured); it does not transfer
+quantitatively to a large case, so compare the two on a shortened case of your
+problem before relying on POD.
 
 \note POD state recovery has been exercised on the CPU backend with Open MPI on
 one node, with the POD_rugby_ball case (no scalar) and with a case that has a
@@ -238,6 +240,79 @@ the rebuilt state is limited by three things:
 The initial condition is always the first snapshot, at time zero. It is the
 state the case starts from, which is why a case that restarts from
 `case.restart_file` is rejected (see [Limits](@ref pod_limits)).
+
+#### Measured agreement with the checkpoint recovery {#pod_measured}
+
+POD recovery and checkpoint recovery were compared on the sensitivity of the
+first design iteration. The case was a 12 x 4 x 4 element, order 5 version of
+`low_Re` (400 time steps, Re = Pe = 300, one scalar), on 4 Neko and 2 Python
+ranks, CPU backend, double precision. The error is the relative L2 norm over the
+nodes of the difference of the sensitivity fields, the largest of the four
+fields. Two runs of the checkpoint recovery agree bitwise.
+
+- **Every snapshot kept as a mode** (`i_stream` 1, 401 modes): the POD
+  sensitivity equals the checkpoint one to round-off, at most 4.4e-14, with the
+  objective identical. The same held for a fluid-only case (the rugby ball,
+  200 elements, order 5, 200 steps, 201 modes: 1.3e-14) and for a second
+  placement of the scalar mask (4.6e-14). A deliberately broken restore of the
+  scalar lag moved the error to 3e-2 or more, so the comparison does resolve
+  errors of that size.
+- **Fewer modes**, `i_stream` 1:
+
+  | `n_modes` | 5 | 10 | 21 | 50 | 401 |
+  | --------- | - | -- | -- | -- | --- |
+  | error | 5.3e-3 | 3.1e-4 | 3.2e-7 | 6.0e-11 | 4.4e-14 |
+
+- **Fewer snapshots**, with every snapshot kept as a mode, so that only the
+  interpolation in time contributes:
+
+  | `i_stream` | snapshot spacing | `n_modes` | error |
+  | ---------- | ---------------- | --------- | ----- |
+  | 10 | 0.026 | 41 | 7.9e-4 |
+  | 20 | 0.052 | 21 | 1.8e-3 |
+
+  Doubling the spacing multiplied the error by about 2.6. The interpolation in
+  time dominated the truncation here: 21 modes at `i_stream` 1 gave 3e-7, while
+  21 modes at `i_stream` 20 (all the snapshots there are) gave 1.8e-3.
+
+This is one coarse case, at the first design iteration: it does not transfer
+quantitatively to large, advection-dominated runs, and nothing was measured
+over several iterations, on a GPU backend, or with more ranks.
+
+#### Judging a run {#pod_judging}
+
+The `POD energy capture` lines of the driver have six decimals. In the measured
+case they read 100.000000 % at 21 modes and at 50 modes, whose errors differ by
+more than three orders of magnitude, so they cannot tell a good truncation
+from a very good one. Compute the energy left out instead,
+`E = 1 - sum_{k<=m} sigma_k^2 / sum_k sigma_k^2`, from the singular values in
+`pod_singular_values.csv`: the header is `iteration,total_energy,sigma1,...`,
+one row per forward run, and `total_energy` is the sum of the squares of the
+`sigma` values in the row. In `pod_singular_values.csv` of the working
+directory, for the last forward run:
+
+```sh
+python3 -c "import numpy as np; s = np.genfromtxt('pod_singular_values.csv', delimiter=',', skip_header=1, ndmin=2)[-1, 2:]; print(1 - np.cumsum(s**2) / np.sum(s**2))"
+```
+
+The file holds only the `n_modes` values that were kept, so the sum in the
+denominator is over those and the last entry is zero by construction. The
+recipe tells you the energy beyond mode `m` for `m` below `n_modes`; to judge
+a `n_modes` you are considering, take the singular values from a short run with
+a larger one (at most the number of snapshots).
+
+In the measured case the error of the sensitivity was of the order of
+`sqrt(E)`:
+
+| `n_modes` | E | sqrt(E) | error of the sensitivity |
+| --------- | - | ------- | ------------------------ |
+| 5 | 2.1e-5 | 4.6e-3 | 5.3e-3 |
+| 10 | 2.6e-7 | 5.1e-4 | 3.1e-4 |
+| 21 | 1.1e-12 | 1.0e-6 | 3.2e-7 |
+
+This is an observation on one case and not a bound. Nothing in a run reports
+the error of the interpolation in time. The way to measure it is a checkpoint
+run of a shortened case, compared with the POD run of the same case.
 
 ### Case file parameters {#pod_parameters}
 
@@ -327,8 +402,9 @@ passes, in reverse order.
 
 ### Choosing n_modes, i_stream and batch_size {#pod_sizing}
 
-There is no rule yet that has been checked against the checkpoint recovery; the
-points below follow from what the code does.
+The one comparison with the checkpoint recovery is described under
+[Measured agreement](@ref pod_measured); the points below follow from what the
+code does, and from that case.
 
 - **`i_stream`** sets the time between snapshots, `i_stream * dt`. It must resolve
   the time scale the adjoint needs, since the states in between are linear
@@ -355,9 +431,24 @@ pySEMTools gives, for all Python ranks together:
 - a peak of about `(4 k + 5 b + 4) * N` values while the POD is updated.
 
 This is an estimate from reading the code, in which the temporary arrays of the
-linear algebra are assumed, and not a measurement. Writing the modes to disk
-needs a second copy of all modes on top. Divide by the number of Python ranks
-for the memory per rank, and add what the Neko ranks hold on the same nodes.
+linear algebra are assumed. Measured on the 12 x 4 x 4, order 5 case of
+[Measured agreement](@ref pod_measured) (`F = 4`, `b = 25`, 2 Python ranks,
+the sum of the resident memory of the Python ranks sampled every 5 s), the peaks
+were:
+
+| Modes | Estimate | Measured |
+| ----- | -------- | -------- |
+| 5 | 0.20 GB | 0.33 GB |
+| 21 | 0.28 GB | 0.61 GB |
+| 50 | 0.44 GB | 0.76 GB |
+| 401 | 2.3 GB | 2.7 to 3.1 GB |
+
+The estimate was below the measurement every time, by 0.1 to 0.8 GB: the
+interpreter and the libraries of each Python rank come on top, so add a margin.
+No Python peak has been measured on a mesh of the size of the table below.
+Writing the modes to disk needs a second copy of all modes on top. Divide by
+the number of Python ranks for the memory per rank, and add what the Neko ranks
+hold on the same nodes.
 
 Worked numbers, all with `F = 4` (a scalar) and `b = 10`:
 
@@ -366,6 +457,13 @@ Worked numbers, all with `F = 4` (a scalar) and `b = 10`:
 | 12 288 elements, order 5 (`low_Re`) | 2.65e6 | 0.085 GB | 21 | about 12 GB |
 | 24 000 elements, order 5 (`low_Re_2nodes`) | 5.18e6 | 0.17 GB | 21 | about 23 GB |
 | 256 x 64 x 64 elements, order 3 | 6.7e7 | 2.1 GB | 32 | about 390 GB |
+
+The shipped `low_Re` mesh has not been run to completion. In a container
+limited to 8 GiB and shared with other jobs the run was killed during the
+set-up of the adjoint, when its four Neko ranks held 3.9 GB together and were
+still growing. The Neko side therefore needs at least that on top of the Python
+estimate in the table. Size such a run from the memory your scheduler reports
+for a shortened copy of the case, not from the table alone.
 
 The last row is the size of the mixer production case. It does not fit on one
 node together with Neko; it is spread over the Python ranks of several nodes, in
@@ -519,9 +617,31 @@ What can still leave a job waiting:
   counts the scalars from the case file in the way Neko does, so this should not
   happen with an unmodified case file.
 
-An interrupted or killed run can leave `*.sst` files in the run directory. The
-launch scripts remove them before the next start; if you start the programs
-yourself, remove them first.
+An interrupted or killed run can leave `globalArray_f2py.sst` and
+`globalArray_py2f.sst` in the run directory, also after an error stop of
+Neko-TOP. The launch through `scripts/mpmd_run_helpers.sh`
+(`mpmd_remove_stale_sst`) removes them before the next start and prints `Removing
+stale SST contact file: <path>`; if you start the programs yourself, remove them
+first.
+
+#### Troubleshooting {#pod_troubleshooting}
+
+- Neko-TOP stops at start-up with an error that names `NEKO_CTRL_PEER_ROOT`.
+  The variable does not hold the world rank of the Python driver's rank 0 (the
+  message says whether it is a rank of Neko or outside the world). The launch
+  helper sets it; it matters for a launch line of your own. Both programs end
+  within seconds with a non-zero status.
+- The log ends with ADIOS2's `Got an unexpected connection close event` or
+  `Writer failed before returning data`, and the launch exits non-zero (137 if a
+  rank was killed). The other side of the coupled job has died. Neko-TOP prints
+  no error of its own when the Python driver is killed, and the Python driver
+  prints a traceback only for an exception, not for a kill. Read the output of
+  the Python driver in `mpmd.log` (`mpmd_<case>.log` for the rugby ball) and
+  check memory first, with the out-of-memory report of the scheduler. The helper
+  reports `the MPMD launch through <launcher> failed with exit status <n>`.
+- `globalArray_*.sst` files are left in the run directory after an aborted job
+  (see above): the next launch through the helper removes them, a launch line of
+  your own does not.
 
 ### Environment variables {#pod_env}
 

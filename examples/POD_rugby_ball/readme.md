@@ -122,6 +122,12 @@ iterations is kept as `pod_time_coeffs_001.csv`, and so on. All the files are
 described under [Files in the run directory](@ref pod_files), and the logs under
 [Which log to read](@ref pod_logs).
 
+Measured: with every snapshot kept as a mode, a shortened version of this case
+(200 time steps, 201 modes, 4 Neko and 2 Python ranks) gave the checkpoint
+sensitivity to 1.3e-14 relative; see
+[Measured agreement](@ref pod_measured). The `POD energy capture` lines do not
+show the truncation error of a run (see [Judging a run](@ref pod_judging)).
+
 Not measured: the run time of the full case. POD state recovery has not been
-exercised on a GPU backend, with Cray MPICH or on more than one node; see the
-note in [POD state recovery](@ref unsteady_pod).
+exercised on a GPU backend, with Cray MPICH, on more than one node or with a
+requeued job; see the note in [POD state recovery](@ref unsteady_pod).
