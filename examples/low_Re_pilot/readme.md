@@ -28,7 +28,7 @@ file.
 | `i_stream` | 250 | 50 | 21 snapshots, as in `low_Re` |
 | `n_modes` | 21 | 4 | fewer modes than snapshots, so the truncation at every batch is exercised |
 | `max_iterations` | 100 | 4 | |
-| `max_runtime` | not set | 4 minutes | the optimiser stops and the job is requeued, see below |
+| `max_runtime` | not set | 2 minutes 50 seconds | the optimiser stops and the job is requeued, see below |
 
 The mesh follows the number of nodes of the job, so that every GPU has the load
 it has in `low_Re`: `prepare.sh` makes 48 x 16 x 16 elements on one node,
@@ -54,15 +54,29 @@ node on `dev-g` for 30 minutes and sets what belongs to this kind of run:
 
 The optimiser evaluates the starting design and then one design per iteration;
 every evaluation is a forward and an adjoint run, 2000 time steps. With
-`max_runtime` at 4 minutes it stops when the next iteration would not fit,
-writes a checkpoint and prints `Optimizer stopped due to runtime limit`.
+`max_runtime` at 2 minutes 50 seconds (170 s) the optimiser stops after an
+iteration when the time since its initialisation plus the average iteration
+time exceeds 99 % of that, 168.3 s. It then writes a checkpoint and prints
+`Optimizer stopped due to runtime limit`.
 `scripts/functions.sh` then requeues the job, and the next part of the job
 resumes from the checkpoint of the highest iteration (see
-[Time limits and requeueing](@ref clusters-requeue)). At 60 to 70 s per
-evaluation the first part stops after iteration 2 and the second part finishes
-iterations 3 and 4. A slower run stops earlier and is requeued more often; every
-part advances by at least one iteration, so there are at most three requeues.
-The job script refuses to start a part after the fourth requeue
+[Time limits and requeueing](@ref clusters-requeue)). The first complete run on
+LUMI-G (one node, 8 Neko GPU ranks and 48 Python ranks) took about 47 s from
+the optimiser's initialisation to the start of iteration 1, and the iterations
+took 51, 42, 43 and 43 s (about 18.6 s for the forward solve and 23.2 s for the
+adjoint solve). With these times the first part is expected to stop after
+iteration 2 (47 + 51 + 51 = 149 s after iteration 1, no stop; 47 + 93 + 46.5 =
+186.5 s after iteration 2, stop) and the second part to run iterations 3 and 4.
+These timings are from one run, made with a limit of 4 minutes, with which it
+finished all four iterations without stopping; the stop and the requeue
+themselves have not been exercised yet. A run more than about 10 % slower stops
+after iteration 1 already, and one more than about a quarter faster does not
+stop at all. How long the restarted part needs before its first iteration, and
+whether it needs a new forward and adjoint solve for it, has not been observed;
+if that start-up plus two iterations exceeds the threshold, the second part
+stops once more after iteration 3. A slower run stops earlier and is requeued
+more often; every part advances by at least one iteration, so there are at most
+three requeues. The job script refuses to start a part after the fourth requeue
 (`PILOT_MAX_RESTARTS`), so that a restart that does not advance cannot loop.
 
 ## Before submitting

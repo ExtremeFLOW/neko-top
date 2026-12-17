@@ -22,7 +22,7 @@
 #SBATCH --mem=480GB
 
 # Time specifications (dd-hh:mm:ss), for each part of the job. The case sets
-# the optimiser's "max_runtime" to 4 minutes, so that the optimiser stops, the
+# the optimiser's "max_runtime" to 2 min 50 s, so that the optimiser stops, the
 # job is requeued by scripts/functions.sh and the next part resumes from the
 # optimiser checkpoint. Keep this well above max_runtime plus the start-up.
 #SBATCH --time=00-00:30:00

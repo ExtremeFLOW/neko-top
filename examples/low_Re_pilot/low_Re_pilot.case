@@ -213,7 +213,7 @@
         "solver": {
             "type": "mma",
             "max_iterations": 4,
-            "max_runtime": "00:04:00",
+            "max_runtime": "00:02:50",
             "tolerance": 1.0e-13,
             "mma": {
                 "scale": 1.0,
