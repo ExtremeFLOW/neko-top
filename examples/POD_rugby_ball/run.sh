@@ -11,10 +11,13 @@ set -euo pipefail
 #   PY_RANKS    MPI ranks for the Python driver (default 6).
 #   NEKO_BIN    Neko-TOP executable (default ./neko, else ../neko).
 #   LOG_FILE    output of the launch: the Python driver and the standard
-#               error of both programs, Neko-TOP's log too unless
-#               NEKO_LOG_FILE is set (default mpmd_<case>.log).
+#               error of both programs, and Neko's log (POD streaming
+#               lines) and Neko-TOP's log (optimiser, problem,
+#               checkpointing) unless NEKO_LOG_FILE or NEKO_TOP_LOG_FILE,
+#               respectively, is set (default mpmd_<case>.log).
 # The launcher variables (NEKO_LAUNCHER, NEKO_LAUNCHER_FLAGS,
-# NEKO_STARTUP_DELAY, PY_THREADS, PYTHON_BIN) are described in
+# NEKO_STARTUP_DELAY, OMP_NUM_THREADS, PY_THREADS, PYTHON_BIN) and the log
+# variables are described in
 # scripts/mpmd_run_helpers.sh.
 
 if [ -z "${MAIN_DIR:-}" ]; then

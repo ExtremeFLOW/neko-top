@@ -14,7 +14,11 @@
 #                        fewer cores than ranks.
 #   NEKO_STARTUP_DELAY   seconds the Neko ranks wait before they start
 #                        (default 0).
+#   OMP_NUM_THREADS      OpenMP threads per Neko rank (default 1).
 #   PY_THREADS           OpenMP and BLAS threads per Python rank (default 1).
+#   NEKO_LOG_FILE, NEKO_LOG_LEVEL, NEKO_TOP_LOG_FILE, NEKO_TOP_LOG_LEVEL
+#                        Neko's and Neko-TOP's log settings; passed on to the
+#                        Neko ranks explicitly.
 #   PYTHON_BIN           Python interpreter (default python3, else python).
 #   NEKO_POD_OPEN_TIMEOUT
 #                        seconds the POD driver waits to open the snapshot
@@ -328,6 +332,7 @@ function mpmd_launch_shared() {
     local py_threads
     local py_cmd
     local neko_cmd
+    local log_var
     local conf_file
     local rc
     local -a launcher_flags
@@ -370,7 +375,19 @@ function mpmd_launch_shared() {
     printf -v neko_cmd \
         'cd %q && sleep %q && exec /usr/bin/env NEKO_COMM_ID=0 ' \
         "${abs_case_dir}" "${startup_delay}"
-    printf -v neko_cmd '%sNEKO_CTRL_PEER_ROOT=0 %q %q' \
+    # Passed on explicitly for the same reason: one OpenMP thread per Neko
+    # rank unless the user asks for more, and the log settings, without
+    # which a Neko rank 0 on another node writes both logs to the launch log.
+    printf -v neko_cmd '%sNEKO_CTRL_PEER_ROOT=0 OMP_NUM_THREADS=%q ' \
+        "${neko_cmd}" "${OMP_NUM_THREADS:-1}"
+    for log_var in NEKO_LOG_FILE NEKO_LOG_LEVEL \
+        NEKO_TOP_LOG_FILE NEKO_TOP_LOG_LEVEL; do
+        if [ -n "${!log_var:-}" ]; then
+            printf -v neko_cmd '%s%s=%q ' \
+                "${neko_cmd}" "${log_var}" "${!log_var}"
+        fi
+    done
+    printf -v neko_cmd '%s%q %q' \
         "${neko_cmd}" "${abs_neko_exe}" "${abs_case_path}"
 
     if [ "${launcher}" = "mpirun" ]; then

@@ -21,10 +21,14 @@ set -euo pipefail
 #   NEKO_GS_COMM        Neko's gather-scatter communication under srun
 #                       (default MPI).
 #   LOG_FILE            output of the launch: the Python driver and the
-#                       standard error of both programs, Neko-TOP's log too
-#                       unless NEKO_LOG_FILE is set (default mpmd.log).
-# The launcher variables (NEKO_LAUNCHER, NEKO_LAUNCHER_FLAGS, PY_THREADS,
-# PYTHON_BIN) and NEKO_POD_OPEN_TIMEOUT are described in
+#                       standard error of both programs, and Neko's log (POD
+#                       streaming lines) and Neko-TOP's log (optimiser,
+#                       problem, checkpointing) unless NEKO_LOG_FILE or
+#                       NEKO_TOP_LOG_FILE, respectively, is set (default
+#                       mpmd.log).
+# The launcher variables (NEKO_LAUNCHER, NEKO_LAUNCHER_FLAGS, OMP_NUM_THREADS,
+# PY_THREADS, PYTHON_BIN), the log variables and NEKO_POD_OPEN_TIMEOUT are
+# described in
 # scripts/mpmd_run_helpers.sh.
 
 if [ -z "${MAIN_DIR:-}" ]; then
@@ -114,7 +118,7 @@ fi
 # larger than 60000 bytes, which one line per rank reaches at a few nodes.
 neko_range=$(mpmd_rank_range 0 "${NEKO_RANKS}")
 py_range=$(mpmd_rank_range "${NEKO_RANKS}" "${PY_RANKS}")
-echo "${neko_range} /usr/bin/env NEKO_COMM_ID=0 NEKO_CTRL_PEER_ROOT=${NEKO_RANKS} ./select_gpu ${NEKO_EXE} ${CASE_FILE}" >> mpmd.conf
+echo "${neko_range} /usr/bin/env NEKO_COMM_ID=0 OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} NEKO_CTRL_PEER_ROOT=${NEKO_RANKS} ./select_gpu ${NEKO_EXE} ${CASE_FILE}" >> mpmd.conf
 echo "${py_range} /usr/bin/env NEKO_COMM_ID=1 NEKO_CTRL_PEER_ROOT=0 OMP_NUM_THREADS=${PY_THREADS} OPENBLAS_NUM_THREADS=${PY_THREADS} ${py_env}${PYTHON_BIN} ${PYTHON_SCRIPT} ${CASE_FILE}" >> mpmd.conf
 
 echo "Launching ${NEKO_RANKS} Neko GPU ranks and ${PY_RANKS} Python ranks"
