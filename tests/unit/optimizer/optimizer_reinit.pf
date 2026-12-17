@@ -15,6 +15,7 @@ module optimizer_reinit
   use problem, only: problem_t
   use mma_optimizer, only: mma_optimizer_t
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use device, only: HOST_TO_DEVICE
 
   implicit none
@@ -52,6 +53,7 @@ contains
     if (initialized_lock) return
     initialized_lock = .true.
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
   end subroutine setUp
 
   !> Free whatever the test built, also if an assertion returned early.

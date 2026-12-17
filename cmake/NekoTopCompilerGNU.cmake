@@ -4,6 +4,10 @@
 # This allow us to set the flags for different compilers and different build
 # types. The flags are set using the `add_compile_options` command.
 #
+# CMake's defaults for the build type (CMAKE_<LANG>_FLAGS_<CONFIG>) come
+# first on the command line. Flags they already add are not repeated here:
+# -g for Debug and -O3 for Release.
+#
 # ============================================================================ #
 # Set the compiler flags for GNU compilers
 # ============================================================================ #
@@ -11,7 +15,6 @@
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_options(
         # Debugging flags
-        $<$<COMPILE_LANGUAGE:Fortran>:-g>
         $<$<COMPILE_LANGUAGE:Fortran>:-Og>
 
         # Extra warnings for debug builds, but not errors
@@ -27,7 +30,6 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_compile_options(
         $<$<COMPILE_LANGUAGE:Fortran>:-w>
-        $<$<COMPILE_LANGUAGE:Fortran>:-O3>
         $<$<COMPILE_LANGUAGE:Fortran>:-funroll-loops>
     )
 elseif(CMAKE_BUILD_TYPE STREQUAL "Testing")

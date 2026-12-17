@@ -51,12 +51,14 @@ it measures the time since it started and stops once the time elapsed plus the
 average iteration time would pass 99 % of `max_runtime`. Before stopping it
 writes a checkpoint of the current iteration (named like an interval
 checkpoint) and prints `Optimizer stopped due to runtime limit` on the error
-stream. When `scripts/functions.sh` finds that message in `error.log` under
-Slurm, it calls `scontrol requeue` on the job and exits with status 37 instead
-of reporting a failure. The requeued job restarts from the checkpoint of the
-highest iteration if no `restart_file` is given, see
-\ref configuration-checkpointing. The optimizer cannot know the `--time` of the
-job script, so `max_runtime` has to be set
+stream. When `scripts/functions.sh` finds that message in `error.log`, it exits
+with status 37 instead of reporting a failure, and under Slurm it first calls
+`scontrol requeue` on the job. It recognises Slurm by `SCHEDULER=slurm`, which
+`run.sh --submit` exports and the job inherits; a job script submitted with
+`sbatch` directly must export `SCHEDULER=slurm` itself to be requeued. The
+requeued job restarts from the checkpoint of the highest iteration if no
+`restart_file` is given, see \ref configuration-checkpointing. The optimizer
+cannot know the `--time` of the job script, so `max_runtime` has to be set
 shorter than it for this stop to happen before Slurm ends the job.
 
 ## Lumi {#lumi}
@@ -297,10 +299,11 @@ your own, needs a file in the same form.
    `scripts/jobscripts/LUMI-G/low_Re/default.sh` there as `job_script.sh` and
    calls `sbatch`. Add `--dry-run` to stage everything without submitting. In
    `logs/low_Re`, `output.log` and `error.log` hold the standard output and
-   error of the job, `low_Re.log` holds Neko-TOP's log of rank 0 (the job calls
-   `scripts/functions.sh`, which sets `NEKO_LOG_FILE`), and `mpmd.log` holds the
-   output of the Python driver and the standard error of both programs. When the
-   job has ended without error the files move to `results/low_Re`. The generic
+   error of the job, `neko.log` and `neko-top.log` hold the logs of Neko and of
+   Neko-TOP of rank 0 (the job calls `scripts/functions.sh`, which sets
+   `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE`), and `mpmd.log` holds the output of
+   the Python driver and the standard error of both programs. When the job has
+   ended without error the files move to `results/low_Re`. The generic
    options of `run.sh` are described under [Running examples](@ref examples),
    and the logs under [Which log to read](@ref pod_logs).
 

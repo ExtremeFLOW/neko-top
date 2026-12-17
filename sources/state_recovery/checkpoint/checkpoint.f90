@@ -41,8 +41,8 @@ module state_recover_checkpoint
   use chkp_output, only: chkp_output_t
   use field, only: field_t
   use field_list, only: field_list_t
-  use logger, only: neko_log, LOG_SIZE, NEKO_LOG_DEBUG
-  use utils, only: neko_error, mkdir
+  use nekotop_logger, only: nekotop_log, LOG_SIZE, NEKO_LOG_DEBUG
+  use utils, only: neko_error, mkdir, NEKO_FNAME_LEN
   use math, only: copy, rzero
   use host_array, only: host_array_t
   use profiler, only: profiler_start_region, profiler_end_region
@@ -200,6 +200,7 @@ contains
     type(field_list_t), optional, intent(inout) :: extra_fields
     type(field_t), pointer :: si
     character(len=LOG_SIZE) :: msg
+    character(len=NEKO_FNAME_LEN) :: fname_msg
     integer :: i, j, n_states
     logical :: exists
 
@@ -292,32 +293,35 @@ contains
     end do
 
     ! Write a status message with the parameters set
-    call neko_log%section("Checkpointing")
+    call nekotop_log%section("Checkpointing")
 
-    ! The string values are concatenated rather than written into msg, since
-    ! the path and file name can be longer than a LOG_SIZE line.
-    call neko_log%message("Algorithm:                    " // &
-         trim(this%algorithm))
+    ! The path and file name can be longer than a LOG_SIZE line, so they go
+    ! through a buffer of file name length instead.
+    msg = "Algorithm:                    " // trim(this%algorithm)
+    call nekotop_log%message(msg)
     write(msg, '(A,I0)') "Number of checkpoints in RAM: ", this%n_saves_memory
-    call neko_log%message(trim(msg))
-    call neko_log%message("Checkpoint file path:         " // trim(this%path))
-    call neko_log%message("Checkpoint file name:         " // &
-         trim(this%filename))
-    call neko_log%message("Checkpoint file format:       " // trim(this%fmt))
+    call nekotop_log%message(msg)
+    fname_msg = "Checkpoint file path:         " // trim(this%path)
+    call nekotop_log%message(fname_msg)
+    fname_msg = "Checkpoint file name:         " // trim(this%filename)
+    call nekotop_log%message(fname_msg)
+    msg = "Checkpoint file format:       " // trim(this%fmt)
+    call nekotop_log%message(msg)
 
     if (.not. this%keep_checkpoints) then
-       call neko_log%message("Checkpoint files will be deleted.")
+       call nekotop_log%message("Checkpoint files will be deleted.")
     else
-       call neko_log%message("Checkpoint files will be kept.")
+       call nekotop_log%message("Checkpoint files will be kept.")
     end if
 
-    call neko_log%message("Fields in checkpoint:", NEKO_LOG_DEBUG)
+    call nekotop_log%message("Fields in checkpoint:", NEKO_LOG_DEBUG)
     do i = 1, this%state_list%size()
        si => this%state_list%get(i)
-       call neko_log%message("  - " // trim(si%name), NEKO_LOG_DEBUG)
+       msg = "  - " // trim(si%name)
+       call nekotop_log%message(msg, NEKO_LOG_DEBUG)
     end do
 
-    call neko_log%end_section()
+    call nekotop_log%end_section()
 
     nullify(si)
 
