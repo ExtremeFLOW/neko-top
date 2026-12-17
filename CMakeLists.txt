@@ -287,23 +287,41 @@ endif()
 
 set(_neko_openmp_flags
     -fopenmp -qopenmp -openmp -homp -mp -Kopenmp -xopenmp -omp -qsmp=omp)
-set(_neko_has_openmp FALSE)
+set(NEKO_OPENMP_FLAGS "")
 foreach(_flag IN LISTS neko_CFLAGS_OTHER)
     if (_flag IN_LIST _neko_openmp_flags)
-        set(_neko_has_openmp TRUE)
+        list(APPEND NEKO_OPENMP_FLAGS ${_flag})
     endif()
 endforeach()
 
-if (_neko_has_openmp)
+if (NEKO_OPENMP_FLAGS)
     # Provides the flags to link with, which neko.pc does not carry.
     find_package(OpenMP REQUIRED COMPONENTS Fortran)
     set(HAVE_OPENMP TRUE CACHE INTERNAL "Neko-TOP OpenMP support enabled")
+
+    # The OpenMP flag is that of the Fortran compiler, but PkgConfig::neko
+    # passes the Cflags of neko.pc to the sources of every language, and the
+    # compilers of the device sources reject it (clang++ rejects the Cray
+    # -homp). It is restricted to Fortran sources here, and likewise in the
+    # installed package configuration.
+    get_target_property(_neko_options PkgConfig::neko
+        INTERFACE_COMPILE_OPTIONS)
+    set(_neko_fortran_options "")
+    foreach(_flag IN LISTS _neko_options)
+        if (_flag IN_LIST NEKO_OPENMP_FLAGS)
+            set(_flag "$<$<COMPILE_LANGUAGE:Fortran>:${_flag}>")
+        endif()
+        list(APPEND _neko_fortran_options "${_flag}")
+    endforeach()
+    set_property(TARGET PkgConfig::neko
+        PROPERTY INTERFACE_COMPILE_OPTIONS "${_neko_fortran_options}")
+    unset(_neko_options)
+    unset(_neko_fortran_options)
 else()
     set(HAVE_OPENMP FALSE CACHE INTERNAL "Neko-TOP OpenMP support disabled")
 endif()
 message(STATUS "OpenMP (through Neko): ${HAVE_OPENMP}")
 unset(_neko_openmp_flags)
-unset(_neko_has_openmp)
 unset(_flag)
 
 # ............................................................................ #
