@@ -1,8 +1,10 @@
 ! The optimizers project every sensitivity through the design, whatever its
 ! type. A stub design, not a `brinkman_design_t`, overrides both specifics of
 ! `project_sensitivity` and counts its calls, and each optimizer is created
-! through `optimizer_factory` on the objective f(x) = sum (x - d)^2, without a
-! constraint, so the MMA optimizer adds its dummy constraint.
+! through `optimizer_factory` on the objective f(x) = sum (x - d)^2. The MMA
+! optimizer also gets the constraint g(x) = sum x - c <= 0, as it holds no
+! constraint sensitivities to project without one; steepest descent takes no
+! constraints.
 ! Two tests:
 !   1. MMA projects the objective sensitivity and the constraint
 !      sensitivities once when it is initialised, and twice in a step, before
@@ -14,9 +16,10 @@ module optimizer_projection
   use json_module, only: json_file
   use vector, only: vector_t
   use matrix, only: matrix_t
-  use vector_math, only: vector_sub2, vector_cmult, vector_glsc2
+  use vector_math, only: vector_sub2, vector_cmult, vector_glsc2, vector_glsum
   use design, only: design_t
   use objective, only: objective_t
+  use constraint, only: constraint_t
   use problem, only: problem_t
   use optimizer, only: optimizer_t, optimizer_factory
   use neko, only: neko_init
@@ -55,6 +58,15 @@ module optimizer_projection
      procedure, pass(this) :: update_value => quad_obj_update_value
      procedure, pass(this) :: update_sensitivity => quad_obj_update_sensitivity
   end type quad_obj_t
+
+  !> g = sum x - c, globally reduced, with its exact gradient of ones.
+  type, extends(constraint_t) :: lin_con_t
+     real(kind=rp) :: c = 0.0_rp
+   contains
+     procedure, pass(this) :: free => lin_con_free
+     procedure, pass(this) :: update_value => lin_con_update_value
+     procedure, pass(this) :: update_sensitivity => lin_con_update_sensitivity
+  end type lin_con_t
 
   @TestCase
   type, extends(MPITestCase) :: test_optimizer_projection
@@ -222,16 +234,55 @@ contains
   end subroutine quad_obj_update_sensitivity
 
   ! ========================================================================== !
+  ! lin_con_t
+
+  !> Free the constraint.
+  !! @param this The constraint.
+  subroutine lin_con_free(this)
+    class(lin_con_t), intent(inout) :: this
+
+    this%c = 0.0_rp
+    call this%free_base()
+  end subroutine lin_con_free
+
+  !> Compute the value, the sum of the design less `c`.
+  !! @param this The constraint.
+  !! @param design The design.
+  subroutine lin_con_update_value(this, design)
+    class(lin_con_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+    type(vector_t) :: x
+
+    call x%init(design%size())
+    call design%get_values(x)
+    this%value = vector_glsum(x) - this%c
+    call x%free()
+  end subroutine lin_con_update_value
+
+  !> Compute the sensitivity, one for every design variable.
+  !! @param this The constraint.
+  !! @param design The design.
+  subroutine lin_con_update_sensitivity(this, design)
+    class(lin_con_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+
+    this%sensitivity = 1.0_rp
+  end subroutine lin_con_update_sensitivity
+
+  ! ========================================================================== !
   ! Helpers
 
   !> Build the design, the problem and the optimizer of the given type.
   !! @param this The test case.
   !! @param solver_type The type of the optimizer.
-  subroutine build(this, solver_type)
+  !! @param constrained Whether the problem gets the linear constraint.
+  subroutine build(this, solver_type, constrained)
     class(test_optimizer_projection), intent(inout) :: this
     character(len=*), intent(in) :: solver_type
+    logical, intent(in) :: constrained
     type(json_file) :: parameters
     class(objective_t), allocatable :: obj
+    class(constraint_t), allocatable :: con
 
     call this%des%init([0.2_rp, 0.5_rp, 0.9_rp])
 
@@ -248,6 +299,16 @@ contains
     end select
     call this%prob%add_objective(obj)
 
+    if (constrained) then
+       allocate(lin_con_t :: con)
+       select type (l => con)
+       type is (lin_con_t)
+          call l%init_base('linear', this%des%size())
+          l%c = 2.0_rp
+       end select
+       call this%prob%add_constraint(con)
+    end if
+
     call optimizer_factory(this%opt, parameters, this%prob, this%des)
     call parameters%destroy()
   end subroutine build
@@ -262,7 +323,7 @@ contains
     class(test_optimizer_projection), intent(inout) :: this
     logical :: converged
 
-    call build(this, 'mma')
+    call build(this, 'mma', constrained = .true.)
 
     call this%opt%initialize(this%prob, this%des)
     @assertEqual(1, this%des%n_vector, 'vector projections, initialize')
@@ -279,7 +340,7 @@ contains
     class(test_optimizer_projection), intent(inout) :: this
     logical :: converged
 
-    call build(this, 'steepest_descent')
+    call build(this, 'steepest_descent', constrained = .false.)
 
     call this%opt%initialize(this%prob, this%des)
     converged = this%opt%step(1, this%prob, this%des)

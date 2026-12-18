@@ -41,9 +41,7 @@ See \ref objectives_and_constraints "Objectives and constraints" for their
 case-file keys. `augmented_lagrangian_objective_t`
 (`objectives/augmented_lagrangian_objective.f90`) is not selectable by
 `type`: `problem_t%read_objectives` appends it to the objective list whenever
-a simulation is present. `dummy_constraint_t`
-(`constraints/dummy_constraint.f90`) is not among the types the constraint
-factory knows.
+a simulation is present.
 
 ## Creating a problem {#problem-init}
 

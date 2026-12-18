@@ -79,6 +79,17 @@ example:
 If a previous run failed, existing log files are archived under `run_XX`
 subfolders and a fresh run state is prepared.
 
+For local Neko-TOP examples, the script also builds the `Examples` target from
+the project build tree (`build/`, if it exists; run `./setup.sh` first) before
+running, with as many parallel jobs as the build tool chooses. On a machine with little memory, build the examples beforehand
+with a job limit (`./setup.sh -e -j N`, or
+`cmake --build build --target Examples --parallel N`); the build in `run.sh`
+then has nothing left to compile.
+
+```sh
+./run.sh --neko tgv
+```
+
 ### Logs {#examples-logs}
 
 A Neko-TOP run writes two logs, each with its own environment variables:
@@ -103,18 +114,6 @@ Neko it was built against, and the job information (start time, number of MPI
 ranks, CPU and backend).
 
 The `status.sh` script reads both logs, using the same variables to find them.
-
-For local Neko-TOP examples, the script also builds the `Examples` target from
-the project build tree (`build/`, if it exists; run `./setup.sh` first) before
-running, with as many parallel jobs as the build
-tool chooses. On a machine with little memory, build the examples beforehand
-with a job limit (`./setup.sh -e -j N`, or
-`cmake --build build --target Examples --parallel N`); the build in `run.sh`
-then has nothing left to compile.
-
-```sh
-./run.sh --neko tgv
-```
 
 ### Submission of jobs to a cluster.
 
@@ -154,6 +153,23 @@ Unsupported clusters, including DTU, will result in an error message, also with
 the `--dry-run` switch. Running `run.sh --dry-run` without `--submit` still
 organizes the example files in `logs/`; then one can add a job script and
 manually submit the job to the cluster.
+
+### Examples that bring their own run script and software {#examples-own-run}
+
+An example folder with a `run.sh` of its own is run by that script instead of
+by `mpirun` or `srun` on the executable; the rank counts then come from the
+script's own variables, and `--procs` has no effect. The four POD examples are
+of this kind: [POD rugby ball](@ref pod-rugby-ball), [Low-Re POD](@ref low-re-pod),
+[Low-Re POD, two nodes](@ref low-re-pod-2nodes) and
+[Low-Re POD, pilot](@ref low-re-pod-pilot) start Neko-TOP and a Python
+program in one launch, and need the software of
+[POD state recovery](@ref installation-pod) (ADIOS2, a Neko built with it, and a
+Python environment). They are built with every Neko-TOP, but they stop with an
+error naming what is missing when that software is missing. With `--all`, they
+are queued only if the CMake cache of `build/` records ADIOS2 as enabled;
+otherwise `run.sh` prints one line `Skipping <example>: it needs a Neko-TOP
+build with ADIOS2.` for each and queues the others, so that `./run.sh --all` on
+a Neko-TOP built without ADIOS2 does not fail on them.
 
 ## Adding examples. {#examples-new}
 

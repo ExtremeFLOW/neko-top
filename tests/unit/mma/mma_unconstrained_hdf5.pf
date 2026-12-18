@@ -1,0 +1,712 @@
+!> Unit test: an HDF5 checkpoint of an MMA object without constraints (m = 0)
+!! must round-trip, and must hold no datasets of the constraint parameters
+!! a0, a, c and d, which such an object never initialises, nor the
+!! attributes max_iter and epsimin of the subsolvers, which it does not use.
+!! A checkpoint without constraints that holds them, as those of earlier
+!! versions do, must load as one without.
+!!
+!! The test takes two MMA updates of a separable quadratic, which makes the
+!! two previous designs and the two asymptotes differ from each other and
+!! from those of a fresh object. It saves that object, loads the checkpoint
+!! into an object initialised with other values, and saves the loaded object
+!! again. The saved checkpoint must hold the state of the first object, the
+!! distributed datasets of the two checkpoints must be equal, and neither may
+!! hold a0, a, c or d. The next update of the two objects must give the same
+!! design, bit for bit, since the same arithmetic runs on the same values:
+!! no tolerance applies to a replay. It runs with the design variables
+!! spread over both ranks and with all of them on one, which leaves the
+!! other rank empty.
+!!
+!! A mismatch in the number of constraints between the checkpoint and the
+!! object must be an error. That holds also for a checkpoint of an earlier
+!! version, which has no format attribute and holds m = 1 for a problem
+!! without constraints, from the dummy constraint those versions gave it.
+module mma_unconstrained_hdf5
+  use mpi
+  use pfunit
+  use hdf5
+  use num_types, only: rp, dp, sp
+  use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
+  use neko_config, only: NEKO_BCKND_DEVICE
+  use comm, only: NEKO_COMM, pe_rank, MPI_REAL_PRECISION
+  use mma, only: mma_t
+  use vector, only: vector_t
+  use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
+  use utils, only: neko_error, throw_error, default_throw_error
+  use hdf5_session, only: hdf5_session_init, hdf5_session_finalize
+
+  implicit none
+
+  @TestCase
+  type, extends(MPITestCase) :: test_mma_unconstrained_hdf5_case
+     type(mma_t) :: saved, loaded
+     type(vector_t) :: x, x_other, df0dx
+     logical :: built = .false.
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_mma_unconstrained_hdf5_case
+
+  logical :: initialized = .false.
+
+  !> Number of design variables over both ranks.
+  integer, parameter :: n_global = 6
+  !> The distributed datasets of an MMA checkpoint.
+  character(len=5), parameter :: dist_names(6) = &
+       ['xmin ', 'xmax ', 'xold1', 'xold2', 'low  ', 'upp  ']
+  !> The datasets of the constraint parameters, that must not exist.
+  character(len=2), parameter :: constraint_names(4) = &
+       ['a0', 'a ', 'c ', 'd ']
+  !> The attributes of the subsolvers, that must not exist without
+  !! constraints.
+  character(len=8), parameter :: subsolver_names(2) = &
+       ['max_iter', 'epsimin ']
+  !> Number of errors raised since the last reset.
+  integer :: n_errors = 0
+
+contains
+
+  subroutine setUp(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    if (initialized) return
+    initialized = .true.
+    call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
+
+  end subroutine setUp
+
+  !> The device-mapped objects are freed here and not at the end of a test,
+  !! as a failed assertion returns from the test before such a call.
+  subroutine tearDown(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
+
+    if (.not. this%built) return
+    call this%saved%free()
+    call this%loaded%free()
+    call this%x%free()
+    call this%x_other%free()
+    call this%df0dx%free()
+    this%built = .false.
+
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! The tests
+
+  @test(npes=[2])
+  subroutine round_trip_spread(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    call check_round_trip(this, [n_global / 2, n_global / 2], 'cpu', &
+         'mma_unconstrained_spread_cpu')
+
+  end subroutine round_trip_spread
+
+  @test(npes=[2])
+  subroutine round_trip_second_rank_empty(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    call check_round_trip(this, [n_global, 0], 'cpu', &
+         'mma_unconstrained_rank1_cpu')
+
+  end subroutine round_trip_second_rank_empty
+
+  @test(npes=[2])
+  subroutine round_trip_first_rank_empty(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    call check_round_trip(this, [0, n_global], 'cpu', &
+         'mma_unconstrained_rank0_cpu')
+
+  end subroutine round_trip_first_rank_empty
+
+  !> A checkpoint without constraints of an earlier version holds the
+  !! attributes max_iter and epsimin, which are ignored: here with values
+  !! that no object has.
+  @test(npes=[2])
+  subroutine round_trip_with_subsolver_attributes(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    call check_round_trip(this, [n_global / 2, n_global / 2], 'cpu', &
+         'mma_unconstrained_older_cpu', .true.)
+
+  end subroutine round_trip_with_subsolver_attributes
+
+  ! The device backend exists in a device build only, so this one passes
+  ! without checking anything in a CPU build
+
+  @test(npes=[2])
+  subroutine round_trip_spread_device(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+
+    if (NEKO_BCKND_DEVICE .eq. 0) return
+    call check_round_trip(this, [n_global / 2, n_global / 2], 'device', &
+         'mma_unconstrained_spread_device')
+
+  end subroutine round_trip_spread_device
+
+  ! ========================================================================== !
+  ! Checkpoints with another number of constraints
+
+  !> Every mismatch in m is one error, and a matching m none: that of a
+  !! checkpoint with m = 1 written by this version, with its format
+  !! attribute, that of an earlier version with m = 1 or m = 2, without it,
+  !! and that of a checkpoint without constraints of this version loaded
+  !! into an object with a constraint, which holds neither max_iter nor
+  !! epsimin and so counts three. The checkpoint with m = 1 of an earlier
+  !! version is the one such a version wrote for a problem without
+  !! constraints. epsimin is only compared when the object has
+  !! constraints, and a mismatch in it is then one error. The objects get
+  !! the same epsimin, whose default depends on m.
+  @test(npes=[2])
+  subroutine other_m_mismatch(this)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+    character(len=:), allocatable :: msg
+    integer :: n, offset
+
+    n = n_global / 2
+    offset = pe_rank * n
+    call this%x%init(n)
+    call this%x_other%init(n)
+    call this%df0dx%init(n)
+    this%built = .true.
+
+    ! m = 2 into m = 0
+    call init_mma_m(this%saved, this%x, n, offset, 2, 'cpu', 1.0e-9_rp)
+    call save_fresh(this%saved, 'mma_unconstrained_m2.h5')
+    call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m2.h5')
+    @assertEqual(1, n_errors, message = "errors, m = 2 into m = 0")
+
+    ! m = 2 of an earlier version into m = 0
+    call make_legacy('mma_unconstrained_m2.h5')
+    msg = "format attribute removed, m = 2"
+    @assertEqual(0, has_format('mma_unconstrained_m2.h5'), message = msg)
+    call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m2.h5')
+    @assertEqual(1, n_errors, message = "errors, earlier m = 2 into m = 0")
+
+    ! m = 1 into m = 2
+    call init_mma_m(this%saved, this%x, n, offset, 1, 'cpu', 1.0e-9_rp)
+    call save_fresh(this%saved, 'mma_unconstrained_m1.h5')
+    call init_mma_m(this%loaded, this%x_other, n, offset, 2, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(1, n_errors, message = "errors, m = 1 into m = 2")
+
+    ! m = 1 of this version into m = 0
+    msg = "format attribute, m = 1"
+    @assertEqual(1, has_format('mma_unconstrained_m1.h5'), message = msg)
+    call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(1, n_errors, message = "errors, m = 1 into m = 0")
+
+    ! m = 0 of this version into m = 1. A run stops at the mismatch in m.
+    ! Here the errors return, so that max_iter and epsimin, which the
+    ! checkpoint does not hold, are two more
+    call init_mma_m(this%saved, this%x, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call save_fresh(this%saved, 'mma_unconstrained_m0.h5')
+    call init_mma_m(this%loaded, this%x_other, n, offset, 1, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m0.h5')
+    @assertEqual(3, n_errors, message = "errors, m = 0 into m = 1")
+
+    ! m = 1 into m = 1, the control
+    call init_mma_m(this%loaded, this%x_other, n, offset, 1, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(0, n_errors, message = "errors, m = 1 into m = 1")
+
+    ! m = 1 into m = 1, with another epsimin
+    call init_mma_m(this%loaded, this%x_other, n, offset, 1, 'cpu', 2.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(1, n_errors, message = "errors, epsimin, m = 1 into m = 1")
+
+    ! m = 1 of an earlier version into m = 0
+    call make_legacy('mma_unconstrained_m1.h5')
+    msg = "format attribute removed, m = 1"
+    @assertEqual(0, has_format('mma_unconstrained_m1.h5'), message = msg)
+    call init_mma_m(this%loaded, this%x_other, n, offset, 0, 'cpu', 1.0e-9_rp)
+    call count_load_errors(this%loaded, 'mma_unconstrained_m1.h5')
+    @assertEqual(1, n_errors, message = "errors, earlier m = 1 into m = 0")
+
+  end subroutine other_m_mismatch
+
+  ! ========================================================================== !
+  ! Helpers
+
+  !> Take two MMA updates and save the object, load the checkpoint into an
+  !! object initialised with other values, and save that object again. Then
+  !! compare the distributed datasets of the first file with the state of the
+  !! first object, those of the second file with the first, look for the
+  !! datasets of a0, a, c and d and the attributes max_iter and epsimin,
+  !! and compare the next update of the two objects.
+  !! @param this The test case, owning the objects.
+  !! @param n_local The numbers of design variables on ranks 0 and 1.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  !! @param prefix The prefix of the two checkpoint files.
+  !! @param older Whether to add the attributes max_iter and epsimin to the
+  !! first file before it is loaded, as earlier versions wrote them.
+  subroutine check_round_trip(this, n_local, bcknd, prefix, older)
+    class(test_mma_unconstrained_hdf5_case), intent(inout) :: this
+    integer, intent(in) :: n_local(2)
+    character(len=*), intent(in) :: bcknd, prefix
+    logical, intent(in), optional :: older
+    real(kind=rp), dimension(n_global) :: x_initial, x_updated
+    real(kind=rp), dimension(n_global) :: x_saved_next, x_loaded_next
+    real(kind=rp), dimension(n_global, size(dist_names)) :: first, second
+    real(kind=rp) :: checks(8), diff
+    character(len=:), allocatable :: msg
+    integer :: n, offset, k, iter, ierr, n_older
+
+    n = n_local(pe_rank + 1)
+    offset = 0
+    if (pe_rank .eq. 1) offset = n_local(1)
+
+    ! Created as by the optimiser, so the host arrays of the empty vectors
+    ! are unallocated on a rank without design variables
+    call this%x%init(n)
+    call this%x_other%init(n)
+    call this%df0dx%init(n)
+    this%built = .true.
+
+    ! After two updates the previous designs are the initial design and the
+    ! design of the first update, and the asymptotes enclose the latter
+    call init_mma(this%saved, this%x, n, offset, 0.25_rp, 0.0_rp, 1.0_rp, &
+         bcknd)
+    call gather(this%x, offset, x_initial)
+    do iter = 1, 2
+       call evaluate(this%x, offset, this%df0dx)
+       call this%saved%update(iter, this%x, this%df0dx)
+       if (iter .eq. 1) call gather(this%x, offset, x_updated)
+    end do
+    call save_fresh(this%saved, prefix // '_saved.h5')
+    n_older = 0
+    if (present(older)) then
+       if (older) then
+          call add_subsolver_attributes(prefix // '_saved.h5')
+          n_older = size(subsolver_names)
+       end if
+    end if
+
+    call init_mma(this%loaded, this%x_other, n, offset, 0.05_rp, -0.5_rp, &
+         2.0_rp, bcknd)
+    call count_load_errors(this%loaded, prefix // '_saved.h5')
+    @assertEqual(0, n_errors, message = "errors, load")
+    call save_fresh(this%loaded, prefix // '_loaded.h5')
+
+    ! The next update of both, from the same design and sensitivities
+    call evaluate(this%x, offset, this%df0dx)
+    this%x_other = this%x
+    call this%saved%update(3, this%x, this%df0dx)
+    call this%loaded%update(3, this%x_other, this%df0dx)
+    call gather(this%x, offset, x_saved_next)
+    call gather(this%x_other, offset, x_loaded_next)
+
+    ! Rank 0 reads both files whole and shares the outcome of the checks
+    checks = 0.0_rp
+    if (pe_rank .eq. 0) then
+       call hdf5_session_init()
+       do k = 1, size(dist_names)
+          call read_dataset(prefix // '_saved.h5', trim(dist_names(k)), &
+               first(:, k))
+          call read_dataset(prefix // '_loaded.h5', trim(dist_names(k)), &
+               second(:, k))
+       end do
+
+       ! The saved file holds the bounds and the previous designs, and
+       ! asymptotes on either side of the design they were set around
+       checks(1) = max(maxval(abs(first(:, 1) - 0.0_rp)), &
+            maxval(abs(first(:, 2) - 1.0_rp)), &
+            maxval(abs(first(:, 3) - x_updated)), &
+            maxval(abs(first(:, 4) - x_initial)))
+       checks(2) = real(count(.not. (first(:, 5) .lt. x_updated .and. &
+            x_updated .lt. first(:, 6))), kind=rp)
+
+       ! The loaded object saved what it loaded
+       checks(3) = maxval(abs(second - first))
+
+       ! The datasets of a0, a, c and d exist in neither file. The
+       ! control, that the lookup finds a dataset that is there, counts as
+       ! one missing if it does not
+       checks(4) = real(count_datasets(prefix // '_saved.h5', &
+            constraint_names) + count_datasets(prefix // '_loaded.h5', &
+            constraint_names), kind=rp)
+       checks(5) = real(2 - count_datasets(prefix // '_saved.h5', ['xmin']) &
+            - count_datasets(prefix // '_loaded.h5', ['xmin']), kind=rp)
+
+       ! Nor do the attributes max_iter and epsimin, unless they were added
+       ! to the first file. The control is the attribute asyinit.
+       checks(6) = real(count_attributes(prefix // '_saved.h5', &
+            subsolver_names), kind=rp)
+       checks(7) = real(count_attributes(prefix // '_loaded.h5', &
+            subsolver_names), kind=rp)
+       checks(8) = real(count_attributes(prefix // '_saved.h5', &
+            ['asyinit']) + count_attributes(prefix // '_loaded.h5', &
+            ['asyinit']), kind=rp)
+       call hdf5_session_finalize()
+    end if
+    call MPI_Bcast(checks, 8, MPI_REAL_PRECISION%mpi_val, 0, &
+         NEKO_COMM%mpi_val, ierr)
+
+    @assertEqual(0.0_rp, checks(1), message = "saved file vs saved state")
+    @assertEqual(0.0_rp, checks(2), message = "asymptotes around the design")
+    @assertEqual(0.0_rp, checks(3), message = "loaded file vs saved file")
+    msg = "datasets a0, a, c, d in the file"
+    @assertEqual(0.0_rp, checks(4), message = msg)
+    @assertEqual(0.0_rp, checks(5), message = "dataset xmin in the file")
+    msg = "max_iter, epsimin in the saved file"
+    @assertEqual(real(n_older, kind=rp), checks(6), message = msg)
+    msg = "max_iter, epsimin in the loaded file"
+    @assertEqual(0.0_rp, checks(7), message = msg)
+    @assertEqual(2.0_rp, checks(8), message = "asyinit in the files")
+
+    ! Guard against a vacuous pass: the update moved the design on, so that
+    ! the two objects agreeing is not two copies of a design at rest
+    diff = maxval(abs(x_saved_next - x_updated))
+    msg = "third update moved the design"
+    @assertTrue(diff .gt. 1.0e-3_rp, message = msg)
+    diff = maxval(abs(x_loaded_next - x_saved_next))
+    msg = "update after the load vs without"
+    @assertEqual(0.0_rp, diff, message = msg)
+
+  end subroutine check_round_trip
+
+  !> Set the design to \f$ x_j = s + 0.1 j \f$, over the global indices j,
+  !! and initialise an MMA object without constraints with it and constant
+  !! bounds.
+  !! @param obj The MMA object.
+  !! @param x The design.
+  !! @param n The number of design variables on this rank.
+  !! @param offset The global index of the first local design variable,
+  !! from 0.
+  !! @param shift The shift s of the design.
+  !! @param lower The lower bound of every design variable.
+  !! @param upper The upper bound of every design variable.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  subroutine init_mma(obj, x, n, offset, shift, lower, upper, bcknd)
+    type(mma_t), intent(inout) :: obj
+    type(vector_t), intent(inout) :: x
+    integer, intent(in) :: n, offset
+    real(kind=rp), intent(in) :: shift, lower, upper
+    character(len=*), intent(in) :: bcknd
+    real(kind=rp), dimension(n) :: xmin, xmax
+    integer :: j
+
+    do j = 1, n
+       x%x(j) = shift + 0.1_rp * real(offset + j, kind=rp)
+    end do
+    call x%copy_from(HOST_TO_DEVICE, sync = .true.)
+
+    xmin = lower
+    xmax = upper
+
+    call obj%init_from_components(x, n, 0, xmin = xmin, xmax = xmax, &
+         bcknd = bcknd, subsolver = 'dip')
+
+  end subroutine init_mma
+
+  !> Evaluate the gradient of \f$ \sum_j (x_j - 0.1 j)^2 \f$ over the global
+  !! indices j. The design is copied to the host and the gradient back.
+  !! @param x The design.
+  !! @param offset The global index of the first local design variable,
+  !! from 0.
+  !! @param df0dx The objective sensitivities.
+  subroutine evaluate(x, offset, df0dx)
+    type(vector_t), intent(inout) :: x, df0dx
+    integer, intent(in) :: offset
+    integer :: j
+
+    call x%copy_from(DEVICE_TO_HOST, sync = .true.)
+    do j = 1, x%size()
+       df0dx%x(j) = 2.0_rp * (x%x(j) - 0.1_rp * real(offset + j, kind=rp))
+    end do
+    call df0dx%copy_from(HOST_TO_DEVICE, sync = .true.)
+
+  end subroutine evaluate
+
+  !> Gather a design on every rank.
+  !! @param x The design.
+  !! @param offset The global index of the first local design variable,
+  !! from 0.
+  !! @param x_global The design over the global indices.
+  subroutine gather(x, offset, x_global)
+    type(vector_t), intent(inout) :: x
+    integer, intent(in) :: offset
+    real(kind=rp), dimension(n_global), intent(out) :: x_global
+    integer :: j, ierr
+
+    call x%copy_from(DEVICE_TO_HOST, sync = .true.)
+
+    x_global = 0.0_rp
+    do j = 1, x%size()
+       x_global(offset + j) = x%x(j)
+    end do
+    call MPI_Allreduce(MPI_IN_PLACE, x_global, n_global, &
+         MPI_REAL_PRECISION%mpi_val, MPI_SUM, NEKO_COMM%mpi_val, ierr)
+
+  end subroutine gather
+
+  !> Save a checkpoint to a file that does not exist yet.
+  !! @param obj The MMA object.
+  !! @param fname The checkpoint file, removed first if it exists.
+  subroutine save_fresh(obj, fname)
+    type(mma_t), intent(inout) :: obj
+    character(len=*), intent(in) :: fname
+    logical :: file_exists
+    integer :: file_unit, ierr
+
+    inquire(file = fname, exist = file_exists)
+    if (file_exists .and. pe_rank .eq. 0) then
+       open(newunit = file_unit, file = fname, iostat = ierr)
+       close(unit = file_unit, status = 'delete', iostat = ierr)
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+
+    call obj%save_checkpoint(fname)
+
+  end subroutine save_fresh
+
+  !> Read a whole distributed dataset of an MMA checkpoint on this rank only.
+  !! @param fname The checkpoint file.
+  !! @param name The name of the dataset.
+  !! @param values The values of the dataset.
+  subroutine read_dataset(fname, name, values)
+    character(len=*), intent(in) :: fname, name
+    real(kind=rp), dimension(n_global), intent(out) :: values
+    integer(hid_t) :: file_id, grp_id, dset_id, h5t_real
+    integer(hsize_t) :: dims(1)
+    integer :: ierr
+
+    select case (rp)
+    case (dp)
+       h5t_real = H5T_NATIVE_DOUBLE
+    case (sp)
+       h5t_real = H5T_NATIVE_REAL
+    case default
+       call neko_error('mma_unconstrained_hdf5: unsupported real kind')
+    end select
+
+    values = huge(0.0_rp)
+    dims(1) = int(n_global, hsize_t)
+    call h5fopen_f(fname, H5F_ACC_RDONLY_F, file_id, ierr)
+    call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+    call h5dopen_f(grp_id, name, dset_id, ierr)
+    call h5dread_f(dset_id, h5t_real, values, dims, ierr)
+    call h5dclose_f(dset_id, ierr)
+    call h5gclose_f(grp_id, ierr)
+    call h5fclose_f(file_id, ierr)
+
+  end subroutine read_dataset
+
+  !> Count how many of some names are datasets of an MMA checkpoint.
+  !! @param fname The checkpoint file.
+  !! @param names The names to look for.
+  !! @return The number of names that exist in the checkpoint group.
+  function count_datasets(fname, names) result(n_found)
+    character(len=*), intent(in) :: fname
+    character(len=*), intent(in) :: names(:)
+    integer :: n_found
+    integer(hid_t) :: file_id, grp_id
+    logical :: exists
+    integer :: k, ierr
+
+    n_found = 0
+    call h5fopen_f(fname, H5F_ACC_RDONLY_F, file_id, ierr)
+    call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+    do k = 1, size(names)
+       call h5lexists_f(grp_id, trim(names(k)), exists, ierr)
+       if (exists) n_found = n_found + 1
+    end do
+    call h5gclose_f(grp_id, ierr)
+    call h5fclose_f(file_id, ierr)
+
+  end function count_datasets
+
+  !> Set the design to \f$ x_j = 0.25 + 0.1 j \f$, over the global indices
+  !! j, and initialise an MMA object with m constraints, a = 0, c = 1000 and
+  !! d = 1, and the box [0, 1].
+  !! @param obj The MMA object.
+  !! @param x The design.
+  !! @param n The number of design variables on this rank.
+  !! @param offset The global index of the first local design variable,
+  !! from 0.
+  !! @param m The number of constraints.
+  !! @param bcknd The MMA backend, 'cpu' or 'device'.
+  !! @param epsimin The smallest barrier parameter, the default if absent.
+  subroutine init_mma_m(obj, x, n, offset, m, bcknd, epsimin)
+    type(mma_t), intent(inout) :: obj
+    type(vector_t), intent(inout) :: x
+    integer, intent(in) :: n, offset, m
+    character(len=*), intent(in) :: bcknd
+    real(kind=rp), intent(in), optional :: epsimin
+    real(kind=rp), dimension(n) :: xmin, xmax
+    real(kind=rp), dimension(m) :: a, c, d
+    integer :: j
+
+    do j = 1, n
+       x%x(j) = 0.25_rp + 0.1_rp * real(offset + j, kind=rp)
+    end do
+    call x%copy_from(HOST_TO_DEVICE, sync = .true.)
+
+    xmin = 0.0_rp
+    xmax = 1.0_rp
+    a = 0.0_rp
+    c = 1000.0_rp
+    d = 1.0_rp
+
+    if (m .gt. 0) then
+       call obj%init_from_components(x, n, m, 1.0_rp, a, c, d, xmin, xmax, &
+            bcknd = bcknd, subsolver = 'dip', epsimin = epsimin)
+    else
+       call obj%init_from_components(x, n, m, xmin = xmin, xmax = xmax, &
+            bcknd = bcknd, subsolver = 'dip', epsimin = epsimin)
+    end if
+
+  end subroutine init_mma_m
+
+  !> Load a checkpoint and count the errors that it raises, which return.
+  !! @param obj The MMA object.
+  !! @param fname The checkpoint file.
+  subroutine count_load_errors(obj, fname)
+    type(mma_t), intent(inout) :: obj
+    character(len=*), intent(in) :: fname
+
+    n_errors = 0
+    throw_error => count_error
+    call obj%load_checkpoint(fname)
+    throw_error => default_throw_error
+
+  end subroutine count_load_errors
+
+  !> Count an error instead of stopping on it.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+
+  end subroutine count_error
+
+  !> Remove the format attribute from an MMA checkpoint, as earlier versions
+  !! did not write it. Rank 0 edits the file, the other ranks wait.
+  !! @param fname The checkpoint file.
+  subroutine make_legacy(fname)
+    character(len=*), intent(in) :: fname
+    integer(hid_t) :: file_id, grp_id
+    integer :: ierr
+
+    if (pe_rank .eq. 0) then
+       call hdf5_session_init()
+       call h5fopen_f(fname, H5F_ACC_RDWR_F, file_id, ierr)
+       call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+       call h5adelete_f(grp_id, 'format', ierr)
+       call h5gclose_f(grp_id, ierr)
+       call h5fclose_f(file_id, ierr)
+       call hdf5_session_finalize()
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+
+  end subroutine make_legacy
+
+  !> Whether an MMA checkpoint has the format attribute, read on this rank
+  !! only, in an HDF5 session of its own.
+  !! @param fname The checkpoint file.
+  !! @return 1 if the attribute exists, 0 otherwise.
+  function has_format(fname) result(found)
+    character(len=*), intent(in) :: fname
+    integer :: found
+    integer(hid_t) :: file_id, grp_id
+    logical :: exists
+    integer :: ierr
+
+    exists = .false.
+    call hdf5_session_init()
+    call h5fopen_f(fname, H5F_ACC_RDONLY_F, file_id, ierr)
+    call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+    call h5aexists_f(grp_id, 'format', exists, ierr)
+    call h5gclose_f(grp_id, ierr)
+    call h5fclose_f(file_id, ierr)
+    call hdf5_session_finalize()
+    found = merge(1, 0, exists)
+
+  end function has_format
+
+  !> Add the attributes max_iter and epsimin to an MMA checkpoint, as
+  !! earlier versions wrote them also without constraints, with values that
+  !! no object of the tests has. Rank 0 edits the file, the other ranks wait.
+  !! @param fname The checkpoint file.
+  subroutine add_subsolver_attributes(fname)
+    character(len=*), intent(in) :: fname
+    integer(hid_t) :: file_id, grp_id, space_id, attr_id, h5t_real
+    integer(hsize_t) :: dims(1)
+    integer :: ierr
+    integer :: max_iter_older
+    real(kind=rp) :: epsimin_older
+
+    max_iter_older = 7
+    epsimin_older = 123.0_rp
+    if (pe_rank .eq. 0) then
+       select case (rp)
+       case (dp)
+          h5t_real = H5T_NATIVE_DOUBLE
+       case (sp)
+          h5t_real = H5T_NATIVE_REAL
+       case default
+          call neko_error('mma_unconstrained_hdf5: unsupported real kind')
+       end select
+
+       dims(1) = 1
+       call hdf5_session_init()
+       call h5fopen_f(fname, H5F_ACC_RDWR_F, file_id, ierr)
+       call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+       call h5screate_f(H5S_SCALAR_F, space_id, ierr)
+       call h5acreate_f(grp_id, 'max_iter', H5T_NATIVE_INTEGER, space_id, &
+            attr_id, ierr)
+       call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, max_iter_older, dims, &
+            ierr)
+       call h5aclose_f(attr_id, ierr)
+       call h5acreate_f(grp_id, 'epsimin', h5t_real, space_id, attr_id, ierr)
+       call h5awrite_f(attr_id, h5t_real, epsimin_older, dims, ierr)
+       call h5aclose_f(attr_id, ierr)
+       call h5sclose_f(space_id, ierr)
+       call h5gclose_f(grp_id, ierr)
+       call h5fclose_f(file_id, ierr)
+       call hdf5_session_finalize()
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+
+  end subroutine add_subsolver_attributes
+
+  !> Count how many of some names are attributes of an MMA checkpoint, read
+  !! on this rank only, in an HDF5 session of its own.
+  !! @param fname The checkpoint file.
+  !! @param names The names to look for.
+  !! @return The number of names that are attributes of the checkpoint group.
+  function count_attributes(fname, names) result(n_found)
+    character(len=*), intent(in) :: fname
+    character(len=*), intent(in) :: names(:)
+    integer :: n_found
+    integer(hid_t) :: file_id, grp_id
+    logical :: exists
+    integer :: k, ierr
+
+    n_found = 0
+    call hdf5_session_init()
+    call h5fopen_f(fname, H5F_ACC_RDONLY_F, file_id, ierr)
+    call h5gopen_f(file_id, '/MMA/checkpoint', grp_id, ierr)
+    do k = 1, size(names)
+       exists = .false.
+       call h5aexists_f(grp_id, trim(names(k)), exists, ierr)
+       if (exists) n_found = n_found + 1
+    end do
+    call h5gclose_f(grp_id, ierr)
+    call h5fclose_f(file_id, ierr)
+    call hdf5_session_finalize()
+
+  end function count_attributes
+
+end module mma_unconstrained_hdf5
