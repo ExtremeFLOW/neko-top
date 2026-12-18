@@ -20,6 +20,7 @@ module optimizer_checkpoint
   use math, only: NEKO_EPS
   use device, only: DEVICE_TO_HOST
   use comm, only: pe_rank
+  use utils, only: throw_error, default_throw_error
 
   implicit none
 
@@ -31,6 +32,11 @@ module optimizer_checkpoint
   end type test_optimizer_checkpoint
 
   logical :: initialized_lock = .false.
+
+  !> A numbered log, which no restart may write.
+  character(len=*), parameter :: new_log = 'optimization_data_1.csv'
+  !> Number of errors raised since the last reset.
+  integer :: n_errors = 0
 contains
 
   subroutine setUp(this)
@@ -47,6 +53,9 @@ contains
 
   subroutine tearDown(this)
     class(test_optimizer_checkpoint), intent(inout) :: this
+
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
 
   end subroutine tearDown
 
@@ -231,7 +240,8 @@ contains
   !! field output of iterations k + 1 to n only, each at the file index of its
   !! iteration. The field files of the first run are removed before the
   !! restart, as a restart that wrote iteration k again would put back the
-  !! same data under the same name.
+  !! same data under the same name. The log has the header of the restart,
+  !! so that no other log is written.
   @test(npes=[1])
   subroutine restart_keeps_checkpointed_output(this)
     class(test_optimizer_checkpoint), intent(inout) :: this
@@ -267,6 +277,7 @@ contains
        call remove_file(ckpt_file)
     end do
     write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, k
+    call remove_file(new_log)
 
     call reset_registries()
 
@@ -326,10 +337,133 @@ contains
     expected = [(i, i = 0, n)]
     call read_logged_iterations('optimization_data.csv', logged)
     @assertEqual(expected, logged, 'iterations in optimization_data.csv')
+    inquire(file = new_log, exist = exists)
+    @assertFalse(exists, new_log // ' was written')
 
     call parameters%destroy()
 
   end subroutine restart_keeps_checkpointed_output
+
+  !> A restart that finds a log with another header, as an earlier version
+  !! wrote without the columns or with other ones, is an error, and writes
+  !! nothing to that log nor to any other. The errors are counted with an
+  !! error hook that returns, which lets the run go on: each write of the
+  !! restart raises the error again. A second restart finds an empty log,
+  !! which has no header, and writes the header of the run to it and its
+  !! rows after it. A third restart finds no log, and writes it with the
+  !! header of the run.
+  @test(npes=[1])
+  subroutine restart_with_other_log_header(this)
+    class(test_optimizer_checkpoint), intent(inout) :: this
+    type(json_file) :: parameters
+
+    !> The first run stops at the checkpoint at k, the restarts run on to n.
+    integer, parameter :: k = 2, n = 4
+    character(len=*), parameter :: ckpt_path = './checkpoints/'
+    character(len=*), parameter :: ckpt_base = 'restart_log'
+
+    character(len=256) :: ckpt_file
+    character(len=:), allocatable :: header, old_log, other_header, msg
+    integer, allocatable :: logged(:), expected(:)
+    integer :: i, last_iteration
+    logical :: found, exists
+
+    do i = 1, n
+       write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
+       call remove_file(ckpt_file)
+    end do
+    write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, k
+    call remove_file(new_log)
+
+    call reset_registries()
+
+    ! ------------------------------------------------------------------------ !
+    ! First run, from the start to the checkpoint at iteration k. Its log
+    ! then gets another header, of one column more.
+
+    parameters = json_read_file("checkpoint.case")
+    call parameters%update('optimization.solver.max_iterations', k, found)
+    call parameters%update('optimization.solver.enable_output', .true., found)
+    call parameters%update('optimization.solver.checkpoint.path', ckpt_path, &
+         found)
+    call parameters%update('optimization.solver.checkpoint.base', ckpt_base, &
+         found)
+    call parameters%update('optimization.solver.checkpoint.interval', k, &
+         found)
+
+    call run_optimization(parameters, last_iteration)
+    @assertEqual(k, last_iteration, 'first run: last iteration')
+
+    old_log = read_file('optimization_data.csv')
+    header = old_log(1:index(old_log, new_line('a')) - 1)
+    other_header = header // ', scaling factor'
+    old_log = other_header // old_log(len(header) + 1:)
+    call write_file('optimization_data.csv', old_log)
+
+    ! ------------------------------------------------------------------------ !
+    ! Restart from the checkpoint at iteration k, and run on to n: one error
+    ! for each of the n - k writes, and no log written
+
+    call parameters%update('optimization.solver.max_iterations', n, found)
+    call parameters%update('optimization.solver.restart_file', &
+         trim(ckpt_file), found)
+
+    n_errors = 0
+    throw_error => count_error
+    call run_optimization(parameters, last_iteration)
+    throw_error => default_throw_error
+    @assertEqual(n, last_iteration, 'restart: last iteration')
+    @assertEqual(n - k, n_errors, 'restart: errors')
+
+    msg = 'restart: optimization_data.csv changed'
+    @assertTrue(read_file('optimization_data.csv') .eq. old_log, msg)
+    inquire(file = new_log, exist = exists)
+    @assertFalse(exists, 'restart: ' // new_log // ' was written')
+
+    ! ------------------------------------------------------------------------ !
+    ! A second restart from the same checkpoint, with an empty log, writes to
+    ! it. The checkpoints the first restart wrote are removed, as they would
+    ! not be overwritten.
+
+    do i = k + 1, n
+       write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
+       call remove_file(ckpt_file)
+    end do
+    call write_file('optimization_data.csv', '')
+    call run_optimization(parameters, last_iteration)
+    @assertEqual(n, last_iteration, 'empty log: last iteration')
+
+    msg = 'empty log: header of optimization_data.csv'
+    @assertEqual(header, first_line('optimization_data.csv'), msg)
+    expected = [(i, i = k + 1, n)]
+    call read_logged_iterations('optimization_data.csv', logged)
+    msg = 'empty log: iterations in optimization_data.csv'
+    @assertEqual(expected, logged, msg)
+    inquire(file = new_log, exist = exists)
+    @assertFalse(exists, 'empty log: ' // new_log // ' was written')
+
+    ! ------------------------------------------------------------------------ !
+    ! A third restart from the same checkpoint, without a log, writes it
+
+    do i = k + 1, n
+       write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
+       call remove_file(ckpt_file)
+    end do
+    call remove_file('optimization_data.csv')
+    call run_optimization(parameters, last_iteration)
+    @assertEqual(n, last_iteration, 'no log: last iteration')
+
+    msg = 'no log: header of optimization_data.csv'
+    @assertEqual(header, first_line('optimization_data.csv'), msg)
+    call read_logged_iterations('optimization_data.csv', logged)
+    msg = 'no log: iterations in optimization_data.csv'
+    @assertEqual(expected, logged, msg)
+    inquire(file = new_log, exist = exists)
+    @assertFalse(exists, 'no log: ' // new_log // ' was written')
+
+    call parameters%destroy()
+
+  end subroutine restart_with_other_log_header
 
   ! ========================================================================== !
   ! Utilities for the restart test
@@ -396,14 +530,14 @@ contains
     inquire(file = trim(fname), exist = exists)
 
     if (.not. expected) then
-       write(msg, '(A)') run // ': ' // trim(fname) // ' was written'
+       msg = trim(run) // ': ' // trim(fname) // ' was written'
        @assertFalse(exists, trim(msg))
        return
     end if
 
-    write(msg, '(A)') run // ': ' // trim(fname) // ' was not written'
+    msg = trim(run) // ': ' // trim(fname) // ' was not written'
     @assertTrue(exists, trim(msg))
-    write(msg, '(A)') run // ': ' // trim(fname) // ' holds another iteration'
+    msg = trim(run) // ': ' // trim(fname) // ' holds another iteration'
     @assertEqual(idx, nint(fld_time(fname)), trim(msg))
 
   end subroutine check_output
@@ -468,6 +602,62 @@ contains
     close(unit)
 
   end subroutine read_logged_iterations
+
+  !> The content of a file, the empty string if it cannot be read.
+  !! @param fname The name of the file.
+  function read_file(fname) result(content)
+    character(len=*), intent(in) :: fname
+    character(len=:), allocatable :: content
+    integer :: unit, ios, length
+
+    content = ''
+    open(newunit = unit, file = fname, access = 'stream', &
+         form = 'unformatted', status = 'old', action = 'read', iostat = ios)
+    if (ios .ne. 0) return
+    inquire(unit = unit, size = length)
+    content = repeat(' ', length)
+    read(unit, iostat = ios) content
+    close(unit)
+
+  end function read_file
+
+  !> Write a string to a file, replacing it.
+  !! @param fname The name of the file.
+  !! @param content The new content of the file.
+  subroutine write_file(fname, content)
+    character(len=*), intent(in) :: fname, content
+    integer :: unit
+
+    call remove_file(fname)
+    open(newunit = unit, file = fname, access = 'stream', &
+         form = 'unformatted', status = 'new', action = 'write')
+    write(unit) content
+    close(unit)
+
+  end subroutine write_file
+
+  !> The first line of a file, without its line ending.
+  !! @param fname The name of the file.
+  function first_line(fname) result(line)
+    character(len=*), intent(in) :: fname
+    character(len=:), allocatable :: line
+    integer :: eol
+
+    line = read_file(fname)
+    eol = index(line, new_line('a'))
+    if (eol .gt. 0) line = line(1:eol - 1)
+
+  end function first_line
+
+  !> Count an error instead of stopping on it.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+
+  end subroutine count_error
 
   !> Remove a file, if it exists.
   !! @param fname The name of the file.

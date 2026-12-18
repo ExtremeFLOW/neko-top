@@ -46,6 +46,10 @@ submodule (mma) mma_hdf5_io
   use hdf5_session, only: hdf5_session_init, hdf5_session_finalize
   implicit none
 
+  !> Format of the MMA checkpoint, written as the attribute `format`.
+  !! Checkpoints of earlier versions have no such attribute.
+  integer, parameter :: MMA_CHECKPOINT_FORMAT = 2
+
 contains
 
   !> Write the MMA object to an HDF5 file (parallel-aware).
@@ -157,9 +161,20 @@ contains
     call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, object%m, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    call h5acreate_f(grp_id, 'max_iter', H5T_NATIVE_INTEGER, filespace, &
+    ! The iteration limit and the smallest barrier parameter of the
+    ! subsolvers only exist with constraints
+    if (.not. object%unconstrained_problem) then
+       call h5acreate_f(grp_id, 'max_iter', H5T_NATIVE_INTEGER, filespace, &
+            attr_id, ierr, h5p_default_f, h5p_default_f)
+       call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, object%max_iter, ddim, &
+            ierr)
+       call h5aclose_f(attr_id, ierr)
+    end if
+
+    call h5acreate_f(grp_id, 'format', H5T_NATIVE_INTEGER, filespace, &
          attr_id, ierr, h5p_default_f, h5p_default_f)
-    call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, object%max_iter, ddim, ierr)
+    call h5awrite_f(attr_id, H5T_NATIVE_INTEGER, MMA_CHECKPOINT_FORMAT, ddim, &
+         ierr)
     call h5aclose_f(attr_id, ierr)
 
     ! Real-valued attributes
@@ -179,10 +194,12 @@ contains
     call h5awrite_f(attr_id, H5T_NEKO_REAL, object%asydecr, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    call h5acreate_f(grp_id, 'epsimin', H5T_NEKO_REAL, filespace, attr_id, &
-         ierr, h5p_default_f, h5p_default_f)
-    call h5awrite_f(attr_id, H5T_NEKO_REAL, object%epsimin, ddim, ierr)
-    call h5aclose_f(attr_id, ierr)
+    if (.not. object%unconstrained_problem) then
+       call h5acreate_f(grp_id, 'epsimin', H5T_NEKO_REAL, filespace, &
+            attr_id, ierr, h5p_default_f, h5p_default_f)
+       call h5awrite_f(attr_id, H5T_NEKO_REAL, object%epsimin, ddim, ierr)
+       call h5aclose_f(attr_id, ierr)
+    end if
 
     call h5acreate_f(grp_id, 'move_limit', H5T_NEKO_REAL, filespace, attr_id, &
          ierr, h5p_default_f, h5p_default_f)
@@ -229,34 +246,37 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Global arrays datasets
 
-    ddim(1) = 1
-    call h5screate_f(H5S_SCALAR_F, filespace, ierr)
+    ! The penalty parameters, a0 and the vectors of size m, only exist when
+    ! there are constraints
+    if (.not. object%unconstrained_problem) then
+       ddim(1) = 1
+       call h5screate_f(H5S_SCALAR_F, filespace, ierr)
 
-    call h5dcreate_f(grp_id, 'a0', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
-    call h5sclose_f(filespace, ierr)
+       call h5dcreate_f(grp_id, 'a0', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
+       call h5sclose_f(filespace, ierr)
 
-    ! The next batch are vectors of size m
-    ddim(1) = object%m
-    drank = 1
+       ddim(1) = object%m
+       drank = 1
 
-    call h5screate_simple_f(drank, ddim, filespace, ierr)
+       call h5screate_simple_f(drank, ddim, filespace, ierr)
 
-    call h5dcreate_f(grp_id, 'a', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dcreate_f(grp_id, 'a', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    call h5dcreate_f(grp_id, 'c', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%c%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dcreate_f(grp_id, 'c', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%c%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    call h5dcreate_f(grp_id, 'd', H5T_NEKO_REAL, filespace, dset_id, ierr)
-    call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%d%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dcreate_f(grp_id, 'd', H5T_NEKO_REAL, filespace, dset_id, ierr)
+       call h5dwrite_f(dset_id, H5T_NEKO_REAL, object%d%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    ! Close the filespace and group
-    call h5sclose_f(filespace, ierr)
+       ! Close the filespace
+       call h5sclose_f(filespace, ierr)
+    end if
 
     ! ------------------------------------------------------------------------ !
     ! Write per-rank datasets
@@ -388,9 +408,17 @@ contains
     call h5aread_f(attr_id, H5T_NATIVE_INTEGER, m, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    call h5aopen_f(grp_id, 'max_iter', attr_id, ierr)
-    call h5aread_f(attr_id, H5T_NATIVE_INTEGER, max_iter, ddim, ierr)
-    call h5aclose_f(attr_id, ierr)
+    ! The checkpoint only holds the data of the constraints when it has
+    ! any, so the number of constraints must match before those are read
+    if (m .ne. object%m) then
+       call neko_error('mma: mismatch in m during HDF5 read')
+    end if
+
+    if (.not. object%unconstrained_problem) then
+       call h5aopen_f(grp_id, 'max_iter', attr_id, ierr)
+       call h5aread_f(attr_id, H5T_NATIVE_INTEGER, max_iter, ddim, ierr)
+       call h5aclose_f(attr_id, ierr)
+    end if
 
     call h5aopen_f(grp_id, 'asyinit', attr_id, ierr)
     call h5aread_f(attr_id, H5T_NEKO_REAL, asyinit, ddim, ierr)
@@ -404,9 +432,11 @@ contains
     call h5aread_f(attr_id, H5T_NEKO_REAL, asydecr, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    call h5aopen_f(grp_id, 'epsimin', attr_id, ierr)
-    call h5aread_f(attr_id, H5T_NEKO_REAL, epsimin, ddim, ierr)
-    call h5aclose_f(attr_id, ierr)
+    if (.not. object%unconstrained_problem) then
+       call h5aopen_f(grp_id, 'epsimin', attr_id, ierr)
+       call h5aread_f(attr_id, H5T_NEKO_REAL, epsimin, ddim, ierr)
+       call h5aclose_f(attr_id, ierr)
+    end if
 
     move_limit_exists = .false.
     call h5aexists_f(grp_id, 'move_limit', move_limit_exists, ierr)
@@ -467,11 +497,10 @@ contains
     if (mismatch .ne. 0) then
        call neko_error('mma: mismatch in n during HDF5 read')
     end if
-    if (m .ne. object%m) then
-       call neko_error('mma: mismatch in m during HDF5 read')
-    end if
-    if (max_iter .ne. object%max_iter) then
-       call neko_error('mma: mismatch in max_iter during HDF5 read')
+    if (.not. object%unconstrained_problem) then
+       if (max_iter .ne. object%max_iter) then
+          call neko_error('mma: mismatch in max_iter during HDF5 read')
+       end if
     end if
     if (.not. abscmp(asyinit, object%asyinit)) then
        call neko_error('mma: mismatch in asyinit during HDF5 read')
@@ -482,8 +511,10 @@ contains
     if (.not. abscmp(asydecr, object%asydecr)) then
        call neko_error('mma: mismatch in asydecr during HDF5 read')
     end if
-    if (.not. abscmp(epsimin, object%epsimin)) then
-       call neko_error('mma: mismatch in epsimin during HDF5 read')
+    if (.not. object%unconstrained_problem) then
+       if (.not. abscmp(epsimin, object%epsimin)) then
+          call neko_error('mma: mismatch in epsimin during HDF5 read')
+       end if
     end if
     if (move_limit_exists) then
        if (.not. abscmp(move_limit, object%move_limit)) then
@@ -500,24 +531,27 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Global arrays datasets
 
-    ! Read penalty parameters
-    ddim(1) = 1
-    call h5dopen_f(grp_id, 'a0', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+    ! The penalty parameters only exist when there are constraints; m
+    ! matches the object, checked above.
+    if (.not. object%unconstrained_problem) then
+       ddim(1) = 1
+       call h5dopen_f(grp_id, 'a0', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%a0, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    ddim(1) = m
-    call h5dopen_f(grp_id, 'a', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       ddim(1) = m
+       call h5dopen_f(grp_id, 'a', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%a%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    call h5dopen_f(grp_id, 'c', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%c%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dopen_f(grp_id, 'c', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%c%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
 
-    call h5dopen_f(grp_id, 'd', dset_id, ierr)
-    call h5dread_f(dset_id, H5T_NEKO_REAL, object%d%x, ddim, ierr)
-    call h5dclose_f(dset_id, ierr)
+       call h5dopen_f(grp_id, 'd', dset_id, ierr)
+       call h5dread_f(dset_id, H5T_NEKO_REAL, object%d%x, ddim, ierr)
+       call h5dclose_f(dset_id, ierr)
+    end if
 
     ! ------------------------------------------------------------------------ !
     ! Read per-rank datasets

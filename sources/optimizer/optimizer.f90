@@ -107,6 +107,8 @@ module optimizer
      integer, private :: log_extra_size = 0
      type(csv_file_t), private :: log_file
      type(vector_t), private :: log_data
+     !> Whether the header of the log that a restart appends to is checked
+     logical, private :: log_checked = .false.
 
    contains
 
@@ -471,6 +473,7 @@ contains
     this%norm_design_change = 0.0_rp
     call this%log_data%free()
     this%log_initialized = .false.
+    this%log_checked = .false.
     this%log_extra_size = 0
     this%log_include_constraints = .true.
 
@@ -799,7 +802,9 @@ contains
   !! @param[in] include_constraints Include constraints in the log.
   !! @param[in] filename Output filename for the log.
   !! @note An optimizer at iteration 0 overwrites the target log file and
-  !! writes a fresh header. Otherwise, logging appends to the existing file.
+  !! writes a fresh header. Otherwise, logging appends to the existing file,
+  !! and a header that differs from that of this run is an error, see
+  !! optimizer_check_restart_log.
   subroutine optimizer_init_log(this, problem, extra_headers, &
        include_constraints, filename)
     class(optimizer_t), intent(inout) :: this
@@ -852,6 +857,7 @@ contains
     call this%log_file%set_header(header)
 
     this%log_initialized = .true.
+    this%log_checked = .false.
   end subroutine optimizer_init_log
 
   !> Write optimization log entry.
@@ -865,17 +871,24 @@ contains
     class(problem_t), intent(in) :: problem
     real(kind=rp), intent(in), optional :: extra_values(:)
     integer :: base_size, offset, n_cont, i
+    logical :: mismatch
 
     if (.not. this%log_initialized) return
 
     ! Iteration 0 starts a new log; later iterations append to the existing
-    ! log without writing its header again.
+    ! log without writing its header again. The first write of a restart
+    ! checks the header of the log that it appends to.
     if (this%current_iteration .eq. 0) then
        call this%log_file%set_overwrite(.true.)
        this%log_file%header_is_written = .false.
+       this%log_checked = .true.
     else
        call this%log_file%set_overwrite(.false.)
        this%log_file%header_is_written = .true.
+       if (.not. this%log_checked) then
+          call optimizer_check_restart_log(this, mismatch)
+          if (mismatch) return
+       end if
     end if
 
     ! Number of continuation parameters
@@ -910,6 +923,104 @@ contains
     call this%log_file%write(this%log_data)
 
   end subroutine optimizer_write_log
+
+  !> Check the header of the log that a restart appends to. Headers are
+  !! compared without their whitespace and line endings. A log with the
+  !! header of this run is appended to as before, and one that does not
+  !! exist, is empty, or whose first line is empty, gets the header of this
+  !! run written to it first. A log with another header, such as one written
+  !! by an earlier version or for another setup, is an error, and nothing is
+  !! written to it: the log has to be moved or renamed before the restart.
+  !! A log that exists but cannot be read is an error.
+  !! @param[inout] this The optimizer object.
+  !! @param[out] mismatch Whether the log has another header, so that
+  !! nothing may be written to it.
+  subroutine optimizer_check_restart_log(this, mismatch)
+    class(optimizer_t), intent(inout) :: this
+    logical, intent(out) :: mismatch
+    character(len=:), allocatable :: fname, first
+    logical :: exists, has_header
+
+    fname = trim(this%log_file%get_fname())
+    has_header = .true.
+    mismatch = .false.
+
+    ! Only the rank that writes the log reads it
+    if (pe_rank .eq. 0) then
+       call read_log_header(fname, exists, first)
+       has_header = exists .and. len(first) .gt. 0
+       mismatch = has_header .and. &
+            first .ne. without_whitespace(this%log_file%header)
+    end if
+    call MPI_Bcast(has_header, 1, MPI_LOGICAL, 0, NEKO_COMM)
+    call MPI_Bcast(mismatch, 1, MPI_LOGICAL, 0, NEKO_COMM)
+
+    if (mismatch) then
+       call neko_error('optimizer: the log "' // fname // '" has another ' // &
+            'header than this run. Move or rename it before restarting.')
+       return
+    end if
+
+    this%log_checked = .true.
+    this%log_file%header_is_written = has_header
+
+  end subroutine optimizer_check_restart_log
+
+  !> Whether a file exists, and its first line without whitespace and line
+  !! endings. A file that exists but cannot be read is an error.
+  !! @param[in] fname The name of the file.
+  !! @param[out] exists Whether the file exists.
+  !! @param[out] first The first line of the file without whitespace and
+  !! line endings, empty if the file does not exist or is empty.
+  subroutine read_log_header(fname, exists, first)
+    character(len=*), intent(in) :: fname
+    logical, intent(out) :: exists
+    character(len=:), allocatable, intent(out) :: first
+    character(len=:), allocatable :: line
+    character(len=256) :: chunk
+    integer :: unit, ios, n
+
+    first = ''
+    inquire(file = fname, exist = exists)
+    if (.not. exists) return
+
+    open(newunit = unit, file = fname, status = 'old', action = 'read', &
+         iostat = ios)
+    if (ios .ne. 0) then
+       call neko_error('optimizer: the log "' // fname // &
+            '" exists but cannot be read.')
+       return
+    end if
+    line = ''
+    do
+       read(unit, '(A)', advance = 'no', iostat = ios, size = n) chunk
+       line = line // chunk(1:n)
+       if (ios .ne. 0) exit
+    end do
+    close(unit)
+
+    first = without_whitespace(line)
+
+  end subroutine read_log_header
+
+  !> A string without its blanks, tabs and line endings.
+  !! @param[in] text The string.
+  !! @return The string without them.
+  pure function without_whitespace(text) result(stripped)
+    character(len=*), intent(in) :: text
+    character(len=:), allocatable :: stripped
+    integer :: i
+
+    stripped = ''
+    do i = 1, len(text)
+       select case (text(i:i))
+       case (' ', achar(9), achar(10), achar(13))
+       case default
+          stripped = stripped // text(i:i)
+       end select
+    end do
+
+  end function without_whitespace
 
   ! ========================================================================== !
   ! IO Functions
