@@ -40,7 +40,7 @@
 submodule (mma) mma_hdf5_io
   use hdf5
   use mpi_f08, only: MPI_Scan, MPI_INFO_NULL, MPI_INTEGER8, MPI_MAX, MPI_MIN, &
-       MPI_IN_PLACE
+       MPI_IN_PLACE, MPI_Bcast, MPI_LOGICAL
   use math, only: abscmp
   use comm, only: pe_size
   use hdf5_session, only: hdf5_session_init, hdf5_session_finalize
@@ -91,8 +91,10 @@ contains
     call h5pset_fapl_mpio_f(fapl_id, NEKO_COMM%mpi_val, info, ierr)
 
     ! Handle overwriting if the file exists
+    ! Rank 0 decides, so that every rank takes the same collective path
     file_exists = .false.
-    inquire(file=trim(filename), exist=file_exists)
+    if (pe_rank .eq. 0) inquire(file=trim(filename), exist=file_exists)
+    call MPI_Bcast(file_exists, 1, MPI_LOGICAL, 0, NEKO_COMM)
     if (.not. file_exists) then
        call h5fcreate_f(trim(filename), H5F_ACC_TRUNC_F, file_id, ierr, &
             access_prp = fapl_id)

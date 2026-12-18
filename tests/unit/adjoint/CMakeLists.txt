@@ -111,31 +111,41 @@ add_dependencies(Unit
 # Set test properties
 set_tests_properties(adv_adjoint_no_dealias_transpose PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adv_adjoint_no_dealias_transpose.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adv_adjoint_no_dealias_transpose_neko.log;\
+NEKO_TOP_LOG_FILE=adv_adjoint_no_dealias_transpose_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(adjoint_source_term_json PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adjoint_source_term_json.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adjoint_source_term_json_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_source_term_json_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(adjoint_case_init PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adjoint_case_init.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adjoint_case_init_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_case_init_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(adjoint_case_output_layout PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adjoint_case_output_layout.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adjoint_case_output_layout_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_case_output_layout_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(adjoint_curl_curl_transpose PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adjoint_curl_curl_transpose.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adjoint_curl_curl_transpose_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_curl_curl_transpose_neko-top.log"
     TIMEOUT 120
 )
 
@@ -174,7 +184,9 @@ add_dependencies(Unit
 
 set_tests_properties(adv_adjoint_dealias_free PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adv_adjoint_dealias_free.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adv_adjoint_dealias_free_neko.log;\
+NEKO_TOP_LOG_FILE=adv_adjoint_dealias_free_neko-top.log"
     TIMEOUT 120
 )
 

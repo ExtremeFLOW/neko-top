@@ -13,6 +13,7 @@ module step_count
   use brinkman_design, only: brinkman_design_t
   use problem, only: problem_t
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use json_module, only: json_file
   use json_utils, only: json_get
   use json_utils_ext, only: json_read_file
@@ -46,6 +47,7 @@ contains
     initialized = .true.
 
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
     call neko_top_register_types()
   end subroutine setUp
 

@@ -43,7 +43,7 @@ cp -f "$checker_script" check_valgrind.py
 
 # Remove stale artifacts from previous runs in this build directory.
 rm -f prepare.log valgrind_regression.log valgrind_stdout.log valgrind_stderr.log
-rm -f optimization_data.csv neko_valgrind.log
+rm -f optimization_data.csv valgrind_neko.log valgrind_neko-top.log
 rm -rf checkpoints
 
 # Generate a deterministic mesh local to this test run.

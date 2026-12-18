@@ -106,7 +106,9 @@ foreach(pf_file ${PFUNIT_TEST_SOURCES})
     )
     set_tests_properties(${test_name} PROPERTIES
         LABELS "unit"
-        ENVIRONMENT "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/${test_name}.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/${test_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/${test_name}_neko-top.log"
         TIMEOUT 120
     )
     add_dependencies(Unit ${test_name})
@@ -138,7 +140,8 @@ set_target_properties(problem-time_window PROPERTIES
 set_tests_properties(problem-time_window PROPERTIES
     LABELS "unit"
     ENVIRONMENT
-    "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-time_window.log"
+    "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-time_window_neko.log;\
+NEKO_TOP_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-time_window_neko-top.log"
     TIMEOUT 120
 )
 add_dependencies(Unit problem-time_window)
@@ -165,7 +168,8 @@ if (HAVE_HDF5)
     set_tests_properties(mma-io_hdf5 PROPERTIES
         LABELS "unit"
         ENVIRONMENT
-        "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/mma-io_hdf5.log"
+        "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/mma-io_hdf5_neko.log;\
+NEKO_TOP_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/mma-io_hdf5_neko-top.log"
         TIMEOUT 120
     )
     add_dependencies(Unit mma-io_hdf5)
@@ -193,7 +197,8 @@ set_target_properties(problem-functional_name PROPERTIES
 set_tests_properties(problem-functional_name PROPERTIES
     LABELS "unit"
     ENVIRONMENT
-    "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-functional_name.log"
+    "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-functional_name_neko.log;\
+NEKO_TOP_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-functional_name_neko-top.log"
     TIMEOUT 120
 )
 add_dependencies(Unit problem-functional_name)
@@ -216,7 +221,8 @@ set_target_properties(problem-sample_time PROPERTIES
 set_tests_properties(problem-sample_time PROPERTIES
     LABELS "unit"
     ENVIRONMENT
-    "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-sample_time.log"
+    "NEKO_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-sample_time_neko.log;\
+NEKO_TOP_LOG_FILE=${CMAKE_BINARY_DIR}/tests/unit/problem-sample_time_neko-top.log"
     TIMEOUT 120
 )
 add_dependencies(Unit problem-sample_time)
@@ -242,7 +248,8 @@ set_target_properties(problem-functional_registry PROPERTIES
 set_tests_properties(problem-functional_registry PROPERTIES
     LABELS "unit"
     ENVIRONMENT
-    "NEKO_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/problem-functional_registry.log"
+    "NEKO_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/problem-functional_registry_neko.log;\
+NEKO_TOP_LOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/problem-functional_registry_neko-top.log"
     TIMEOUT 120
 )
 add_dependencies(Unit problem-functional_registry)
