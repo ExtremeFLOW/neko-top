@@ -349,8 +349,7 @@ contains
     integer :: ierr, info, mpi_comm, mismatch
     integer :: n, n_global, m, max_iter, n_accum, n_array(pe_size)
     real(kind=rp) :: asyinit, asyincr, asydecr, epsimin, move_limit
-    logical :: move_limit_exists, format_exists, dummy_constraint
-    logical :: subsolver_parameters
+    logical :: move_limit_exists, format_exists
 
     character(len=*), parameter :: h5_group = '/MMA/checkpoint'
     character(len=12) :: bcknd, subsolver
@@ -410,14 +409,7 @@ contains
     call h5aread_f(attr_id, H5T_NATIVE_INTEGER, m, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    ! The iteration limit and the smallest barrier parameter of the
-    ! subsolvers only exist with constraints. They are read and compared
-    ! when both the problem and the checkpoint have constraints, as every
-    ! checkpoint with constraints holds them. A problem without constraints
-    ! ignores them, also in the checkpoints of earlier versions that hold
-    ! them: those without constraints, and those with the dummy constraint.
-    subsolver_parameters = .not. object%unconstrained_problem .and. m .gt. 0
-    if (subsolver_parameters) then
+    if (m .ne. 0) then
        call h5aopen_f(grp_id, 'max_iter', attr_id, ierr)
        call h5aread_f(attr_id, H5T_NATIVE_INTEGER, max_iter, ddim, ierr)
        call h5aclose_f(attr_id, ierr)
@@ -435,7 +427,7 @@ contains
     call h5aread_f(attr_id, H5T_NEKO_REAL, asydecr, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    if (subsolver_parameters) then
+    if (object%unconstrained_problem) then
        call h5aopen_f(grp_id, 'epsimin', attr_id, ierr)
        call h5aread_f(attr_id, H5T_NEKO_REAL, epsimin, ddim, ierr)
        call h5aclose_f(attr_id, ierr)
@@ -503,30 +495,10 @@ contains
     if (mismatch .ne. 0) then
        call neko_error('mma: mismatch in n during HDF5 read')
     end if
-
-    ! Earlier versions gave a problem without constraints one dummy
-    ! constraint, with value -1, sensitivity 0 and no log column, so that
-    ! their checkpoints of such a problem hold m = 1. Those checkpoints have
-    ! no format attribute, and hold nothing of the constraint but a, c and d,
-    ! which come from the case file, so that the dummy constraint cannot be
-    ! told from a genuine one. A checkpoint without a format attribute and
-    ! with one constraint is therefore taken into a problem without any,
-    ! with a warning, and only the state of the design variables is read
-    ! from it. Any other mismatch in m is an error.
-    dummy_constraint = object%unconstrained_problem .and. m .eq. 1 .and. &
-         .not. format_exists
-    if (dummy_constraint) then
-       call neko_log%warning('mma: the checkpoint "' // trim(filename) // &
-            '" is from an earlier version and has one constraint, but ' // &
-            'the problem has none. It is taken to hold the dummy ' // &
-            'constraint those versions gave a problem without ' // &
-            'constraints, and only the state of the design variables is ' // &
-            'read. If it came from a problem with a real constraint, that ' // &
-            'constraint is now dropped.')
-    else if (m .ne. object%m) then
+    if (m .ne. object%m) then
        call neko_error('mma: mismatch in m during HDF5 read')
     end if
-    if (subsolver_parameters) then
+    if (object%unconstrained_problem) then
        if (max_iter .ne. object%max_iter) then
           call neko_error('mma: mismatch in max_iter during HDF5 read')
        end if
@@ -540,7 +512,7 @@ contains
     if (.not. abscmp(asydecr, object%asydecr)) then
        call neko_error('mma: mismatch in asydecr during HDF5 read')
     end if
-    if (subsolver_parameters) then
+    if (object%unconstrained_problem) then
        if (.not. abscmp(epsimin, object%epsimin)) then
           call neko_error('mma: mismatch in epsimin during HDF5 read')
        end if
