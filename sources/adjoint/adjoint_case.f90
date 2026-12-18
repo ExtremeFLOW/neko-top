@@ -40,6 +40,7 @@ module adjoint_case
   use adjoint_fluid_fctry, only: adjoint_fluid_scheme_factory
   use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
   use adjoint_curl_curl, only: adjoint_curl_curl_check
+  use adjoint_density, only: adjoint_density_check
   use fluid_pnpn, only: fluid_pnpn_t
   use adjoint_output, only: adjoint_output_t
   use scalar_ic, only: set_scalar_ic
@@ -178,6 +179,12 @@ contains
                "scheme (case.fluid.scheme = pnpn).")
        end select
     end select
+
+    ! The adjoint is the transpose of the forward step only for a density
+    ! uniform in space. Both densities are set by now; they are checked
+    ! again wherever a user routine may change them later.
+    call adjoint_density_check(neko_case%fluid%rho, "fluid")
+    call adjoint_density_check(this%fluid_adj%rho, "adjoint fluid")
     !
     ! Setup adjoint scalar
     !
@@ -238,7 +245,8 @@ contains
           ! initialize the coupling term
           call this%adjoint_convection_term%init_from_components( &
                this%fluid_adj%f_adj_x, this%fluid_adj%f_adj_y, &
-               this%fluid_adj%f_adj_z, this%case%scalars%scalar_fields(1)%scalar%s, &
+               this%fluid_adj%f_adj_z, &
+               this%case%scalars%scalar_fields(1)%scalar%s, &
                this%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
                this%fluid_adj%c_Xh, this%fluid_adj%c_Xh_GL, &
                this%fluid_adj%GLL_to_GL, &
