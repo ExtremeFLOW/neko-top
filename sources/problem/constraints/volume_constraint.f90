@@ -34,6 +34,9 @@
 !
 !> Implements the `volume_constraint_t` type.
 !! \f$V = \frac{1}{|\Omega_O|}\int_{\Omega_O} \tilde{\rho} d\Omega\f$
+!! for a design with a mass matrix, and
+!! \f$V = \frac{1}{N}\sum_{i=1}^N \rho_i\f$ for a design of \f$N\f$
+!! values without one, where every value has weight 1.
 !! Either
 !! \f$V < V_\text{max} \f$
 !! \f$V > V_\text{min} \f$
@@ -41,7 +44,6 @@ module volume_constraint
   use constraint, only: constraint_t
 
   use design, only: design_t
-  use brinkman_design, only: brinkman_design_t
   use simulation_m, only: simulation_t
   use mapping_handler, only: mapping_handler_t
   use num_types, only: rp
@@ -52,10 +54,11 @@ module volume_constraint
   use scratch_registry, only: neko_scratch_registry
   use neko_config, only: NEKO_BCKND_DEVICE
   use mask_ops, only: mask_exterior_const
-  use math, only: glsc2, copy, cmult
-  use device_math, only: device_glsc2, device_copy, device_cmult
-  use vector_math, only: vector_cmult, vector_cfill
+  use device_math, only: device_glsc2, device_copy
+  use vector_math, only: vector_cmult, vector_cfill, vector_glsc2, &
+       vector_glsum
   use math_ext, only: glsc2_mask
+  use math, only: glimax
   use field_math, only: field_rone, field_copy, field_cmult, field_cfill
   use utils, only: neko_error
   use vector, only: vector_t
@@ -77,6 +80,10 @@ module volume_constraint
      real(kind=rp) :: volume_domain
      !> Pointer to the SEM field.
      class(coef_t), pointer :: c_Xh => null()
+     !> Whether the design has a mass matrix
+     logical :: has_mass = .false.
+     !> The mass matrix of the design, if it has one
+     type(vector_t) :: mass
      !> Mapping cascade
      type(mapping_handler_t) :: mapping
      !> if mapping is needed
@@ -108,7 +115,7 @@ module volume_constraint
      procedure, public, pass(this) :: get_log_values => &
           volume_constraint_get_log_values
 
-     !> Computes the volume of the brinkman_design.
+     !> Computes the volume of the design.
      procedure, private, pass(this) :: compute_volume
 
   end type volume_constraint_t
@@ -138,9 +145,24 @@ contains
 
     call this%init_from_components(design, simulation, name, mask_name, &
          is_max, limit)
+    ! The set-up stopped with an error, so there is nothing to map
+    if (.not. associated(this%c_Xh)) return
 
     ! check if we have a mapping
     if ('mapping' .in. json) then
+       if (.not. this%has_mass) then
+          call neko_error('Volume constraint "' // name // '": a mapping ' // &
+               'needs a design with a mass matrix, and design "' // &
+               design%get_name() // '" has none')
+          return
+       end if
+       if (size_mismatch(design, this%c_Xh)) then
+          call neko_error('Volume constraint "' // name // '": a mapping ' // &
+               'needs a design with one value per node of the fluid ' // &
+               'mesh, and design "' // design%get_name() // &
+               '" has a different number of values')
+          return
+       end if
        ! Initialize the mapper
        call this%mapping%init_base(this%c_Xh)
        call this%mapping%add(json, 'mapping')
@@ -152,6 +174,10 @@ contains
   end subroutine volume_constraint_init_json_sim
 
   !> The direct initializer from attributes.
+  !! @details The values of a design with a mass matrix are weighted with it.
+  !! Without one every value has weight 1. A mask selects nodes of the fluid
+  !! mesh, so it is an error unless the design has a mass matrix and one
+  !! value per node of the fluid mesh.
   !! @param this the constraint.
   !! @param design the design.
   !! @param simulation the simulation.
@@ -174,6 +200,22 @@ contains
 
     call this%free()
 
+    if (.not. design%has_mass_matrix() .and. len_trim(mask_name) .gt. 0) then
+       call neko_error('Volume constraint "' // name // '": a mask ' // &
+            'needs a design with a mass matrix, and design "' // &
+            design%get_name() // '" has none')
+       return
+    end if
+    if (len_trim(mask_name) .gt. 0) then
+       if (size_mismatch(design, simulation%neko_case%fluid%c_Xh)) then
+          call neko_error('Volume constraint "' // name // '": a mask ' // &
+               'needs a design with one value per node of the fluid ' // &
+               'mesh, and design "' // design%get_name() // '" has a ' // &
+               'different number of values')
+          return
+       end if
+    end if
+
     ! Initialize the base class
     call this%init_base(name, design%size(), mask_name)
 
@@ -181,6 +223,12 @@ contains
     this%is_max = is_max
     this%limit = limit
     this%c_Xh => simulation%neko_case%fluid%c_Xh
+
+    this%has_mass = design%has_mass_matrix()
+    if (this%has_mass) then
+       call this%mass%init(design%size())
+       call design%get_mass_matrix(this%mass)
+    end if
 
     ! Now we can extract the mask/has_mask from the design
     if (this%has_mask) then
@@ -191,16 +239,19 @@ contains
        call mask_exterior_const(work, this%mask, 0.0_rp)
 
        if (NEKO_BCKND_DEVICE .eq. 1) then
-          this%volume_domain = device_glsc2(work%x_d, this%c_xh%B_d, &
+          this%volume_domain = device_glsc2(work%x_d, this%mass%x_d, &
                work%size())
        else
-          this%volume_domain = glsc2_mask(work%x, this%c_Xh%B, &
+          this%volume_domain = glsc2_mask(work%x, this%mass%x, &
                design%size(), this%mask%mask%get(), this%mask%size)
        end if
 
        call neko_scratch_registry%relinquish(temp_indices)
+    else if (this%has_mass) then
+       this%volume_domain = vector_glsum(this%mass, design%size())
     else
-       this%volume_domain = this%c_Xh%volume
+       ! Every value has weight 1, on every rank
+       this%volume_domain = real(design%size_global(), kind=rp)
     end if
 
     ! ------------------------------------------------------------------------ !
@@ -210,6 +261,14 @@ contains
 
     ! ------------------------------------------------------------------------ !
     ! Initialize the sensitivity value
+    ! The sensitivity is the gradient in the inner product weighted with the
+    ! mass matrix of the design, so the weights drop out of it: the partial
+    ! derivative of the value with respect to value i is the weight of i
+    ! times the sensitivity. The optimizers pass the sensitivity through the
+    ! `project_sensitivity` of the design, which does nothing by default and
+    ! which a design with a mass matrix overrides: `brinkman_design_t`
+    ! multiplies by the scalar `avg_B`, the mean of its mass matrix. With
+    ! unit weights the sensitivity is the partial derivative itself.
     call vector_cfill(this%sensitivity, -1.0_rp / this%volume_domain)
     if (this%is_max) then
        call vector_cmult(this%sensitivity, -1.0_rp)
@@ -231,6 +290,8 @@ contains
     call this%mapping%free()
     this%if_mapping = .false.
     nullify(this%c_Xh)
+    call this%mass%free()
+    this%has_mass = .false.
 
     call this%free_base()
   end subroutine volume_constraint_free
@@ -291,35 +352,18 @@ contains
   end subroutine volume_constraint_update_sensitivity
 
   ! ========================================================================== !
-  ! The actual volume computations for different types of designs
+  ! The volume computation
 
   !> Computes the volume of the design.
-  !!
-  !! Automatically select which design type, or throw an error.
+  !! @details The design values are mapped through the cascade, if any, and
+  !! integrated with the mass matrix of the design over the mask, if any.
+  !! Without a mass matrix, every value has weight 1, and the volume is the sum
+  !! of the values over all ranks.
   !! @param this the constraint.
   !! @param design the design.
   function compute_volume(this, design) result(volume)
     class(volume_constraint_t), intent(inout) :: this
     class(design_t), intent(in) :: design
-    real(kind=rp) :: volume
-
-    volume = 0.0_rp
-    select type (design)
-    type is (brinkman_design_t)
-       volume = volume_brinkman_design(this, design)
-
-    class default
-       call neko_error('Volume constraint only works with brinkman_design')
-    end select
-
-  end function compute_volume
-
-  !> Computes the volume of the brinkman_design.
-  !! @param this the constraint.
-  !! @param design the design.
-  function volume_brinkman_design(this, design) result(volume)
-    class(volume_constraint_t), intent(inout) :: this
-    type(brinkman_design_t), intent(in) :: design
     real(kind=rp) :: volume
     type(field_t), pointer :: work
     type(vector_t), pointer :: values, unmapped_values
@@ -346,27 +390,39 @@ contains
           call device_copy(work%x_d, values%x_d, design%size())
           call mask_exterior_const(work, this%mask, 0.0_rp)
 
-          volume = device_glsc2(work%x_d, this%c_xh%B_d, design%size())
+          volume = device_glsc2(work%x_d, this%mass%x_d, design%size())
 
           call neko_scratch_registry%relinquish(temp_indices)
        else
-          volume = glsc2_mask(values%x, this%c_Xh%B, design%size(), &
+          volume = glsc2_mask(values%x, this%mass%x, design%size(), &
                this%mask%mask%get(), this%mask%size)
        end if
 
+    else if (this%has_mass) then
+       volume = vector_glsc2(values, this%mass, design%size())
     else
-
-       if (NEKO_BCKND_DEVICE .eq. 1) then
-          volume = device_glsc2(values%x_d, this%c_xh%B_d, design%size())
-       else
-          volume = glsc2(values%x, this%c_Xh%B, design%size())
-       end if
-
+       volume = vector_glsum(values, design%size())
     end if
 
     call neko_scratch_registry%relinquish(ind_value)
 
-  end function volume_brinkman_design
+  end function compute_volume
+
+  !> Whether the design has another number of values than the fluid mesh has
+  !! nodes, on any rank.
+  !! @details A collective call, so that every rank stops with the error
+  !! together, also when only some ranks differ.
+  !! @param design the design.
+  !! @param c_Xh the coefficients of the fluid mesh.
+  !! @return Whether the sizes differ on any rank.
+  function size_mismatch(design, c_Xh) result(mismatch)
+    class(design_t), intent(in) :: design
+    class(coef_t), intent(in) :: c_Xh
+    logical :: mismatch
+
+    mismatch = glimax([merge(1, 0, design%size() .ne. c_Xh%dof%size())], &
+         1) .gt. 0
+  end function size_mismatch
 
   !> Return number of log entries for volume constraint.
   !! @param[in] this The constraint object.

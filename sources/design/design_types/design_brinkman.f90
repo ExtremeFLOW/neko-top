@@ -231,17 +231,23 @@ module brinkman_design
      !! directional derivatives
      procedure, pass(this) :: convert_to_directional_derivative => &
           brinkman_design_convert_to_directional_derivative
-     !> Project a vector sensitivity before optimization.
-     procedure, pass(this) :: project_sensitivity_vector => &
+     !> Project a vector sensitivity before optimization, overriding the
+     !! specific of the `project_sensitivity` generic of `design_t`.
+     procedure, public, pass(this) :: project_sensitivity_vector => &
           brinkman_design_project_sensitivity_vector
-     !> Project a matrix sensitivity before optimization.
-     procedure, pass(this) :: project_sensitivity_matrix => &
+     !> Project a matrix sensitivity before optimization, overriding the
+     !! specific of the `project_sensitivity` generic of `design_t`.
+     procedure, public, pass(this) :: project_sensitivity_matrix => &
           brinkman_design_project_sensitivity_matrix
-     generic, public :: project_sensitivity => &
-          project_sensitivity_vector, project_sensitivity_matrix
 
      !> Mass-weighted norm of a design-sized vector.
      procedure, pass(this) :: norm => brinkman_design_norm
+     !> The design has the mass matrix of the fluid mesh.
+     procedure, pass(this) :: has_mass_matrix => &
+          brinkman_design_has_mass_matrix
+     !> Retrieve the mass matrix of the fluid mesh.
+     procedure, pass(this) :: get_mass_matrix => &
+          brinkman_design_get_mass_matrix
 
      ! TODO
      ! maybe it would have been smarter to have a "coeficient" type,
@@ -611,6 +617,38 @@ contains
     end if
 
   end function brinkman_design_norm
+
+  !> The design has a mass matrix, the one of the fluid mesh.
+  !! @param this The design object.
+  !! @return Always true.
+  function brinkman_design_has_mass_matrix(this) result(has_mass)
+    class(brinkman_design_t), intent(in) :: this
+    logical :: has_mass
+
+    has_mass = .true.
+  end function brinkman_design_has_mass_matrix
+
+  !> Retrieve the lumped mass matrix of the fluid mesh, one weight per
+  !! design value.
+  !! @param this The design object.
+  !! @param mass The vector to fill, of the size of the design.
+  subroutine brinkman_design_get_mass_matrix(this, mass)
+    class(brinkman_design_t), intent(in) :: this
+    type(vector_t), intent(inout) :: mass
+    integer :: n
+
+    n = this%size()
+    if (n .ne. mass%size()) then
+       call neko_error('Get mass matrix: size mismatch')
+    end if
+
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       call device_copy(mass%x_d, this%coef%B_d, n)
+    else
+       call copy(mass%x, this%coef%B, n)
+    end if
+
+  end subroutine brinkman_design_get_mass_matrix
 
   subroutine brinkman_design_get_x(this, x)
     class(brinkman_design_t), intent(in) :: this

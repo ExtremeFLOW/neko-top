@@ -209,9 +209,11 @@ the run with an error naming the offending key.
 #### The update {#configuration-solver-steepest-descent-update}
 
 Let \f$\rho^{(b)}\f$ be the design at iteration \f$b\f$ and
-\f$G = \nabla f(\rho^{(b)})\f$ its gradient (the directional derivative of the
-objective for a Brinkman-masked design, the raw objective sensitivity
-otherwise). Each iteration:
+\f$G = \nabla f(\rho^{(b)})\f$ its gradient, the objective sensitivity as
+projected by the design (`project_sensitivity`, see
+\ref design_types-custom-mass "Declaring a mass matrix"): a Brinkman design
+multiplies it by the mean of its mass matrix, and by default it is left as it
+is. Each iteration:
 
 1. **Direction.** The steepest-descent direction \f$S = -G\f$ is projected
    onto the box: a component pointing out of an active bound is zeroed,

@@ -389,8 +389,8 @@ contains
   end function mma_optimizer_step
 
   !> Retrieve the sensitivities of the objective, and the values and
-  !! sensitivities of the constraints if they are passed. A Brinkman design
-  !! projects the sensitivities to directional derivatives.
+  !! sensitivities of the constraints if they are passed. The design projects
+  !! the sensitivities to directional derivatives, whatever its type.
   !! @param problem The problem, evaluated for the current design.
   !! @param design The design.
   !! @param objective_sensitivities The sensitivities of the objective.
@@ -413,17 +413,20 @@ contains
        call problem%get_constraint_sensitivities(constraint_sensitivities)
     end if
 
+    ! A Brinkman design holds the objective sensitivity mapped back through
+    ! its mapping cascade
     select type (des => design)
     type is (brinkman_design_t)
        call des%get_sensitivity(objective_sensitivities)
-       ! Convert gradient to directional derivative
-       call des%project_sensitivity(objective_sensitivities)
-       if (present(constraint_sensitivities)) then
-          call des%project_sensitivity(constraint_sensitivities)
-       end if
     class default
        call problem%get_objective_sensitivities(objective_sensitivities)
     end select
+
+    ! Convert gradient to directional derivative
+    call design%project_sensitivity(objective_sensitivities)
+    if (present(constraint_sensitivities)) then
+       call design%project_sensitivity(constraint_sensitivities)
+    end if
 
   end subroutine mma_optimizer_get_data
 

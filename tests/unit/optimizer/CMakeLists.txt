@@ -137,6 +137,32 @@ if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
 endif()
 
 # ============================================================================ #
+# optimizer_projection: the MMA and steepest-descent optimizers project every
+# sensitivity through the design, whatever its type. A stub design that
+# counts its projections, so no mesh, case file or HDF5. A directory of its
+# own, since the optimizer looks for checkpoints to restart from.
+
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/optimizer_projection)
+
+add_pfunit_ctest(optimizer_projection
+    TEST_SOURCES optimizer_projection.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/optimizer_projection
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 1
+)
+add_dependencies(Unit optimizer_projection)
+set_tests_properties(optimizer_projection PROPERTIES
+    LABELS "unit;optimizer"
+    ENVIRONMENT "NEKO_LOG_FILE=optimizer_projection.log"
+    TIMEOUT 120
+)
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(optimizer_projection PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+# ============================================================================ #
 # mma_optimizer_log: the log of the MMA optimizer has the column of the
 # scaling factor of the constraints only when there are any. A stub design
 # without objectives or constraints, so no mesh, case file or HDF5. A

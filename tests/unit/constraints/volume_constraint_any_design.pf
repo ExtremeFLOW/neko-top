@@ -1,0 +1,900 @@
+! Verification that `volume_constraint_t` works with any design: weighted
+! with the mass matrix of a design that has one, and with unit weights for a
+! design that has none.
+!
+! A test-local design, registered with `register_design`, has either one
+! value per fluid node and the mass matrix of the fluid mesh, or a given
+! number of values per rank and either no mass matrix or unit weights. It is
+! not a `brinkman_design_t`.
+! Every test runs on two ranks, so the sums over the design must be global.
+! Every assertion is on a global quantity, so a failure stops both ranks at
+! the same point, rather than leave one rank alone in a collective call.
+! Seven tests:
+!   1. Without a mass matrix, 7 values per rank, unrelated to the fluid mesh,
+!      give the volume as the mean of the values over both ranks, and the
+!      sensitivity -1/N, with N = 14 values in total, as a minimum and as a
+!      maximum constraint.
+!   2. Without a mass matrix, the sensitivity equals a finite difference of
+!      the value for every value of the design, on both ranks.
+!   3. With the mass matrix of the fluid mesh, the test design and a Brinkman
+!      design holding the same values give the same value and sensitivity,
+!      both from components, with and without a mask, and with the mask and
+!      the PDE_filter mapping of the case file. The value matches the
+!      mass-weighted mean, and a finite difference of the value equals the
+!      mass times the sensitivity.
+!   4. A mask with a design without a mass matrix is one error, both from
+!      components and through the constraint factory.
+!   5. A mapping with a design without a mass matrix is one error through
+!      the constraint factory, the only way to give a mapping, and so are a
+!      mask and a mapping together.
+!      In tests 4 and 5 the design has one value per fluid node, so that only
+!      the missing mass matrix makes the configuration wrong.
+!   6. A mask or a mapping with a design that has a mass matrix but not one
+!      value per fluid node is one error, from components and through the
+!      constraint factory, and so are a mask and a mapping together.
+!   7. The same, with one value per fluid node on rank 0 and another number
+!      of values on rank 1 only: every rank raises the one error.
+module volume_constraint_any_design
+  use mpi
+  use pfunit
+  use json_module, only: json_file
+  use json_utils, only: json_get, json_get_or_default, json_extract_item
+  use json_utils_ext, only: json_read_file
+  use simulation_m, only: simulation_t
+  use design, only: design_t, design_factory, design_allocate, &
+       register_design
+  use brinkman_design, only: brinkman_design_t
+  use volume_constraint, only: volume_constraint_t
+  use constraint, only: constraint_t, constraint_factory
+  use point_zone, only: point_zone_t
+  use point_zone_registry, only: neko_point_zone_registry
+  use neko, only: neko_init
+  use neko_top, only: neko_top_register_types
+  use vector, only: vector_t
+  use coefs, only: coef_t
+  use num_types, only: rp
+  use math, only: glsum, glmax, glmin, glimax, glimin, abscmp
+  use comm, only: pe_rank
+  use registry, only: neko_registry
+  use scratch_registry, only: neko_scratch_registry
+  use device, only: DEVICE_TO_HOST, HOST_TO_DEVICE
+  use utils, only: throw_error, default_throw_error
+  implicit none
+
+  !> Case file with the simulation, the design and the constraint.
+  character(len=*), parameter :: case_file = "volume_constraint_free.case"
+
+  !> The type name the test design is registered under.
+  character(len=*), parameter :: DESIGN_NAME = "volume_test_design"
+
+  !> The number of values per rank of the design without a mass matrix.
+  integer, parameter :: n_local = 7
+
+  !> The number of ranks every test runs on.
+  integer, parameter :: n_ranks = 2
+
+  !> The volume limit used by the tests built from components.
+  real(kind=rp), parameter :: limit = 0.2_rp
+
+  !> The volume of the mesh, the box [0,1] x [0,1] x [0,0.125].
+  real(kind=rp), parameter :: box_volume = 0.125_rp
+
+  !> The constraint is linear in the design, so all quantities, finite
+  !! differences included, are exact up to round-off.
+  real(kind=rp), parameter :: tol = 1.0e-12_rp
+
+  !> The step of the finite differences.
+  real(kind=rp), parameter :: h = 1.0e-3_rp
+
+  !> The tolerance of a finite difference, round-off of the value over h.
+  real(kind=rp), parameter :: fd_tol = 1.0e-10_rp
+
+  @TestCase
+  type, extends(MPITestCase) :: test_volume_any_design
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_volume_any_design
+
+  !> A design that is not a Brinkman design and maps nothing. With `mass`
+  !! and no `size` it has one value per fluid node and the mass matrix of
+  !! the fluid mesh, otherwise `size` values on each rank, with unit weights
+  !! as its mass matrix if `mass` is set and no mass matrix otherwise.
+  type, extends(design_t) :: test_design_t
+     type(vector_t) :: values
+     type(coef_t), pointer :: coef => null()
+     logical :: mass = .false.
+   contains
+     procedure, pass(this) :: init_from_json_sim => test_design_init
+     procedure, pass(this) :: free => test_design_free
+     procedure, pass(this) :: get_values => test_design_get_values
+     procedure, pass(this) :: update_design => test_design_update_design
+     procedure, pass(this) :: map_forward => test_design_map_forward
+     procedure, pass(this) :: map_backward => test_design_map_backward
+     procedure, pass(this) :: write => test_design_write
+     procedure, pass(this) :: has_mass_matrix => test_design_has_mass_matrix
+     procedure, pass(this) :: get_mass_matrix => test_design_get_mass_matrix
+  end type test_design_t
+
+  !> A scalar that must be the same on every rank.
+  interface uniform
+     module procedure uniform_real, uniform_integer
+  end interface uniform
+
+  logical :: initialized_lock = .false.
+
+  !> The number of errors raised since the counter was last reset.
+  integer :: n_errors = 0
+
+contains
+
+  !> Initialise Neko and register the Neko-TOP types and the test design,
+  !! once per test run, and empty the registries before every test.
+  !! @param this The test case.
+  subroutine setUp(this)
+    class(test_volume_any_design), intent(inout) :: this
+    procedure(design_allocate), pointer :: allocator
+
+    if (.not. initialized_lock) then
+       initialized_lock = .true.
+
+       call neko_init()
+       call neko_top_register_types()
+
+       allocator => test_design_allocate
+       call register_design(DESIGN_NAME, allocator)
+    end if
+
+    ! A failed assertion returns before free_simulation, leaving the fields
+    ! of that test registered, and the next sim%init would then stop.
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
+
+  end subroutine setUp
+
+  !> Restore the default error handler.
+  !! @param this The test case.
+  subroutine tearDown(this)
+    class(test_volume_any_design), intent(inout) :: this
+
+    throw_error => default_throw_error
+
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! Test entry points.
+
+  !> Without a mass matrix, the value is the limit minus the mean of the
+  !! values over all ranks, and the sensitivity is -1/N.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine no_mass_value_and_sensitivity(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    type(volume_constraint_t) :: con
+    type(vector_t) :: s
+    real(kind=rp) :: mean, log_values(2)
+    real(kind=rp), parameter :: inv_n = 1.0_rp / (n_ranks * n_local)
+    integer :: i
+
+    parameters = json_read_file(case_file)
+    call sim%init(parameters)
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .false.)
+    @assertEqual(0, uniform(n_errors), "errors creating the design")
+    @assertEqual(n_local, uniform(des%size()), "local design size")
+    @assertEqual(n_ranks * n_local, des%size_global(), "global design size")
+    @assertTrue(all_ranks(.not. des%has_mass_matrix()), "has a mass matrix")
+
+    ! Values 1/20, ..., 14/20 over the two ranks: the global mean is 3/8,
+    ! while the mean on either rank alone is 1/5 or 11/20.
+    select type (des)
+    type is (test_design_t)
+       des%values%x = [(real(i + n_local * pe_rank, kind=rp) / 20.0_rp, &
+            i = 1, n_local)]
+       call des%values%copy_from(HOST_TO_DEVICE, sync = .true.)
+    end select
+    mean = 0.375_rp
+
+    ! Minimum volume: V > limit, value = limit - V.
+    call con%init_from_components(des, sim, "volume", "", .false., limit)
+    @assertEqual(0, uniform(n_errors), "design without a mass matrix rejected")
+    @assertEqual(limit - mean, uniform(con%get_value()), tol, "min value")
+    call con%get_log_values(log_values)
+    @assertEqual(mean, uniform(log_values(2)), tol, "min volume ratio")
+    call con%update_sensitivity(des)
+    call get_host_sensitivity(con, s)
+    @assertEqual(n_local, uniform(s%size()), "sensitivity size")
+    @assertEqual(-inv_n, glmin(s%x, n_local), tol, "min sensitivity")
+    @assertEqual(-inv_n, glmax(s%x, n_local), tol, "min sensitivity")
+
+    ! Maximum volume: V < limit, value = V - limit.
+    call con%init_from_components(des, sim, "volume", "", .true., limit)
+    @assertEqual(0, uniform(n_errors), "design without a mass matrix rejected")
+    @assertEqual(mean - limit, uniform(con%get_value()), tol, "max value")
+    call con%get_log_values(log_values)
+    @assertEqual(mean, uniform(log_values(2)), tol, "max volume ratio")
+    call con%update_sensitivity(des)
+    call get_host_sensitivity(con, s)
+    @assertEqual(inv_n, glmin(s%x, n_local), tol, "max sensitivity")
+    @assertEqual(inv_n, glmax(s%x, n_local), tol, "max sensitivity")
+
+    call s%free()
+    call con%free()
+    call des%free()
+    deallocate(des)
+    call free_simulation(sim)
+    call parameters%destroy()
+
+  end subroutine no_mass_value_and_sensitivity
+
+  !> Without a mass matrix, the sensitivity equals a finite difference of
+  !! the value, for every value of the design on both ranks.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine no_mass_finite_difference(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    type(volume_constraint_t) :: con
+    type(vector_t) :: s
+    real(kind=rp) :: value_0, fd, fd_error
+    integer :: i, g, k
+    logical :: is_max
+
+    parameters = json_read_file(case_file)
+    call sim%init(parameters)
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .false.)
+
+    select type (des)
+    type is (test_design_t)
+       des%values%x = [(0.5_rp + 0.4_rp * sin(real(i + 3 * pe_rank, &
+            kind=rp)), i = 1, n_local)]
+       call des%values%copy_from(HOST_TO_DEVICE, sync = .true.)
+
+       do k = 0, 1
+          is_max = k .eq. 1
+          call con%init_from_components(des, sim, "volume", "", is_max, &
+               limit)
+          @assertEqual(0, uniform(n_errors), "no-mass design rejected")
+          call con%update_sensitivity(des)
+          call get_host_sensitivity(con, s)
+          value_0 = con%get_value()
+
+          ! Perturb one value at a time, on the rank that owns it.
+          fd_error = 0.0_rp
+          do g = 1, n_ranks * n_local
+             i = g - n_local * pe_rank
+             call perturb(des%values, i, h)
+             call con%update_value(des)
+             fd = (con%get_value() - value_0) / h
+             call perturb(des%values, i, -h)
+             if (i .ge. 1 .and. i .le. n_local) then
+                fd_error = max(fd_error, abs(fd - s%x(i)))
+             end if
+          end do
+          fd_error = glmax([fd_error], 1)
+          @assertEqual(0.0_rp, fd_error, fd_tol, "sensitivity is not the FD")
+       end do
+
+       ! The finite difference must not be inert, on any rank.
+       @assertTrue(glmin([abs(fd)], 1) > 1.0e-2_rp, "the FD is inert")
+    end select
+
+    call s%free()
+    call con%free()
+    call des%free()
+    deallocate(des)
+    call free_simulation(sim)
+    call parameters%destroy()
+
+  end subroutine no_mass_finite_difference
+
+  !> With the mass matrix of the fluid mesh, the test design and a Brinkman
+  !! design holding the same values agree, with the mass-weighted mean as
+  !! the value, without and with a mask, and with the mask and the mapping
+  !! of the case file.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine mass_design_matches_brinkman(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters, design_parameters, constraint_parameters
+    type(simulation_t), target :: sim
+    type(brinkman_design_t) :: brinkman
+    class(design_t), allocatable :: des
+    type(volume_constraint_t) :: con_b, con_t
+    type(vector_t) :: s_b, s_t
+    type(coef_t), pointer :: coef
+    class(point_zone_t), pointer :: zone
+    real(kind=rp), allocatable :: b(:), indicator(:), rho(:)
+    real(kind=rp) :: scale, expected, value_0, fd, fd_error
+    real(kind=rp) :: value_b, value_t, s_diff, variation
+    logical, allocatable :: inside(:)
+    integer :: n, i, j
+
+    parameters = json_read_file(case_file)
+    call json_get(parameters, 'optimization.design', design_parameters)
+    call json_extract_item(parameters, 'optimization.constraints', 1, &
+         constraint_parameters)
+    call sim%init(parameters)
+    call brinkman%init(design_parameters, sim)
+    coef => sim%neko_case%fluid%c_Xh
+    n = coef%dof%size()
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .true.)
+    @assertTrue(all_ranks(des%has_mass_matrix()), "design has no mass matrix")
+    @assertTrue(all_ranks(brinkman%has_mass_matrix()), "Brinkman has no mass")
+    select type (des)
+    type is (test_design_t)
+       call brinkman%get_values(des%values)
+       call des%values%copy_from(DEVICE_TO_HOST, sync = .true.)
+       rho = des%values%x
+    end select
+
+    allocate(b(n))
+    b = reshape(coef%B, [n])
+    zone => neko_point_zone_registry%get_point_zone("optimization_domain")
+    allocate(indicator(n))
+    indicator = 0.0_rp
+    indicator(zone%mask%get()) = 1.0_rp
+
+    ! The initial design must vary, or the mass weights could not matter.
+    @assertGreaterThan(glsum(rho, n), 0.0_rp, "design is empty")
+    @assertLessThan(glsum(rho, n) / des%size_global(), 1.0_rp, "design is full")
+
+    ! Without a mask or a mapping: the mass-weighted mean, and -1/|Omega|.
+    expected = limit - glsum(b * rho, n) / glsum(b, n)
+    call con_b%init_from_components(brinkman, sim, "volume", "", .false., &
+         limit)
+    call con_t%init_from_components(des, sim, "volume", "", .false., limit)
+    @assertEqual(0, uniform(n_errors), "design with a mass matrix rejected")
+    @assertEqual(expected, uniform(con_b%get_value()), tol, "Brinkman value")
+    @assertEqual(expected, uniform(con_t%get_value()), tol, "value")
+    call con_t%update_sensitivity(des)
+    call get_host_sensitivity(con_t, s_t)
+    @assertEqual(-1.0_rp / box_volume, glmin(s_t%x, n), tol, "sensitivity")
+    @assertEqual(-1.0_rp / box_volume, glmax(s_t%x, n), tol, "sensitivity")
+
+    ! The sensitivity is the gradient weighted with the mass matrix: a
+    ! finite difference of the value is the mass times the sensitivity.
+    select type (des)
+    type is (test_design_t)
+       value_0 = con_t%get_value()
+       fd_error = 0.0_rp
+       do j = 1, 3
+          i = 1 + (j - 1) * (n - 1) / 2
+          if (pe_rank .ne. 0) i = 0
+          call perturb(des%values, i, h)
+          call con_t%update_value(des)
+          fd = (con_t%get_value() - value_0) / h
+          call perturb(des%values, i, -h)
+          if (pe_rank .eq. 0) then
+             fd_error = max(fd_error, abs(fd - b(i) * s_t%x(i)))
+          end if
+       end do
+       fd_error = glmax([fd_error], 1)
+       @assertEqual(0.0_rp, fd_error, fd_tol, "FD is not mass * sensitivity")
+    end select
+
+    ! With a mask: the mass-weighted mean over the point zone.
+    expected = limit - glsum(b * indicator * rho, n) / glsum(b * indicator, n)
+    call con_b%init_from_components(brinkman, sim, "volume", &
+         "optimization_domain", .false., limit)
+    call con_t%init_from_components(des, sim, "volume", &
+         "optimization_domain", .false., limit)
+    @assertEqual(0, uniform(n_errors), "mask rejected with a mass matrix")
+    @assertEqual(expected, uniform(con_b%get_value()), tol, "masked Brinkman")
+    @assertEqual(expected, uniform(con_t%get_value()), tol, "masked value")
+    call con_b%update_sensitivity(brinkman)
+    call get_host_sensitivity(con_b, s_b)
+    call con_t%update_sensitivity(des)
+    call get_host_sensitivity(con_t, s_t)
+    s_diff = glmax(abs(s_t%x - s_b%x), n)
+    @assertEqual(0.0_rp, s_diff, tol, "masked sensitivity differs")
+
+    ! With the mask and the PDE_filter mapping of the case file.
+    call con_b%init(constraint_parameters, brinkman, sim)
+    call con_b%update_sensitivity(brinkman)
+    call get_host_sensitivity(con_b, s_b)
+    call con_t%init(constraint_parameters, des, sim)
+    @assertEqual(0, uniform(n_errors), "mapping rejected with a mass matrix")
+    call con_t%update_sensitivity(des)
+    call get_host_sensitivity(con_t, s_t)
+
+    ! The filter must make the sensitivity vary inside the mask, where it
+    ! would be constant without one, or the mapping is inert, and the mask
+    ! must zero it outside.
+    scale = glmax(abs(s_b%x), n)
+    inside = abs(s_b%x) .gt. 0.0_rp
+    variation = glmax([maxval(s_b%x, mask = inside)], 1) - &
+         glmin([minval(s_b%x, mask = inside)], 1)
+    @assertGreaterThan(variation, 1.0e-2_rp * scale, "filter is inert")
+    @assertEqual(0.0_rp, glmin(abs(s_b%x), n), tol, "mask is inert")
+    ! Both values must agree across the ranks, or uniform would make them
+    ! equal as huge.
+    value_b = uniform(con_b%get_value())
+    value_t = uniform(con_t%get_value())
+    @assertLessThan(value_b, huge(1.0_rp), "Brinkman value differs by rank")
+    @assertEqual(value_b, value_t, tol, "value differs")
+    s_diff = glmax(abs(s_t%x - s_b%x), n) / scale
+    @assertEqual(0.0_rp, s_diff, tol, "sensitivity differs")
+
+    call s_b%free()
+    call s_t%free()
+    call con_b%free()
+    call con_t%free()
+    call des%free()
+    deallocate(des, b, indicator, rho, inside)
+    call brinkman%free()
+    call free_simulation(sim)
+    call parameters%destroy()
+    call design_parameters%destroy()
+    call constraint_parameters%destroy()
+
+  end subroutine mass_design_matches_brinkman
+
+  !> A mask with a design without a mass matrix is one error, from
+  !! components and through the factory.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine no_mass_mask_is_error(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters, constraint_parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    type(volume_constraint_t) :: con
+    class(constraint_t), allocatable :: con_f
+
+    parameters = json_read_file(case_file)
+    call sim%init(parameters)
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .false., &
+         sim%neko_case%fluid%c_Xh%dof%size())
+    @assertEqual(0, uniform(n_errors), "errors creating the design")
+
+    call con%init_from_components(des, sim, "volume", &
+         "optimization_domain", .false., limit)
+    @assertEqual(1, uniform(n_errors), "mask accepted without a mass matrix")
+
+    n_errors = 0
+    call constraint_parameters%initialize()
+    call constraint_parameters%load_from_string('{"type": "volume", ' // &
+         '"mask_name": "optimization_domain", "limit": 0.2}')
+    call constraint_factory(con_f, constraint_parameters, des, sim)
+    @assertEqual(1, uniform(n_errors), "mask accepted by the factory")
+
+    throw_error => default_throw_error
+    if (allocated(con_f)) then
+       call con_f%free()
+       deallocate(con_f)
+    end if
+    call con%free()
+    call des%free()
+    deallocate(des)
+    call free_simulation(sim)
+    call parameters%destroy()
+    call constraint_parameters%destroy()
+
+  end subroutine no_mass_mask_is_error
+
+  !> A mapping with a design without a mass matrix is one error through the
+  !! factory. A mapping can only be given through JSON.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine no_mass_mapping_is_error(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters, constraint_parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    class(constraint_t), allocatable :: con_f
+    integer :: n
+
+    parameters = json_read_file(case_file)
+    call sim%init(parameters)
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .false., &
+         sim%neko_case%fluid%c_Xh%dof%size())
+    @assertEqual(0, uniform(n_errors), "errors creating the design")
+
+    call constraint_parameters%initialize()
+    call constraint_parameters%load_from_string('{"type": "volume", ' // &
+         '"limit": 0.2, "mapping": [{"type": "PDE_filter", "r": 0.2, ' // &
+         '"tol": 1.0e-10}]}')
+    call constraint_factory(con_f, constraint_parameters, des, sim)
+    @assertEqual(1, uniform(n_errors), "mapping accepted by the factory")
+
+    ! The mask stops the set-up before the mapping is reached.
+    n = uniform(factory_errors('{"type": "volume", ' // &
+         '"mask_name": "optimization_domain", "limit": 0.2, ' // &
+         '"mapping": [{"type": "PDE_filter", "r": 0.2, "tol": 1.0e-10}]}', &
+         des, sim))
+    @assertEqual(1, n, "mask and mapping without a mass matrix not one error")
+
+    throw_error => default_throw_error
+    if (allocated(con_f)) then
+       call con_f%free()
+       deallocate(con_f)
+    end if
+    call des%free()
+    deallocate(des)
+    call free_simulation(sim)
+    call parameters%destroy()
+    call constraint_parameters%destroy()
+
+  end subroutine no_mass_mapping_is_error
+
+  !> A mask or a mapping with a design that has a mass matrix, but not one
+  !! value per fluid node, is one error, from components and through the
+  !! factory, and so are both together.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine wrong_size_mass_design_is_error(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    type(volume_constraint_t) :: con
+    integer :: n_fluid, n
+    character(len=*), parameter :: mapping = &
+         '"mapping": [{"type": "PDE_filter", "r": 0.2, "tol": 1.0e-10}]'
+
+    parameters = json_read_file(case_file)
+    call sim%init(parameters)
+    n_fluid = sim%neko_case%fluid%c_Xh%dof%size()
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .true., n_local)
+    @assertEqual(0, uniform(n_errors), "errors creating the design")
+    @assertTrue(all_ranks(des%has_mass_matrix()), "design has no mass matrix")
+    @assertTrue(all_ranks(des%size() .ne. n_fluid), "one value per fluid node")
+
+    call con%init_from_components(des, sim, "volume", &
+         "optimization_domain", .false., limit)
+    @assertEqual(1, uniform(n_errors), "mask accepted for another size")
+
+    n = uniform(factory_errors('{"type": "volume", ' // &
+         '"mask_name": "optimization_domain", "limit": 0.2}', des, sim))
+    @assertEqual(1, n, "mask accepted for another size by the factory")
+    n = uniform(factory_errors('{"type": "volume", ' // &
+         '"limit": 0.2, ' // mapping // '}', des, sim))
+    @assertEqual(1, n, "mapping accepted for another size by the factory")
+    n = uniform(factory_errors('{"type": "volume", ' // &
+         '"mask_name": "optimization_domain", "limit": 0.2, ' // mapping // &
+         '}', des, sim))
+    @assertEqual(1, n, "mask and mapping for another size not one error")
+
+    throw_error => default_throw_error
+    call con%free()
+    call des%free()
+    deallocate(des)
+    call free_simulation(sim)
+    call parameters%destroy()
+
+  end subroutine wrong_size_mass_design_is_error
+
+  !> A mask or a mapping with a design that has a mass matrix and one value
+  !! per fluid node on rank 0, but not on rank 1, is one error on every
+  !! rank, so that no rank goes on alone into a collective call.
+  !! @param this The test case.
+  @test(npes=[2])
+  subroutine one_rank_wrong_size_is_error(this)
+    class(test_volume_any_design), intent(inout) :: this
+    type(json_file) :: parameters
+    type(simulation_t), target :: sim
+    class(design_t), allocatable :: des
+    type(volume_constraint_t) :: con
+    integer :: n_fluid, wrong, n
+    character(len=*), parameter :: mapping = &
+         '"mapping": [{"type": "PDE_filter", "r": 0.2, "tol": 1.0e-10}]'
+
+    parameters = json_read_file(case_file)
+    call sim%init(parameters)
+    n_fluid = sim%neko_case%fluid%c_Xh%dof%size()
+
+    n_errors = 0
+    throw_error => count_error
+    call make_test_design(des, sim, .true., merge(n_fluid, n_local, &
+         pe_rank .eq. 0))
+    @assertEqual(0, uniform(n_errors), "errors creating the design")
+    wrong = merge(1, 0, des%size() .ne. n_fluid)
+    n = glimax([wrong], 1) - glimin([wrong], 1)
+    @assertEqual(1, n, "the design size does not differ between the ranks")
+
+    call con%init_from_components(des, sim, "volume", &
+         "optimization_domain", .false., limit)
+    n = uniform(n_errors)
+    @assertEqual(1, n, "mask accepted for another size on one rank")
+    n = uniform(factory_errors('{"type": "volume", ' // &
+         '"limit": 0.2, ' // mapping // '}', des, sim))
+    @assertEqual(1, n, "mapping accepted for another size on one rank")
+
+    throw_error => default_throw_error
+    call con%free()
+    call des%free()
+    deallocate(des)
+    call free_simulation(sim)
+    call parameters%destroy()
+
+  end subroutine one_rank_wrong_size_is_error
+
+  ! ========================================================================== !
+  ! Helpers
+
+  !> Create the test design through the factory.
+  !! @param des The design to create.
+  !! @param sim The simulation.
+  !! @param mass Whether the design has a mass matrix.
+  !! @param n The number of values on this rank. Without it, a design with
+  !! a mass matrix has one value per fluid node and the mass matrix of the
+  !! fluid mesh, and a design without one has `n_local` values.
+  subroutine make_test_design(des, sim, mass, n)
+    class(design_t), allocatable, intent(inout) :: des
+    type(simulation_t), intent(inout) :: sim
+    logical, intent(in) :: mass
+    integer, optional, intent(in) :: n
+    type(json_file) :: json
+    character(len=96) :: str
+
+    if (present(n)) then
+       write(str, '(A,I0,A)') '{"type": "' // DESIGN_NAME // &
+            '", "mass": ' // trim(merge('true ', 'false', mass)) // &
+            ', "size": ', n, '}'
+    else if (mass) then
+       str = '{"type": "' // DESIGN_NAME // '", "mass": true}'
+    else
+       write(str, '(A,I0,A)') '{"type": "' // DESIGN_NAME // '", "size": ', &
+            n_local, '}'
+    end if
+    call json%initialize()
+    call json%load_from_string(trim(str))
+    call design_factory(des, json, sim)
+    call json%destroy()
+  end subroutine make_test_design
+
+  !> Add `delta` to value `i` of a vector, if `i` is a local index.
+  !! @param values The vector.
+  !! @param i The local index, or any other to change nothing.
+  !! @param delta The change.
+  subroutine perturb(values, i, delta)
+    type(vector_t), intent(inout) :: values
+    integer, intent(in) :: i
+    real(kind=rp), intent(in) :: delta
+
+    if (i .ge. 1 .and. i .le. values%size()) then
+       values%x(i) = values%x(i) + delta
+    end if
+    call values%copy_from(HOST_TO_DEVICE, sync = .true.)
+  end subroutine perturb
+
+  !> A real scalar that must be the same on every rank.
+  !! @param x The scalar on this rank.
+  !! @return x if it is the same on every rank, otherwise huge, on every
+  !! rank, so an assertion on it fails on every rank or on none.
+  function uniform_real(x) result(y)
+    real(kind=rp), intent(in) :: x
+    real(kind=rp) :: y
+
+    if (abscmp(glmax([x], 1), glmin([x], 1))) then
+       y = x
+    else
+       y = huge(x)
+    end if
+  end function uniform_real
+
+  !> An integer that must be the same on every rank.
+  !! @param x The integer on this rank.
+  !! @return x if it is the same on every rank, otherwise huge, on every
+  !! rank, so an assertion on it fails on every rank or on none.
+  function uniform_integer(x) result(y)
+    integer, intent(in) :: x
+    integer :: y
+
+    if (glimax([x], 1) .eq. glimin([x], 1)) then
+       y = x
+    else
+       y = huge(x)
+    end if
+  end function uniform_integer
+
+  !> Whether a condition holds on every rank.
+  !! @param x The condition on this rank.
+  !! @return Whether x is true on every rank, the same on every rank.
+  function all_ranks(x) result(y)
+    logical, intent(in) :: x
+    logical :: y
+
+    y = glimin([merge(1, 0, x)], 1) .eq. 1
+  end function all_ranks
+
+  !> The number of errors raised by creating a constraint through the
+  !! factory, which is then freed.
+  !! @param json_string The JSON entry of the constraint.
+  !! @param des The design.
+  !! @param sim The simulation.
+  !! @return The number of errors raised on this rank.
+  function factory_errors(json_string, des, sim) result(n)
+    character(len=*), intent(in) :: json_string
+    class(design_t), intent(in) :: des
+    type(simulation_t), target, intent(inout) :: sim
+    integer :: n
+    type(json_file) :: json
+    class(constraint_t), allocatable :: con_f
+
+    n_errors = 0
+    call json%initialize()
+    call json%load_from_string(json_string)
+    call constraint_factory(con_f, json, des, sim)
+    n = n_errors
+    if (allocated(con_f)) then
+       call con_f%free()
+       deallocate(con_f)
+    end if
+    call json%destroy()
+  end function factory_errors
+
+  !> Copy the sensitivity of a constraint into a host-side vector.
+  !! @param constraint The constraint to read.
+  !! @param sensitivity The vector to fill.
+  subroutine get_host_sensitivity(constraint, sensitivity)
+    type(volume_constraint_t), intent(in) :: constraint
+    type(vector_t), intent(inout) :: sensitivity
+
+    call constraint%get_sensitivity(sensitivity)
+    call sensitivity%copy_from(DEVICE_TO_HOST, sync = .true.)
+  end subroutine get_host_sensitivity
+
+  !> Free a simulation and reset the registries, so the next test can
+  !! register its fields afresh.
+  !! @param sim The simulation to free.
+  subroutine free_simulation(sim)
+    type(simulation_t), intent(inout) :: sim
+
+    call sim%free()
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
+  end subroutine free_simulation
+
+  !> Count an error in place of stopping.
+  !! @param filename The file that raised the error.
+  !! @param line_number The line that raised the error.
+  !! @param message The error message, if any.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+  end subroutine count_error
+
+  !> Allocate a design as a `test_design_t`.
+  !! @param object The design to allocate.
+  subroutine test_design_allocate(object)
+    class(design_t), allocatable, intent(inout) :: object
+    allocate(test_design_t::object)
+  end subroutine test_design_allocate
+
+  ! ========================================================================== !
+  ! The test design
+
+  !> Initialise the design: with `mass` and no `size`, one value per fluid
+  !! node and the mass matrix of the fluid mesh, otherwise `size` values on
+  !! this rank, with unit weights if `mass` is set.
+  !! @param this The design.
+  !! @param parameters The JSON entry of the design.
+  !! @param simulation The simulation.
+  subroutine test_design_init(this, parameters, simulation)
+    class(test_design_t), intent(inout) :: this
+    type(json_file), intent(inout) :: parameters
+    type(simulation_t), intent(inout) :: simulation
+    integer :: n
+
+    call this%free()
+    call json_get_or_default(parameters, "mass", this%mass, .false.)
+    call json_get_or_default(parameters, "size", n, 0)
+    if (this%mass .and. n .eq. 0) then
+       this%coef => simulation%fluid%c_Xh
+       n = this%coef%dof%size()
+    end if
+    call this%init_base("volume test design", n)
+    call this%values%init(n)
+  end subroutine test_design_init
+
+  !> Free the design.
+  !! @param this The design.
+  subroutine test_design_free(this)
+    class(test_design_t), intent(inout) :: this
+
+    call this%values%free()
+    nullify(this%coef)
+    this%mass = .false.
+    call this%free_base()
+  end subroutine test_design_free
+
+  !> Copy the design values.
+  !! @param this The design.
+  !! @param values The vector to fill.
+  subroutine test_design_get_values(this, values)
+    class(test_design_t), intent(in) :: this
+    type(vector_t), intent(inout) :: values
+
+    values = this%values
+  end subroutine test_design_get_values
+
+  !> Set the design values.
+  !! @param this The design.
+  !! @param values The new values.
+  subroutine test_design_update_design(this, values)
+    class(test_design_t), intent(inout) :: this
+    type(vector_t), intent(inout) :: values
+
+    this%values = values
+  end subroutine test_design_update_design
+
+  !> Map nothing forward.
+  !! @param this The design.
+  subroutine test_design_map_forward(this)
+    class(test_design_t), intent(inout) :: this
+  end subroutine test_design_map_forward
+
+  !> Map nothing backward.
+  !! @param this The design.
+  !! @param sensitivity The sensitivity, unused.
+  subroutine test_design_map_backward(this, sensitivity)
+    class(test_design_t), intent(inout) :: this
+    type(vector_t), intent(in) :: sensitivity
+  end subroutine test_design_map_backward
+
+  !> Write nothing.
+  !! @param this The design.
+  !! @param idx The output index, unused.
+  subroutine test_design_write(this, idx)
+    class(test_design_t), intent(inout) :: this
+    integer, intent(in) :: idx
+  end subroutine test_design_write
+
+  !> Whether the design has a mass matrix.
+  !! @param this The design.
+  !! @return Whether it has a mass matrix.
+  function test_design_has_mass_matrix(this) result(has_mass)
+    class(test_design_t), intent(in) :: this
+    logical :: has_mass
+
+    has_mass = this%mass
+  end function test_design_has_mass_matrix
+
+  !> Copy the mass matrix of the fluid mesh, or unit weights for a design
+  !! of another size.
+  !! @param this The design.
+  !! @param mass The vector to fill.
+  subroutine test_design_get_mass_matrix(this, mass)
+    class(test_design_t), intent(in) :: this
+    type(vector_t), intent(inout) :: mass
+
+    if (associated(this%coef)) then
+       mass%x = reshape(this%coef%B, [this%size()])
+       call mass%copy_from(HOST_TO_DEVICE, sync = .true.)
+    else
+       mass = 1.0_rp
+    end if
+  end subroutine test_design_get_mass_matrix
+
+end module volume_constraint_any_design

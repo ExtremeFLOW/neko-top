@@ -181,6 +181,58 @@ subroutine my_design_allocate(object)
 end subroutine my_design_allocate
 ```
 
+### Declaring a mass matrix {#design_types-custom-mass}
+
+By default a design has no mass matrix, and quantities summed over the design,
+such as the [volume constraint](@ref constraint_volume), give every design
+value weight 1. A design whose values are the nodal values of a field on a mesh
+declares the lumped mass matrix of that mesh by overriding four procedures of
+`design_t`:
+
+- `has_mass_matrix(this)`, a logical function, to return `.true.`;
+- `get_mass_matrix(this, mass)`, to fill the `vector_t` `mass`, of the size
+  of the design, with one weight per design value on this rank, in the order
+  of the values. Like `get_values`, it writes the device copy of `mass` on a
+  device backend, and the host copy otherwise;
+- `project_sensitivity_vector(this, sensitivity)` and
+  `project_sensitivity_matrix(this, sensitivity)`, the two specifics of the
+  generic `project_sensitivity`, to project in place a `vector_t`
+  sensitivity, and a `matrix_t` with one sensitivity per row.
+
+The sensitivities of the objectives and constraints are gradients in the inner
+product weighted with the mass matrix of the design, so the partial derivative
+with respect to design value \f$i\f$ is its weight \f$B_i\f$ times the
+sensitivity. The optimizers pass every sensitivity through
+`project_sensitivity`, whatever the type of the design, and use the result as
+the partial derivatives. By default it does nothing, which is right for a
+design without a mass matrix. A design with a mass matrix multiplies by it,
+for the partial derivatives, or by another weight of its choice: `brinkman`
+multiplies by the mean of its mass matrix, which avoids lumpy designs on
+non-uniform meshes.
+
+Override both specifics, under exactly these names and with the dummy
+arguments `(this, sensitivity)`, and keep them public:
+
+```fortran
+procedure, public, pass(this) :: project_sensitivity_vector => &
+     my_design_project_sensitivity_vector
+procedure, public, pass(this) :: project_sensitivity_matrix => &
+     my_design_project_sensitivity_matrix
+```
+
+Do not declare the generic `project_sensitivity` in the custom type: it is
+inherited from `design_t` and picks up the overrides, while declaring it again
+makes gfortran reject the two specifics as ambiguous. Overriding only one of
+the two leaves the other doing nothing, so that, for instance, the objective
+sensitivity is projected and the constraint sensitivities are not.
+
+The volume of a design with a mass matrix is then weighted with it. A mask or
+a mapping of the volume constraint acts on the nodes of the fluid mesh, so it
+needs a design with a mass matrix and one value per node of the fluid mesh, in
+the order of the nodes; with any other design the constraint stops with an
+error when it is set up. Of the built-in designs only `brinkman` has a mass
+matrix, the one of the fluid mesh.
+
 ### Registering the type {#design_types-custom-register}
 
 The allocator is registered under the type name used in the case file with
