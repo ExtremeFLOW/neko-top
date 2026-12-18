@@ -586,6 +586,7 @@ contains
             simulation%state_recover%get_prescribed_dt(1)
     end if
     call simulation_init(simulation%neko_case, dt_controller)
+    call simulation%check_forward_density()
 
     ! The reset starts the time scheme at full order, so the first step uses
     ! the whole time-step history. Start it from equal steps of the first
@@ -614,6 +615,7 @@ contains
        end if
        ! step forward
        call simulation_step(simulation%neko_case, dt_controller, loop_start)
+       call simulation%check_forward_density()
        ! The first step has to take the step its history was started from.
        ! The prediction repeats the arithmetic of simulation_step on the same
        ! state, so the two agree exactly unless they have drifted apart.
