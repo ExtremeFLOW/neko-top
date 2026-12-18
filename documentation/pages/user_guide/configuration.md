@@ -100,8 +100,7 @@ For a problem without constraints, `max_iter`, `epsimin`, `bisection`,
 written to the checkpoint, and `optimization_data.csv` has no
 `scaling factor` column. The case file of such a problem should not set
 them. A run without constraints that was started with an earlier version
-has that column in its log, so that restarting it with this version stops
-with an error: move the old `optimization_data.csv` aside to continue, see
+cannot be restarted with this version, see
 \ref configuration-checkpointing "Checkpointing and restart". The
 parameters `subsolver`, `asyinit`, `asyincr`, `asydecr`,
 `move_limit`, `xmin`, `xmax` and `backend` apply with and without
@@ -426,15 +425,12 @@ restarts from the checkpoint with the highest iteration number, up to
 when the maximum runtime was reached, so a job that is resubmitted, by the user
 or by the scheduler, continues from its most recent state.
 
-Earlier versions gave an MMA problem without constraints one dummy
-constraint, so that their checkpoints of such a problem hold one constraint.
-A checkpoint written by an earlier version with one constraint is accepted
-by a problem without constraints, with a warning in the log, and only the
-state of the design variables is taken from it. Such a file cannot tell the
-dummy constraint from a real one: if it came from a problem with a real
-constraint, that constraint is dropped. Checkpoints written by the current
-version carry a format marker, and for them, as for any other difference in
-the number of constraints, a mismatch is an error.
+An MMA checkpoint only loads into a problem with the same number of
+constraints: any difference stops the run with the error
+`mma: mismatch in m during HDF5 read`. Earlier versions gave an MMA problem
+without constraints one dummy constraint, so that their checkpoints of such
+a problem hold one constraint, and a run without constraints that was
+started with such a version cannot be restarted with this one.
 
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the
@@ -452,10 +448,7 @@ to it. A log with another header, such as one written by an earlier version
 with other columns, stops the run with the error
 `optimizer: the log "<name>" has another header than this run. Move or rename it before restarting.`
 and nothing is written to it: move or rename the old log, and restart again.
-In particular, a run without constraints that was started with an earlier
-version stops with this error on a restart, because its log has the
-`scaling factor` column that the log of a problem without constraints no
-longer has. A log that exists but cannot be read stops the run with the error
+A log that exists but cannot be read stops the run with the error
 `optimizer: the log "<name>" exists but cannot be read.`
 
 Parameters related to checkpointing can be set under the `optimization.solver`

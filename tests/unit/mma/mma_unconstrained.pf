@@ -35,7 +35,7 @@ module mma_unconstrained
   use device, only: HOST_TO_DEVICE, DEVICE_TO_HOST
   use utils, only: throw_error, default_throw_error
   use json_module, only: json_file
-  use logger, only: neko_log
+  use nekotop_logger, only: nekotop_log
 
   implicit none
 
@@ -96,6 +96,7 @@ contains
     if (initialized) return
     initialized = .true.
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
 
   end subroutine setUp
 
@@ -673,8 +674,8 @@ contains
     n_found = -1
     if (pe_rank .ne. 0) return
     ! The parameter lines are buffered until a flush
-    call neko_log%flush()
-    call get_environment_variable('NEKO_LOG_FILE', fname, length)
+    call nekotop_log%flush()
+    call get_environment_variable('NEKO_TOP_LOG_FILE', fname, length)
     if (length .le. 0) return
 
     open(newunit = unit, file = trim(fname), status = 'old', &

@@ -47,8 +47,7 @@ submodule (mma) mma_hdf5_io
   implicit none
 
   !> Format of the MMA checkpoint, written as the attribute `format`.
-  !! Checkpoints of earlier versions have no such attribute; they may hold
-  !! the dummy constraint of a problem without constraints.
+  !! Checkpoints of earlier versions have no such attribute.
   integer, parameter :: MMA_CHECKPOINT_FORMAT = 2
 
 contains
@@ -349,7 +348,7 @@ contains
     integer :: ierr, info, mpi_comm, mismatch
     integer :: n, n_global, m, max_iter, n_accum, n_array(pe_size)
     real(kind=rp) :: asyinit, asyincr, asydecr, epsimin, move_limit
-    logical :: move_limit_exists, format_exists
+    logical :: move_limit_exists
 
     character(len=*), parameter :: h5_group = '/MMA/checkpoint'
     character(len=12) :: bcknd, subsolver
@@ -409,7 +408,13 @@ contains
     call h5aread_f(attr_id, H5T_NATIVE_INTEGER, m, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    if (object%unconstrained_problem) then
+    ! The checkpoint only holds the data of the constraints when it has
+    ! any, so the number of constraints must match before those are read
+    if (m .ne. object%m) then
+       call neko_error('mma: mismatch in m during HDF5 read')
+    end if
+
+    if (.not. object%unconstrained_problem) then
        call h5aopen_f(grp_id, 'max_iter', attr_id, ierr)
        call h5aread_f(attr_id, H5T_NATIVE_INTEGER, max_iter, ddim, ierr)
        call h5aclose_f(attr_id, ierr)
@@ -427,14 +432,11 @@ contains
     call h5aread_f(attr_id, H5T_NEKO_REAL, asydecr, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    if (object%unconstrained_problem) then
+    if (.not. object%unconstrained_problem) then
        call h5aopen_f(grp_id, 'epsimin', attr_id, ierr)
        call h5aread_f(attr_id, H5T_NEKO_REAL, epsimin, ddim, ierr)
        call h5aclose_f(attr_id, ierr)
     end if
-
-    format_exists = .false.
-    call h5aexists_f(grp_id, 'format', format_exists, ierr)
 
     move_limit_exists = .false.
     call h5aexists_f(grp_id, 'move_limit', move_limit_exists, ierr)
@@ -495,10 +497,7 @@ contains
     if (mismatch .ne. 0) then
        call neko_error('mma: mismatch in n during HDF5 read')
     end if
-    if (m .ne. object%m) then
-       call neko_error('mma: mismatch in m during HDF5 read')
-    end if
-    if (object%unconstrained_problem) then
+    if (.not. object%unconstrained_problem) then
        if (max_iter .ne. object%max_iter) then
           call neko_error('mma: mismatch in max_iter during HDF5 read')
        end if
@@ -512,7 +511,7 @@ contains
     if (.not. abscmp(asydecr, object%asydecr)) then
        call neko_error('mma: mismatch in asydecr during HDF5 read')
     end if
-    if (object%unconstrained_problem) then
+    if (.not. object%unconstrained_problem) then
        if (.not. abscmp(epsimin, object%epsimin)) then
           call neko_error('mma: mismatch in epsimin during HDF5 read')
        end if
@@ -533,8 +532,7 @@ contains
     ! Global arrays datasets
 
     ! The penalty parameters only exist when there are constraints; m
-    ! matches the object, checked above. Those of a dummy constraint are not
-    ! read, as the problem has no constraints.
+    ! matches the object, checked above.
     if (.not. object%unconstrained_problem) then
        ddim(1) = 1
        call h5dopen_f(grp_id, 'a0', dset_id, ierr)
