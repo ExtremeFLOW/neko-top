@@ -35,6 +35,8 @@ function help() {
     echo -e "Environment Variables:"
     echo -e "\tNEKO_DIR          The directory where Neko is installed"
     echo -e "\tJSON_FORTRAN_DIR  The directory where JSON-Fortran is installed"
+    echo -e "\tADIOS2_DIR        The directory where ADIOS2 is installed"
+    echo -e "\tNEKO_ADIOS2_EXTRA_LINK_FLAGS  Extra flags for Neko's ADIOS2 link"
     echo -e "\tNEK5000_DIR       The directory where Nek5000 is installed"
     echo -e "\tPFUNIT_DIR        The directory where PFUnit is installed"
     echo -e "\tGSLIB_DIR         The directory where GSLIB is installed"
@@ -48,6 +50,13 @@ function help() {
     echo -e "\t                  Release (default Release, Testing with -t)"
     echo -e "\tNEKO_FCFLAGS      Override Fortran flags for Neko's own configure"
     echo -e "\tNEKO_CFLAGS       Override C flags for Neko's own configure"
+    echo -e "\tNEKO_CXXFLAGS     Override C++ flags for Neko's own configure"
+    echo -e "\tPYTHON_BIN        Python for the ADIOS2 bindings (default"
+    echo -e "\t                  python3, else python)"
+    echo -e "\tADIOS2_ENABLE_SST     Build ADIOS2's SST engine (default ON)"
+    echo -e "\tADIOS2_ENABLE_PYTHON  Build ADIOS2's Python bindings (default ON)"
+    echo -e "\tADIOS2_ENABLE_HDF5    Build ADIOS2's HDF5 engine (default OFF)"
+    echo -e "\tADIOS2_CXXFLAGS       Extra C++ flags for the ADIOS2 build"
 }
 
 # ============================================================================ #
@@ -157,6 +166,7 @@ printf "Setting up external dependencies\n"
 
 check_system_dependencies          # Check for system dependencies.
 find_json_fortran                  # Re-defines the JSON_FORTRAN_DIR variable.
+find_adios2                        # Re-defines the ADIOS2_DIR variable.
 find_hdf5                          # Re-defines the HDF5_DIR variable.
 find_neko --build                  # Re-defines the NEKO_DIR variable.
 [ "$TEST" == "ON" ] && find_pfunit # Re-defines the PFUNIT_DIR variable.
@@ -208,6 +218,10 @@ printf "\tOpenMP:        " \
 printf "\tTests:         " && [[ "$TEST" == "ON" ]] && printf "YES\n" || printf "NO\n"
 printf "\tExamples:      " && [[ "$EXAMPLES" == "ON" ]] && printf "YES\n" || printf "NO\n"
 printf "\tDocumentation: " && [[ "$DOCS" == "ON" ]] && printf "YES\n" || printf "NO\n"
+printf "\tADIOS2:        " \
+    && grep -q '^HAVE_ADIOS2:INTERNAL=TRUE$' "$MAIN_DIR/build/CMakeCache.txt" \
+        2>/dev/null \
+    && printf "YES\n" || printf "NO\n"
 printf "\tHDF5:          " \
     && grep -q '^HAVE_HDF5:INTERNAL=TRUE$' "$MAIN_DIR/build/CMakeCache.txt" \
         2>/dev/null \
