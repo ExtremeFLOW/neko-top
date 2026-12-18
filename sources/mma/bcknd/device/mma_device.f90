@@ -47,7 +47,8 @@ submodule (mma) mma_device
        device_mma_gensub2, device_mattrans_v_mul, device_mma_dipsolvesub1, &
        device_mma_Ljjxinv, device_Hess, device_solve_linear_system, &
        device_prepare_hessian, device_prepare_aa_matrix, &
-       device_update_hessian_z, device_mma_gensub3_dip, device_mma_dip_kkt
+       device_update_hessian_z, device_mma_gensub3_dip, device_mma_dip_kkt, &
+       device_unconstrained_kkt
 
   use neko_config, only: NEKO_BCKND_DEVICE, NEKO_DEVICE_MPI
   use device, only: DEVICE_TO_HOST
@@ -55,12 +56,23 @@ submodule (mma) mma_device
   use mpi_f08, only: MPI_IN_PLACE, MPI_MAX, MPI_MIN
   use profiler, only: profiler_start_region, profiler_end_region
   use logger, only: LOG_SIZE
+  use math, only: NEKO_EPS
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+  use, intrinsic :: iso_c_binding, only: C_NULL_PTR
 
   implicit none
 
 contains
 
+  !> Run one iteration of MMA on the device.
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The device pointer of the design variables, updated in place.
+  !! @param df0dx The device pointer of the sensitivities of the objective.
+  !! @param fval The device pointer of the constraint values. Required when
+  !! m > 0, not referenced when m = 0.
+  !! @param dfdx The device pointer of the constraint sensitivities.
+  !! Required when m > 0, not referenced when m = 0.
   module subroutine mma_update_device(this, iter, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Update the design variable x by solving the convex    !
@@ -72,22 +84,34 @@ contains
     class(mma_t), intent(inout) :: this
     integer, intent(in) :: iter
     type(c_ptr), intent(inout) :: x
-    type(c_ptr), intent(in) :: df0dx, fval, dfdx
+    type(c_ptr), intent(in) :: df0dx
+    type(c_ptr), intent(in), optional :: fval, dfdx
 
     if (.not. this%is_initialized) then
        call neko_error("The MMA object is not initialized.")
+    end if
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
     end if
 
     call profiler_start_region("MMA update")
 
     call profiler_start_region("MMA gensub")
     ! generate a convex approximation of the problem
-    call mma_gensub_device(this, iter, x, df0dx, fval, dfdx)
+    if (this%unconstrained_problem) then
+       call mma_gensub_device(this, iter, x, df0dx)
+    else
+       call mma_gensub_device(this, iter, x, df0dx, fval, dfdx)
+    end if
     call profiler_end_region("MMA gensub")
 
     !solve the approximation problem using interior point method
     call profiler_start_region("MMA subsolve")
-    if (this%subsolver .eq. "dip") then
+
+    if (this%unconstrained_problem) then
+       call mma_subsolve_unconstrained_device(this, x)
+    else if (this%subsolver .eq. "dip") then
        call mma_subsolve_dip_device(this, x)
     else if (this%subsolver .eq. "pdip") then
        call mma_subsolve_pdip_device(this, x)
@@ -101,11 +125,27 @@ contains
     this%is_updated = .true.
   end subroutine mma_update_device
 
+  !> Compute the KKT residual on the device.
+  !! @param this The MMA object.
+  !! @param x The device pointer of the design variables.
+  !! @param df0dx The device pointer of the sensitivities of the objective.
+  !! @param fval The device pointer of the constraint values. Required when
+  !! m > 0, not referenced when m = 0.
+  !! @param dfdx The device pointer of the constraint sensitivities.
+  !! Required when m > 0, not referenced when m = 0.
   module subroutine mma_KKT_device(this, x, df0dx, fval, dfdx)
     class(mma_t), intent(inout) :: this
-    type(c_ptr), intent(in) :: x, df0dx, fval, dfdx
+    type(c_ptr), intent(in) :: x, df0dx
+    type(c_ptr), intent(in), optional :: fval, dfdx
 
-    if (this%subsolver .eq. "dip") then
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
+
+    if (this%unconstrained_problem) then
+       call mma_unconstrained_KKT_device(this, x, df0dx)
+    else if (this%subsolver .eq. "dip") then
        call mma_dip_KKT_device(this, x, df0dx, fval, dfdx)
     else if (this%subsolver .eq. "pdip") then
        call mma_pdip_KKT_device(this, x, df0dx, fval, dfdx)
@@ -113,6 +153,51 @@ contains
        call neko_error("Unrecognized subsolver for MMA in mma_device.")
     end if
   end subroutine mma_KKT_device
+
+  module subroutine mma_unconstrained_KKT_device(this, x, df0dx)
+    class(mma_t), intent(inout) :: this
+    type(c_ptr), intent(in) :: x, df0dx
+
+    type(c_ptr) :: rex
+    integer :: ind
+    real(kind=rp) :: residual_max, residual_sq_norm
+    integer :: ierr
+
+    ! Request temporary scratch space for rex on the device only
+    rex = C_NULL_PTR
+    call this%scratch%request(rex, ind, this%n, .false.)
+
+    ! Launch the custom element-wise KKT kernel via our abstraction layer
+    call device_unconstrained_kkt(rex, x, this%xmin%x_d, this%xmax%x_d, &
+         df0dx, NEKO_EPS, this%n)
+
+    ! device_maxval returns maxval(abs(rex)) and device_norm sum(rex**2). A
+    ! rank without design variables only takes part in the reductions.
+    residual_max = 0.0_rp
+    residual_sq_norm = 0.0_rp
+    if (this%n .gt. 0) then
+       residual_max = device_maxval(rex, this%n)
+       residual_sq_norm = device_norm(rex, this%n)
+    end if
+
+    ! Global MPI Reductions across nodes
+    call MPI_Allreduce(MPI_IN_PLACE, residual_max, 1, &
+         mpi_real_precision, MPI_MAX, neko_comm, ierr)
+
+    call MPI_Allreduce(MPI_IN_PLACE, residual_sq_norm, 1, &
+         mpi_real_precision, mpi_sum, neko_comm, ierr)
+
+    this%residumax = residual_max
+    this%residunorm = sqrt(residual_sq_norm)
+
+    ! device_maxval and MPI_MAX can drop a NaN, which would then read as
+    ! convergence, while the 2-norm keeps it
+    if (ieee_is_nan(this%residunorm)) this%residumax = this%residunorm
+
+    ! Release scratch memory
+    call this%scratch%relinquish(ind)
+    rex = C_NULL_PTR
+  end subroutine mma_unconstrained_KKT_device
 
   !> Implementation of the KKT residual computation for dual interior
   ! point method (dip) subsolve of MMA algorithm.
@@ -261,22 +346,34 @@ contains
   ! private internal subroutines
 
   !> generat a subproblem; convex approximation of the optimization problem
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The device pointer of the design variables.
+  !! @param df0dx The device pointer of the sensitivities of the objective.
+  !! @param fval The device pointer of the constraint values. Required when
+  !! m > 0, absent when m = 0.
+  !! @param dfdx The device pointer of the constraint sensitivities.
+  !! Required when m > 0, absent when m = 0.
   subroutine mma_gensub_device(this, iter, x, df0dx, fval, dfdx)
     ! ----------------------------------------------------- !
     ! Generate the approximation sub problem by computing   !
     ! the lower and upper asymtotes and the other necessary !
     ! parameters (alpha, beta, p0j, q0j, pij, qij, ...).    !
+    ! The terms of the constraints (pij, qij, bi) are only  !
+    ! generated when there are constraints, from fval and   !
+    ! dfdx, which are absent otherwise.                     !
     ! ----------------------------------------------------- !
     class(mma_t), intent(inout) :: this
     type(c_ptr), intent(in) :: x
     type(c_ptr), intent(in) :: df0dx
-    type(c_ptr), intent(in) :: fval
-    type(c_ptr), intent(in) :: dfdx
+    type(c_ptr), intent(in), optional :: fval
+    type(c_ptr), intent(in), optional :: dfdx
 
     integer, intent(in) :: iter
     integer :: ierr
 
     type(vector_t), pointer :: x_diff, xmin_eff, xmax_eff
+    type(c_ptr) :: dfdx_d, pij_d, qij_d
     integer :: ind(3)
 
     call this%scratch%request(x_diff, ind(1), this%n, .false.)
@@ -314,40 +411,53 @@ contains
     ! ------------------------------------------------------------------------ !
     ! Calculate p0j, q0j, pij, qij, alpha, and beta
 
+    ! Without constraints the kernels loop over m = 0 constraints, and never
+    ! touch the null pointers in place of dfdx, pij and qij
+    dfdx_d = C_NULL_PTR
+    pij_d = C_NULL_PTR
+    qij_d = C_NULL_PTR
+    if (.not. this%unconstrained_problem) then
+       dfdx_d = dfdx
+       pij_d = this%pij%x_d
+       qij_d = this%qij%x_d
+    end if
+
     if (this%subsolver .eq. "dip") then
        ! Following MMA::GenSub in the Cpp code by Niels (topopt_in_petsc,
        ! constraintModification = false): only the objective is
        ! regularised, by 0.5e-6/(upp - low).
-       call device_mma_gensub3_dip(x, df0dx, dfdx, this%low%x_d, &
+       call device_mma_gensub3_dip(x, df0dx, dfdx_d, this%low%x_d, &
             this%upp%x_d, xmin_eff%x_d, xmax_eff%x_d, this%alpha%x_d, &
-            this%beta%x_d, this%p0j%x_d, this%q0j%x_d, this%pij%x_d, &
-            this%qij%x_d, this%n, this%m)
+            this%beta%x_d, this%p0j%x_d, this%q0j%x_d, pij_d, qij_d, &
+            this%n, this%m)
     else
        ! Following mmasub by Svanberg: the objective and all constraints
        ! are regularised by 1e-5/max(x_diff, 1e-5).
-       call device_mma_gensub3(x, df0dx, dfdx, this%low%x_d, &
+       call device_mma_gensub3(x, df0dx, dfdx_d, this%low%x_d, &
             this%upp%x_d, xmin_eff%x_d, xmax_eff%x_d, this%alpha%x_d, &
-            this%beta%x_d, this%p0j%x_d, this%q0j%x_d, this%pij%x_d, &
-            this%qij%x_d, this%n, this%m)
+            this%beta%x_d, this%p0j%x_d, this%q0j%x_d, pij_d, qij_d, &
+            this%n, this%m)
     end if
 
     ! ------------------------------------------------------------------------ !
     ! Computing bi as defined in page 5
 
-    ! A rank without design variables does not write bi, and must add zero
-    ! to the sum over the ranks below
-    call device_cfill(this%bi%x_d, 0.0_rp, this%m)
-    call device_mma_gensub4(x, this%low%x_d, this%upp%x_d, this%pij%x_d, &
-         this%qij%x_d, this%n, this%m, this%bi%x_d)
+    if (.not. this%unconstrained_problem) then
+       ! A rank without design variables does not write bi, and must add zero
+       ! to the sum over the ranks below
+       call device_cfill(this%bi%x_d, 0.0_rp, this%m)
+       call device_mma_gensub4(x, this%low%x_d, this%upp%x_d, this%pij%x_d, &
+            this%qij%x_d, this%n, this%m, this%bi%x_d)
 
-    call device_memcpy(this%bi%x, this%bi%x_d, this%m, DEVICE_TO_HOST, &
-         sync = .true.)
-    call MPI_Allreduce(MPI_IN_PLACE, this%bi%x, this%m, &
-         mpi_real_precision, mpi_sum, neko_comm, ierr)
-    call device_memcpy(this%bi%x, this%bi%x_d, this%m, HOST_TO_DEVICE, &
-         sync = .true.)
+       call device_memcpy(this%bi%x, this%bi%x_d, this%m, DEVICE_TO_HOST, &
+            sync = .true.)
+       call MPI_Allreduce(MPI_IN_PLACE, this%bi%x, this%m, &
+            mpi_real_precision, mpi_sum, neko_comm, ierr)
+       call device_memcpy(this%bi%x, this%bi%x_d, this%m, HOST_TO_DEVICE, &
+            sync = .true.)
 
-    call device_sub2(this%bi%x_d, fval, this%m)
+       call device_sub2(this%bi%x_d, fval, this%m)
+    end if
 
     call this%scratch%relinquish(ind)
   end subroutine mma_gensub_device
@@ -1220,5 +1330,31 @@ contains
     nullify(y, lambda, mu, relambda, remu, dlambda, dmu, gradlambda, &
          dummy_m, x, pjlambda, qjlambda, Ljjxinv, hijx, Hess)
   end subroutine mma_subsolve_dip_device
+
+  subroutine mma_subsolve_unconstrained_device(this, designx_d)
+    class(mma_t), intent(inout) :: this
+    type(c_ptr), intent(in) :: designx_d
+    type(c_ptr) :: x
+    integer :: ind
+
+    ! Request temporary scratch space for x on the device only
+    x = C_NULL_PTR
+    call this%scratch%request(x, ind, this%n, .false.)
+
+    ! Closed-form primal solution for unconstrained MMA subproblem
+    associate(p0j => this%p0j, q0j => this%q0j, &
+         low => this%low, upp => this%upp, &
+         alpha => this%alpha, beta => this%beta)
+      call device_mma_dipsolvesub1(x, p0j%x_d, q0j%x_d, &
+           low%x_d, upp%x_d, alpha%x_d, beta%x_d, this%n)
+    end associate
+
+    ! Save the new designx
+    call device_copy(this%xold2%x_d, this%xold1%x_d, this%n)
+    call device_copy(this%xold1%x_d, designx_d, this%n)
+    call device_copy(designx_d, x, this%n)
+    call this%scratch%relinquish(ind)
+    x = C_NULL_PTR
+  end subroutine mma_subsolve_unconstrained_device
 
 end submodule mma_device

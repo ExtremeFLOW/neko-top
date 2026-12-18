@@ -10,10 +10,10 @@ program usrneko
   use json_utils_ext, only: json_read_file
 
   use mpi_f08, only: MPI_Init, MPI_Wtime, MPI_COMM_WORLD, MPI_Barrier
-  use constraint, only: constraint_t
 
 
-  use heat_compliance, only: heat_compliance_t, thermal_conductivity_design_t, thermal_volume_constraint_t
+  use heat_compliance, only: heat_compliance_t, thermal_conductivity_design_t, &
+       heat_compliance_register_types
 
   use design_3dto1d , only: design_3dto1d_t
   use neko, only: neko_init, neko_finalize, neko_solve
@@ -21,7 +21,7 @@ program usrneko
   use nekotop_header, only: nekotop_log_header
   use case, only: case_t
   use field, only: field_t
-  use num_types, only: rp, dp
+  use num_types, only: dp
   use vector, only: vector_t
   use matrix, only: matrix_t
 
@@ -53,7 +53,6 @@ program usrneko
   !> The problem type
   type(problem_t) :: prob
   class(objective_t), allocatable :: heat_obj
-  class(constraint_t), allocatable :: volume_constraint
   !> The optimizer (in this case mma)
   class(optimizer_t), allocatable :: opt
 
@@ -94,6 +93,10 @@ program usrneko
   ! -------------------------------------------------------------------------- !
   ! Construct the problem
 
+  ! The volume constraint is listed in the case file, so its type is
+  ! registered before the problem reads it.
+  call heat_compliance_register_types()
+
   ! initialize the problem
   call prob%init(parameters, des)
 
@@ -123,21 +126,6 @@ program usrneko
 !   ! -------------------------------------------------------------------------- !
   ! Add objectives to the problem
   call prob%add_objective(heat_obj)
-
-  allocate(thermal_volume_constraint_t :: volume_constraint)
-
-  select type(volume_constraint)
-  type is (thermal_volume_constraint_t)
-     call volume_constraint%init_from_components(des, neko_case%fluid%c_Xh, &
-          name = 'Volume constraint', &
-          is_max = .true., &
-          limit = 0.15_rp, &
-          parameters = parameters)
-  class default
-     call neko_error("??!")
-  end select
-  ! Add constraint to the problem
-  call prob%add_constraint(volume_constraint)
 
   call MPI_Barrier(neko_comm, ierr)
 
