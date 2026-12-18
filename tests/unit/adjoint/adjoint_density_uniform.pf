@@ -1,0 +1,224 @@
+! Verifies the density check of the adjoint (adjoint_density_check,
+! sources/adjoint/adjoint_density.f90): a density field that is uniform in
+! space passes, and one that differs at a single point by a single unit in
+! the last place stops with an error, on every rank, also on the ranks that
+! hold only the uniform part. It also checks adjoint_density_can_vary, which
+! decides whether the density is checked again at every time step.
+!
+! neko_error is redirected to a counter, so that a test can count the errors
+! the check raises in place of stopping.
+!
+! The field lives on a box of two elements, one per rank at npes=2. The
+! differing point is on the last rank, so at npes=2 the first rank holds a
+! uniform field and must still raise the error.
+module adjoint_density_uniform
+  use pfunit
+  use num_types, only: rp, dp
+  use point, only: point_t
+  use mesh, only: mesh_t
+  use datadist, only: linear_dist_t
+  use space, only: space_t, GLL
+  use dofmap, only: dofmap_t
+  use field, only: field_t
+  use field_math, only: field_cfill
+  use comm, only: NEKO_COMM, pe_rank, pe_size
+  use pfunit_comm_utils, only: comm_init_test, comm_free_test
+  use neko_config, only: NEKO_BCKND_DEVICE
+  use device, only: device_init, device_finalize, device_memcpy, &
+       HOST_TO_DEVICE
+  use field_list, only: field_list_t
+  use time_state, only: time_state_t
+  use user_intf, only: user_material_properties_intf, &
+       dummy_user_material_properties
+  use utils, only: throw_error, default_throw_error
+  use adjoint_density, only: adjoint_density_check, adjoint_density_can_vary
+  implicit none
+
+  !> The uniform density, != 1 so that a check against 1 cannot pass.
+  real(kind=rp), parameter :: rho_val = 2.5_rp
+
+  !> Number of errors raised since the last reset.
+  integer :: n_errors = 0
+
+  @TestCase
+  type, extends(MPITestCase) :: test_density
+     type(mesh_t) :: msh
+     type(space_t) :: Xh
+     type(dofmap_t) :: dm
+     type(field_t) :: rho
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_density
+
+contains
+
+  !> Set up the communicator from pFUnit's participant communicator (see
+  !! adjoint_curl_curl_transpose.pf for why), build the density field on a
+  !! box of two elements, fill it uniformly and redirect neko_error.
+  subroutine setUp(this)
+    class(test_density), intent(inout) :: this
+
+    call comm_init_test(this%getMpiCommunicator())
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       call device_init
+    end if
+
+    call gen_box_mesh(this%msh, 2)
+    call this%Xh%init(GLL, 3, 3, 3)
+    call this%dm%init(this%msh, this%Xh)
+    call this%rho%init(this%dm, 'rho')
+    call field_cfill(this%rho, rho_val)
+
+    n_errors = 0
+    throw_error => count_error
+
+  end subroutine setUp
+
+  subroutine tearDown(this)
+    class(test_density), intent(inout) :: this
+
+    ! A test that fails early must not leave neko_error redirected.
+    throw_error => default_throw_error
+
+    call this%rho%free()
+    call this%dm%free()
+    call this%Xh%free()
+    call this%msh%free()
+    if (NEKO_BCKND_DEVICE .eq. 1) then
+       call device_finalize
+    end if
+    call comm_free_test()
+
+  end subroutine tearDown
+
+  !> Count an error in place of stopping.
+  !! @param filename The file that raised the error.
+  !! @param line_number The line that raised the error.
+  !! @param message The error message, if any.
+  subroutine count_error(filename, line_number, message)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: line_number
+    character(len=*), optional, intent(in) :: message
+
+    n_errors = n_errors + 1
+
+  end subroutine count_error
+
+  !> A user material properties routine, which does nothing.
+  !! @param scheme_name The name of the scheme.
+  !! @param properties The material properties.
+  !! @param time The time state.
+  subroutine user_properties(scheme_name, properties, time)
+    character(len=*), intent(in) :: scheme_name
+    type(field_list_t), intent(inout) :: properties
+    type(time_state_t), intent(in) :: time
+  end subroutine user_properties
+
+  !> Build a box of `nex` hexahedra along x, split into contiguous blocks
+  !! of elements across the ranks in `NEKO_COMM`. The corners are passed in
+  !! Neko's tensor-product order (see adjoint_curl_curl_transpose.pf).
+  !! @param msh The mesh to build.
+  !! @param nex Number of elements.
+  subroutine gen_box_mesh(msh, nex)
+    type(mesh_t), intent(inout) :: msh
+    integer, intent(in) :: nex
+    type(point_t) :: p(nex + 1, 2, 2)
+    type(linear_dist_t) :: dist
+    integer :: i, j, k, e_glb, e_loc
+
+    do k = 1, 2
+       do j = 1, 2
+          do i = 1, nex + 1
+             call p(i, j, k)%init(real(i - 1, dp), real(j - 1, dp), &
+                  real(k - 1, dp), i + (nex + 1) * ((j - 1) + 2 * (k - 1)))
+          end do
+       end do
+    end do
+
+    dist = linear_dist_t(nex, pe_rank, pe_size, NEKO_COMM)
+    call msh%init(3, dist)
+
+    do e_glb = 1, nex
+       if (e_glb .gt. dist%start_idx() .and. &
+            e_glb .le. dist%start_idx() + dist%num_local()) then
+          e_loc = e_glb - dist%start_idx()
+          call msh%add_element(e_loc, e_glb, &
+               p(e_glb, 1, 1), p(e_glb + 1, 1, 1), &
+               p(e_glb, 2, 1), p(e_glb + 1, 2, 1), &
+               p(e_glb, 1, 2), p(e_glb + 1, 1, 2), &
+               p(e_glb, 2, 2), p(e_glb + 1, 2, 2))
+       end if
+    end do
+
+    call msh%finalize()
+
+  end subroutine gen_box_mesh
+
+  !> Set one point of the density on the last rank, and leave the others.
+  !! @param rho The density field.
+  !! @param val The value of the point.
+  subroutine set_point_on_last_rank(rho, val)
+    type(field_t), intent(inout) :: rho
+    real(kind=rp), intent(in) :: val
+
+    if (pe_rank .eq. pe_size - 1) then
+       rho%x(1, 1, 1, 1) = val
+       if (NEKO_BCKND_DEVICE .eq. 1) then
+          call device_memcpy(rho%x, rho%x_d, rho%size(), HOST_TO_DEVICE, &
+               .true.)
+       end if
+    end if
+
+  end subroutine set_point_on_last_rank
+
+  !> A uniform density raises no error.
+  @Test(npes=[1,2])
+  subroutine test_uniform(this)
+    class(test_density), intent(inout) :: this
+
+    call adjoint_density_check(this%rho, 'fluid')
+    @assertEqual(0, n_errors)
+
+  end subroutine test_uniform
+
+  !> A density one unit in the last place above the others at one point
+  !! raises one error on every rank.
+  @Test(npes=[1,2])
+  subroutine test_one_point_above(this)
+    class(test_density), intent(inout) :: this
+
+    call set_point_on_last_rank(this%rho, nearest(rho_val, 1.0_rp))
+    call adjoint_density_check(this%rho, 'fluid')
+    @assertEqual(1, n_errors)
+
+  end subroutine test_one_point_above
+
+  !> A density one unit in the last place below the others at one point
+  !! raises one error on every rank.
+  @Test(npes=[1,2])
+  subroutine test_one_point_below(this)
+    class(test_density), intent(inout) :: this
+
+    call set_point_on_last_rank(this%rho, nearest(rho_val, -1.0_rp))
+    call adjoint_density_check(this%rho, 'fluid')
+    @assertEqual(1, n_errors)
+
+  end subroutine test_one_point_below
+
+  !> Only a user material properties routine makes the density checked
+  !! again at every time step.
+  @Test(npes=[1])
+  subroutine test_can_vary(this)
+    class(test_density), intent(inout) :: this
+    procedure(user_material_properties_intf), pointer :: properties
+
+    properties => dummy_user_material_properties
+    @assertFalse(adjoint_density_can_vary(properties))
+
+    properties => user_properties
+    @assertTrue(adjoint_density_can_vary(properties))
+
+  end subroutine test_can_vary
+
+end module adjoint_density_uniform
