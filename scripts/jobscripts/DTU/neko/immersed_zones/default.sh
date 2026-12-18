@@ -32,7 +32,7 @@
 
 # -- Notification options
 
-# Set the email to recieve to and when to recieve it
+# Set the email to receive to and when to receive it
 #BSUB -Ne    # Send notification at completion
 
 # -- Mandatory options, change with great care.
@@ -46,7 +46,9 @@
 
 set -e
 
-if [[ -z "$LSB_JOBNAME" && (($# > 0)) ]]; then
+if [[ ! -f "functions.sh" ]]; then
+    exit 0
+elif [[ -z "$LSB_JOBNAME" && (($# > 0)) ]]; then
     example=$1
 elif [ ! -z "$LSB_JOBNAME" ]; then
     example=$LSB_JOBNAME

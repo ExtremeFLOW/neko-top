@@ -48,9 +48,8 @@ module simulation_m
   use field_output, only: field_output_t
   use simcomp_executor, only: neko_simcomps
   use neko_ext, only: reset, reset_adjoint
-  use utils, only: neko_error
   use json_file_module, only: json_file
-  use json_utils, only: json_get, json_get_or_default
+  use json_utils, only: json_get, json_get_or_default, json_extract_item
   use num_types, only: rp, sp, dp
   use mpi_f08, only: MPI_WTIME
   use profiler, only: profiler_start, profiler_stop, &
@@ -59,9 +58,10 @@ module simulation_m
        simulation_adjoint_step, simulation_adjoint_finalize
   use simulation, only: simulation_init, simulation_step, simulation_finalize, &
        simulation_restart
-  use state_recover, only: state_recover_t
-  use state_recover_factory, only: state_recover_create
+  use state_recover, only: state_recover_t, state_recover_factory
   use runtime_stats, only: neko_rt_stats
+  use comm, only: is_mpmd
+  use utils, only: neko_error
   implicit none
   private
 
@@ -102,6 +102,13 @@ module simulation_m
 
      logical :: have_scalar = .false.
      integer :: n_timesteps = 0
+     !> The forward time step as initialised from the case file. A variable
+     !! timestep changes `neko_case%time%dt` during a run, and `reset` starts
+     !! the next run's time-step history from it, so it is restored first.
+     real(kind=dp) :: forward_init_dt = 0.0_dp
+     !> The adjoint time step as initialised from the case file, restored on
+     !! `reset` for the same reason as `forward_init_dt`.
+     real(kind=dp) :: adjoint_init_dt = 0.0_dp
 
      ! ----------------------------------------------------------------------- !
      ! State recovery system
@@ -145,7 +152,12 @@ contains
     integer :: i, n_scalars
     character(len=:), allocatable :: output_directory, precision_s, file_format
     integer :: precision
-    logical :: unsteady, subdivide
+    logical :: unsteady, subdivide, variable_dt, found
+
+    if (is_mpmd()) then
+       call neko_error("Neko-TOP optimisation and sensitivity problems " // &
+            "do not support MPMD runs")
+    end if
 
     ! initialize the primal Neko objects
     call this%neko_case%init(parameters)
@@ -163,6 +175,10 @@ contains
          trim(this%neko_case%f_out%file_%get_base_fname())
     this%adjoint_field_base_fname = &
          trim(this%adjoint_case%f_out%file_%get_base_fname())
+
+    ! Record the initial time steps, which `reset` restores.
+    this%forward_init_dt = this%neko_case%time%dt
+    this%adjoint_init_dt = this%adjoint_case%time%dt
 
     ! Start the profiler
     call profiler_start
@@ -263,20 +279,58 @@ contains
 
     ! State recovery is only needed for unsteady runs.
     if (this%unsteady) then
-       if (.not. ("state_recovery" .in. parameters)) then
-          call neko_error("please provide a means of recovering the forward \\ &
-          & state under state_recovery. Current option is checkpoint.")
+       ! The unsteady adjoint restores the forward states one step at a
+       ! time and assumes every step had the same dt. The flag is read
+       ! directly: a time-step controller would first reject a missing
+       ! `timestep`, which is beside the point here.
+       variable_dt = .false.
+       call parameters%get('case.time.variable_timestep', variable_dt, found)
+       if (found .and. variable_dt) then
+          call neko_error("case.time.variable_timestep is not supported " // &
+               "for unsteady problems")
        end if
 
+       ! The `steady` component drives a steady problem to convergence and
+       ! freezes the fluid there, which an unsteady problem must not do.
+       if (has_steady_component(parameters)) then
+          call neko_error("The steady simulation component is not " // &
+               "supported for unsteady problems")
+       end if
+       ! The unsteady adjoint couples the adjoint scalar to the scalar from
+       ! before each step, see `adjoint_case_set_coupling_scalar`.
+       call this%adjoint_case%set_coupling_scalar(.true.)
+
        call json_get(parameters, 'state_recovery', state_recovery_params)
-       call state_recover_create(this%state_recover, this%neko_case, &
+       call state_recover_factory(this%state_recover, this%neko_case, &
             state_recovery_params)
-    else if ("state_recovery" .in. parameters) then
-       call neko_error("state_recovery is only supported for unsteady simulations.")
     end if
 
 
   end subroutine simulation_initialize
+
+  !> Whether the case holds a `steady` simulation component.
+  !! @param parameters The case parameters.
+  !! @return `.true.` if `case.simulation_components` has a `steady` entry.
+  function has_steady_component(parameters) result(found_steady)
+    type(json_file), intent(inout) :: parameters
+    logical :: found_steady
+    type(json_file) :: component
+    character(len=:), allocatable :: component_type
+    integer :: n_components, i
+
+    found_steady = .false.
+    if (.not. parameters%valid_path('case.simulation_components')) return
+
+    call parameters%info('case.simulation_components', &
+         n_children = n_components)
+    do i = 1, n_components
+       call json_extract_item(parameters, 'case.simulation_components', i, &
+            component)
+       call json_get(component, 'type', component_type)
+       if (component_type .eq. 'steady') found_steady = .true.
+    end do
+    call component%destroy()
+  end function has_steady_component
 
   !> Free the simulation
   subroutine simulation_free(this)
@@ -306,6 +360,8 @@ contains
     this%unsteady = .false.
     this%have_scalar = .false.
     this%n_timesteps = 0
+    this%forward_init_dt = 0.0_dp
+    this%adjoint_init_dt = 0.0_dp
     this%current_design_iteration = 0
     if (allocated(this%forward_field_base_fname)) then
        deallocate(this%forward_field_base_fname)
@@ -324,8 +380,10 @@ contains
     class(simulation_t), intent(inout) :: this
     type(time_step_controller_t) :: dt_controller
     real(kind=dp) :: loop_start
+    type(json_file) :: dt_params
 
-    call dt_controller%init(this%neko_case%params)
+    call json_get(this%neko_case%params, 'case.time', dt_params)
+    call dt_controller%init(dt_params)
 
     call this%neko_case%time%reset()
     call simulation_init(this%neko_case, dt_controller)
@@ -339,10 +397,7 @@ contains
        call simulation_step(this%neko_case, dt_controller, loop_start)
 
        if (this%unsteady) then
-          if (.not. allocated(this%state_recover)) then
-             call neko_error("State recovery not initialized.")
-          end if
-          call this%state_recover%save(this%neko_case)
+          call this%state_recover%save()
        end if
     end do
     call profiler_end_region("Forward simulation")
@@ -355,11 +410,13 @@ contains
   subroutine simulation_run_backward(this)
     class(simulation_t), intent(inout) :: this
     type(time_step_controller_t) :: dt_controller
+    type(json_file) :: dt_params
     real(kind=dp) :: loop_start
-    real(kind=rp) :: cfl
+    real(kind=dp) :: cfl
     integer :: i
 
-    call dt_controller%init(this%neko_case%params)
+    call json_get(this%neko_case%params, 'case.time', dt_params)
+    call dt_controller%init(dt_params)
 
     call simulation_adjoint_init(this%adjoint_case, dt_controller)
 
@@ -368,10 +425,7 @@ contains
     loop_start = MPI_WTIME()
     do i = this%n_timesteps, 1, -1
        if (this%unsteady) then
-          if (.not. allocated(this%state_recover)) then
-             call neko_error("State recovery not initialized.")
-          end if
-          call this%state_recover%restore(this%neko_case, i)
+          call this%state_recover%restore(i)
        end if
 
        call simulation_adjoint_step(this%adjoint_case, dt_controller, cfl, &
@@ -387,14 +441,15 @@ contains
   subroutine simulation_reset(this)
     class(simulation_t), intent(inout) :: this
 
+    ! Start every run from the same time-step history. Otherwise a variable
+    ! timestep carries the previous run's last dt into this run's first steps.
+    this%neko_case%time%dt = this%forward_init_dt
+    this%adjoint_case%time%dt = this%adjoint_init_dt
     call reset(this%neko_case, this%current_design_iteration, &
          this%forward_field_base_fname)
     call reset_adjoint(this%adjoint_case, this%neko_case, &
          this%current_design_iteration, this%adjoint_field_base_fname)
     if (this%unsteady) then
-       if (.not. allocated(this%state_recover)) then
-          call neko_error("State recovery not initialized.")
-       end if
        call this%state_recover%reset()
     end if
 
@@ -427,8 +482,8 @@ contains
     class(simulation_t), intent(inout) :: this
     integer, intent(in) :: idx
 
-    call this%output_forward%sample(real(idx, kind=rp))
-    call this%output_adjoint%sample(real(idx, kind=rp))
+    call this%output_forward%sample(real(idx, kind=dp))
+    call this%output_adjoint%sample(real(idx, kind=dp))
 
   end subroutine simulation_write
 
@@ -437,7 +492,7 @@ contains
     class(simulation_t), intent(inout) :: this
     integer, intent(in) :: idx
 
-    call this%output_forward%sample(real(idx, kind=rp))
+    call this%output_forward%sample(real(idx, kind=dp))
 
   end subroutine simulation_write_forward
 
@@ -446,7 +501,7 @@ contains
     class(simulation_t), intent(inout) :: this
     integer, intent(in) :: idx
 
-    call this%output_adjoint%sample(real(idx, kind=rp))
+    call this%output_adjoint%sample(real(idx, kind=dp))
 
   end subroutine simulation_write_adjoint
 

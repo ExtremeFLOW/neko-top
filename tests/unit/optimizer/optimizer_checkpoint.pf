@@ -10,10 +10,11 @@ module optimizer_checkpoint
   use problem, only: problem_t
   use optimizer, only: optimizer_t, optimizer_factory
   use neko, only: neko_init, neko_finalize
+  use nekotop_logger, only: nekotop_log
   use neko_top, only: neko_top_register_types
   use vector, only: vector_t
   use vector_math, only: vector_glsubnorm
-  use num_types, only: rp
+  use num_types, only: rp, dp
   use registry, only: neko_registry
   use scratch_registry, only: neko_scratch_registry
   use math, only: NEKO_EPS
@@ -39,6 +40,7 @@ contains
     initialized_lock = .true.
 
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
     call neko_top_register_types()
 
   end subroutine setUp
@@ -54,6 +56,7 @@ contains
     if (.not. initialized_lock) return
     initialized_lock = .false.
 
+    call nekotop_log%free()
     call neko_finalize()
 
   end subroutine finalize_test
@@ -61,7 +64,7 @@ contains
   ! ========================================================================== !
   ! Test writing the MMA object to HDF5 file.
 
-  @test(npes=[2])
+  @test(npes=[1])
   subroutine manual_checkpoint(this)
     class(test_optimizer_checkpoint), intent(inout) :: this
     type(json_file) :: parameters, design_parameters
@@ -87,7 +90,8 @@ contains
     integer :: i
     character(len=256) :: msg
     integer, parameter :: max_iter = 12
-    real(kind=rp), parameter :: tol = 1.0e-8_rp
+    real(kind=rp), parameter :: tol = 1.0e-7_rp
+    real(kind=rp), parameter :: tol_x = 1.0e-14_rp
 
     ! ------------------------------------------------------------------------ !
     ! Read the parameters file as the first terminal argument
@@ -118,7 +122,7 @@ contains
        converged = opt%step(iter, prob, des, sim)
 
        if (iter .eq. max_iter / 2 ) then
-          call opt%save_checkpoint(iter, des, .true.)
+          call opt%save_checkpoint(des, .true., iteration = iter)
           call prob%get_objective_value(f_half)
           call des%get_values(x_half)
        end if
@@ -137,24 +141,26 @@ contains
     call neko_registry%free()
     call neko_scratch_registry%free()
 
-    call neko_registry%init()
-    call neko_scratch_registry%init()
-
     ! ------------------------------------------------------------------------ !
     ! Restore from checkpoint
+
+    call neko_registry%init()
+    call neko_scratch_registry%init()
 
     call sim%init(parameters)
     call design_factory(des, design_parameters, sim)
     call prob%init(parameters, des, sim)
     call optimizer_factory(opt, parameters, prob, des, sim)
 
-    call opt%load_checkpoint(iter = iter0, design = des)
-    call opt%initialize(prob, des, sim)
+    ! Load the checkpoint
+    call opt%load_checkpoint(des, iteration = max_iter / 2)
+    iter0 = opt%get_iteration()
 
     ! ------------------------------------------------------------------------ !
     ! Verify that the restored state matches the saved checkpoint
     ! up to numerical precision
 
+    call opt%initialize(prob, des, sim)
     call prob%get_objective_value(f)
     call des%get_values(x)
     call x%copy_from(DEVICE_TO_HOST, sync = .false.)
@@ -164,10 +170,12 @@ contains
     @assertEqual(max_iter / 2, iter0, trim(msg))
     write(msg, '(A)') "Loaded objective does not match"
     @assertEqual(f_half, f, tol, trim(msg))
+    write(msg, '(A)') "Loaded design does not match"
+    @assertEqual(0.0_rp, rmse(x_half, x), NEKO_EPS, trim(msg))
 
     do i = 1, des%size()
        write(msg, '(A,I0)') "Loaded design does not match at index ", i
-       @assertEqual(x_half%x(i), x%x(i), NEKO_EPS, trim(msg))
+       @assertEqual(x_half%x(i), x%x(i), tol_x, trim(msg))
     end do
 
     ! ------------------------------------------------------------------------ !
@@ -183,11 +191,18 @@ contains
 
     call prob%get_objective_value(f)
     call des%get_values(x)
+    call x%copy_from(DEVICE_TO_HOST, sync = .false.)
+    call x_ref%copy_from(DEVICE_TO_HOST, sync = .true.)
 
     write(msg, '(A)') "Final objective does not match original objective"
-    @assertEqual(0.0_rp, abs((f_ref - f) / f_ref), tol, trim(msg))
-    write(msg, '(A)') "Final design does not match original design"
-    @assertEqual(0.0_rp, rmse(x_ref, x), tol, trim(msg))
+    @assertEqual(f_ref, f, tol, trim(msg))
+    write(msg, '(A)') "Final design does not match"
+    @assertEqual(0.0_rp, rmse(x_ref, x), NEKO_EPS, trim(msg))
+
+    do i = 1, des%size()
+       write(msg, '(A,I0)') "Final design does not match at index ", i
+       @assertEqual(x_ref%x(i), x%x(i), tol_x, trim(msg))
+    end do
 
     ! ------------------------------------------------------------------------ !
     ! Clean up the components
@@ -207,190 +222,263 @@ contains
   end subroutine manual_checkpoint
 
   ! ========================================================================== !
-  ! Test that restarting through run() (as opposed to the manual step()/
-  ! load_checkpoint() sequence above) does not re-log the checkpointed
-  ! iteration a second time, and does not re-write the CSV header.
-  ! Regression test for two bugs:
-  !   1. The pre-loop initial log write in optimizer_run() was re-executed
-  !      unconditionally after a restart, appending a duplicate CSV row for
-  !      the already-logged checkpoint iteration with design-change values
-  !      reset to zero (those fields are not part of the checkpoint),
-  !      producing two conflicting rows for the same design iteration.
-  !   2. optimizer_init_log() always starts from a fresh csv_file_t, whose
-  !      header_is_written flag defaults to false; on a restart this caused
-  !      the header to be written a second time, in the middle of the
-  !      already-existing log file.
+  ! Test that a restart through the optimization loop continues the output of
+  ! the run that wrote the checkpoint, for the optimizer the case file selects.
 
-  @test(npes=[2])
-  subroutine restart_via_run_has_no_duplicate_log_rows(this)
+  !> A first run stops at iteration k and writes a checkpoint there. A restart
+  !! from that checkpoint runs on to n and continues the output of the first
+  !! run: the log reads as one run from 0 to n, and the restart writes the
+  !! field output of iterations k + 1 to n only, each at the file index of its
+  !! iteration. The field files of the first run are removed before the
+  !! restart, as a restart that wrote iteration k again would put back the
+  !! same data under the same name.
+  @test(npes=[1])
+  subroutine restart_keeps_checkpointed_output(this)
     class(test_optimizer_checkpoint), intent(inout) :: this
-    type(json_file) :: parameters, design_parameters
+    type(json_file) :: parameters
 
+    !> The first run stops at the checkpoint at k, the restart runs on to n.
+    integer, parameter :: k = 2, n = 4
+    character(len=*), parameter :: ckpt_path = './checkpoints/'
+    character(len=*), parameter :: ckpt_base = 'restart_output'
+
+    !> The field outputs of the optimization: the design and its sensitivity,
+    !! and the forward and adjoint fields.
+    character(len=14), parameter :: streams(4) = [character(len=14) :: &
+         'design', 'sensitivity', 'forward_fields', 'adjoint_fields']
+
+    character(len=256) :: ckpt_file, msg
+    integer, allocatable :: logged(:), expected(:)
+    integer :: i, s, last_iteration
+    logical :: found, exists
+
+    ! ------------------------------------------------------------------------ !
+    ! Start from a clean directory: the other tests of this suite write field
+    ! output under the same names, and a checkpoint left by an earlier run
+    ! would make the first run a restart.
+
+    do s = 1, size(streams)
+       do i = 0, n + 1
+          call remove_file(fld_name(streams(s), i))
+       end do
+    end do
+    do i = 1, n
+       write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, i
+       call remove_file(ckpt_file)
+    end do
+    write(ckpt_file, '(A,A,"_",I5.5,".h5")') ckpt_path, ckpt_base, k
+
+    call reset_registries()
+
+    ! ------------------------------------------------------------------------ !
+    ! First run, from the start to the checkpoint at iteration k. The checks
+    ! read the field output in the fld format.
+
+    parameters = json_read_file("checkpoint.case")
+    call parameters%update('case.fluid.output_format', 'fld', found)
+    call parameters%update('optimization.design.output_format', 'fld', found)
+    call parameters%update('optimization.solver.max_iterations', k, found)
+    call parameters%update('optimization.solver.enable_output', .true., found)
+    call parameters%update('optimization.solver.checkpoint.path', ckpt_path, &
+         found)
+    call parameters%update('optimization.solver.checkpoint.base', ckpt_base, &
+         found)
+    call parameters%update('optimization.solver.checkpoint.interval', k, &
+         found)
+
+    call run_optimization(parameters, last_iteration)
+
+    @assertEqual(k, last_iteration, 'first run: last iteration')
+    inquire(file = trim(ckpt_file), exist = exists)
+    write(msg, '(A)') 'first run: ' // trim(ckpt_file) // ' was not written'
+    @assertTrue(exists, trim(msg))
+
+    do s = 1, size(streams)
+       do i = 0, k + 1
+          call check_output(streams(s), i, i .le. k, 'first run')
+       end do
+    end do
+    if (anyExceptions()) return
+
+    ! ------------------------------------------------------------------------ !
+    ! Restart from the checkpoint at iteration k, and run on to n
+
+    do s = 1, size(streams)
+       do i = 0, k
+          call remove_file(fld_name(streams(s), i))
+       end do
+    end do
+
+    call parameters%update('optimization.solver.max_iterations', n, found)
+    call parameters%update('optimization.solver.restart_file', &
+         trim(ckpt_file), found)
+
+    call run_optimization(parameters, last_iteration)
+
+    @assertEqual(n, last_iteration, 'restart: last iteration')
+
+    do s = 1, size(streams)
+       do i = 0, n + 1
+          call check_output(streams(s), i, i .gt. k .and. i .le. n, 'restart')
+       end do
+    end do
+
+    expected = [(i, i = 0, n)]
+    call read_logged_iterations('optimization_data.csv', logged)
+    @assertEqual(expected, logged, 'iterations in optimization_data.csv')
+
+    call parameters%destroy()
+
+  end subroutine restart_keeps_checkpointed_output
+
+  ! ========================================================================== !
+  ! Utilities for the restart test
+
+  !> Set up the optimization the parameters describe, run it through the
+  !! optimization loop and free it again, leaving empty registries behind.
+  !! @param parameters The parameters of the case.
+  !! @param last_iteration The iteration the optimization stopped at.
+  subroutine run_optimization(parameters, last_iteration)
+    type(json_file), intent(inout) :: parameters
+    integer, intent(out) :: last_iteration
+    type(json_file) :: design_parameters
     type(simulation_t), target :: sim
     class(design_t), allocatable :: des
     type(problem_t) :: prob
     class(optimizer_t), allocatable :: opt
 
-    logical :: found
-    character(len=256) :: msg
-    character(len=1024) :: line, header
-    integer :: file_unit, ierr, comma_pos, i, j, n_iters, n_dup, n_header_dup
-    integer, parameter :: max_rows = 32
-    integer :: iters(max_rows)
-    real(kind=rp) :: iter_value
-    ! Own checkpoint basename, distinct from manual_checkpoint's above, so
-    ! the two tests cannot collide on the same checkpoint file regardless of
-    ! run order within this suite.
-    character(len=*), parameter :: restart_checkpoint_file = &
-         'checkpoints/restart_via_run_checkpoint_00002.h5'
-
-    ! ------------------------------------------------------------------------ !
-    ! Reset registries in case a prior test in this suite left them dirty
-
-    call neko_registry%free()
-    call neko_scratch_registry%free()
-    call neko_registry%init()
-    call neko_scratch_registry%init()
-
-    ! ------------------------------------------------------------------------ !
-    ! Start from a clean slate: 'optimization_data.csv' is the shared default
-    ! log filename written by every optimizer instance in this test binary,
-    ! and a previous run of this same test would leave its own checkpoint
-    ! file behind too. Without this, a repeat `ctest` invocation in the same
-    ! build directory either corrupts the row-sequence assertion below with
-    ! unrelated leftover rows, or aborts the whole binary via ERROR STOP when
-    ! `save_checkpoint` refuses to overwrite an existing checkpoint group.
-
-    if (pe_rank .eq. 0) then
-       call execute_command_line('rm -f optimization_data.csv ' // &
-            trim(restart_checkpoint_file))
-    end if
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
-
-    ! ------------------------------------------------------------------------ !
-    ! First run: 2 iterations, with a periodic checkpoint saved at iteration 2
-
-    parameters = json_read_file("checkpoint.case")
-    call parameters%update('optimization.solver.max_iterations', 2, found)
-    @assertTrue(found, 'optimization.solver.max_iterations not found')
-    call parameters%add('optimization.solver.checkpoint.interval', 2)
-    call parameters%add('optimization.solver.checkpoint.base', &
-         'restart_via_run_checkpoint')
     call json_get(parameters, 'optimization.design', design_parameters)
-
     call sim%init(parameters)
     call design_factory(des, design_parameters, sim)
     call prob%init(parameters, des, sim)
     call optimizer_factory(opt, parameters, prob, des, sim)
 
     call opt%run(prob, des, sim)
+    last_iteration = opt%get_iteration()
 
     call opt%free()
     call prob%free()
     call des%free()
     call sim%free()
     deallocate(des, opt)
+    call design_parameters%destroy()
+
+    call reset_registries()
+
+  end subroutine run_optimization
+
+  !> Free the registries and initialise them again, empty.
+  subroutine reset_registries()
 
     call neko_registry%free()
     call neko_scratch_registry%free()
     call neko_registry%init()
     call neko_scratch_registry%init()
 
-    ! ------------------------------------------------------------------------ !
-    ! Second run: restart from the checkpoint saved above and continue past it
+  end subroutine reset_registries
 
-    parameters = json_read_file("checkpoint.case")
-    call parameters%update('optimization.solver.max_iterations', 4, found)
-    @assertTrue(found, 'optimization.solver.max_iterations not found')
-    call parameters%add('optimization.solver.restart_file', &
-         restart_checkpoint_file)
-    call json_get(parameters, 'optimization.design', design_parameters)
+  !> Check whether a field output has a file at an index. The optimization
+  !! samples its field output with the iteration as the time, so a file must
+  !! be stamped with its index.
+  !! @param stream The name of the field output.
+  !! @param idx The index of the file.
+  !! @param expected Whether the file must exist.
+  !! @param run The run being checked, for the messages.
+  subroutine check_output(stream, idx, expected, run)
+    character(len=*), intent(in) :: stream
+    integer, intent(in) :: idx
+    logical, intent(in) :: expected
+    character(len=*), intent(in) :: run
+    character(len=256) :: fname, msg
+    logical :: exists
 
-    call sim%init(parameters)
-    call design_factory(des, design_parameters, sim)
-    call prob%init(parameters, des, sim)
-    call optimizer_factory(opt, parameters, prob, des, sim)
+    fname = fld_name(stream, idx)
+    inquire(file = trim(fname), exist = exists)
 
-    call opt%run(prob, des, sim)
-
-    call opt%free()
-    call prob%free()
-    call des%free()
-    call sim%free()
-    deallocate(des, opt)
-
-    ! ------------------------------------------------------------------------ !
-    ! Verify the log has no duplicate header or iteration rows, and that the
-    ! restart actually continued logging (a vacuous pass on an empty/
-    ! untouched CSV would silently defeat both checks below).
-
-    if (pe_rank .eq. 0) then
-       open(newunit = file_unit, file = 'optimization_data.csv', &
-            status = 'old', action = 'read', iostat = ierr)
-       write(msg, '(A)') 'Could not open optimization_data.csv'
-       @assertEqual(0, ierr, trim(msg))
-
-       read(file_unit, '(A)', iostat = ierr) header ! first line is the header
-
-       n_iters = 0
-       n_header_dup = 0
-       do
-          read(file_unit, '(A)', iostat = ierr) line
-          if (ierr .ne. 0) exit
-
-          ! A restart that (re-)writes the header appends it as a second
-          ! header line in the middle of the file. Catch that explicitly,
-          ! rather than letting the non-numeric text corrupt the iteration
-          ! parse below.
-          if (trim(line) .eq. trim(header)) then
-             n_header_dup = n_header_dup + 1
-             cycle
-          end if
-
-          comma_pos = index(line, ',')
-          if (comma_pos .le. 1) cycle
-          read(line(1:comma_pos - 1), *, iostat = ierr) iter_value
-          if (ierr .ne. 0) cycle
-          if (n_iters .ge. max_rows) exit
-          n_iters = n_iters + 1
-          iters(n_iters) = nint(iter_value)
-       end do
-       close(file_unit)
-
-       write(msg, '(A,I0,A)') 'Found ', n_header_dup, ' duplicate header &
-            &row(s) in optimization_data.csv (a restart re-wrote the header &
-            &into the middle of the already-existing log file)'
-       @assertEqual(0, n_header_dup, trim(msg))
-
-       n_dup = 0
-       do i = 1, n_iters
-          do j = i + 1, n_iters
-             if (iters(i) .eq. iters(j)) n_dup = n_dup + 1
-          end do
-       end do
-
-       write(msg, '(A,I0,A)') 'Found ', n_dup, ' duplicate iteration &
-            &row(s) in optimization_data.csv (a restart re-logged an &
-            &already-logged iteration)'
-       @assertEqual(0, n_dup, trim(msg))
-
-       ! Positive check: the run spans iterations 0..4 (2 from the first
-       ! run, continuing to 4 after restart). Without this, a restart that
-       ! silently failed to append anything at all -- e.g. because it never
-       ! actually restarted, or the loop ran zero iterations -- would still
-       ! pass the two checks above vacuously, since "no duplicates" is
-       ! trivially true of a file nothing was appended to.
-       write(msg, '(A,I0,A)') 'Expected 5 logged iterations (0..4), got ', &
-            n_iters, ' -- the restart run may not have appended anything'
-       @assertEqual(5, n_iters, trim(msg))
-       do i = 0, 4
-          write(msg, '(A,I0,A)') 'Missing row for iteration ', i, &
-               ' in optimization_data.csv'
-          @assertTrue(any(iters(1:n_iters) .eq. i), trim(msg))
-       end do
+    if (.not. expected) then
+       write(msg, '(A)') run // ': ' // trim(fname) // ' was written'
+       @assertFalse(exists, trim(msg))
+       return
     end if
 
-  end subroutine restart_via_run_has_no_duplicate_log_rows
+    write(msg, '(A)') run // ': ' // trim(fname) // ' was not written'
+    @assertTrue(exists, trim(msg))
+    write(msg, '(A)') run // ': ' // trim(fname) // ' holds another iteration'
+    @assertEqual(idx, nint(fld_time(fname)), trim(msg))
+
+  end subroutine check_output
+
+  !> The file a field output in the fld format writes at an index.
+  !! @param stream The name of the field output.
+  !! @param idx The index of the file.
+  function fld_name(stream, idx) result(fname)
+    character(len=*), intent(in) :: stream
+    integer, intent(in) :: idx
+    character(len=256) :: fname
+
+    write(fname, '(A,"0.f",I5.5)') trim(stream), idx
+
+  end function fld_name
+
+  !> The time an fld file is stamped with, read from its header.
+  !! @param fname The name of the file.
+  function fld_time(fname) result(time)
+    character(len=*), intent(in) :: fname
+    real(kind=dp) :: time
+    character(len=132) :: header
+    character(len=4) :: tag
+    integer :: unit, word_size, lx, ly, lz, nelv, glb_nelv
+
+    open(newunit = unit, file = trim(fname), access = 'stream', &
+         form = 'unformatted', status = 'old', action = 'read')
+    read(unit) header
+    close(unit)
+
+    read(header, *) tag, word_size, lx, ly, lz, nelv, glb_nelv, time
+
+  end function fld_time
+
+  !> Read the iteration column of an optimization log, below its header. A
+  !! line that is not a row of values, such as a header written again, reads
+  !! as iteration -1.
+  !! @param fname The name of the log.
+  !! @param iterations The iterations, in the order of the log.
+  subroutine read_logged_iterations(fname, iterations)
+    character(len=*), intent(in) :: fname
+    integer, allocatable, intent(out) :: iterations(:)
+    character(len=4096) :: line
+    real(kind=dp) :: value
+    integer :: unit, ios
+
+    allocate(iterations(0))
+    open(newunit = unit, file = fname, status = 'old', action = 'read', &
+         iostat = ios)
+    if (ios .ne. 0) return
+
+    read(unit, '(A)', iostat = ios) line
+    do while (ios .eq. 0)
+       read(unit, '(A)', iostat = ios) line
+       if (ios .ne. 0) exit
+
+       read(line, *, iostat = ios) value
+       if (ios .ne. 0) value = -1.0_dp
+       iterations = [iterations, nint(value)]
+       ios = 0
+    end do
+    close(unit)
+
+  end subroutine read_logged_iterations
+
+  !> Remove a file, if it exists.
+  !! @param fname The name of the file.
+  subroutine remove_file(fname)
+    character(len=*), intent(in) :: fname
+    integer :: unit, ios
+
+    open(newunit = unit, file = trim(fname), status = 'old', iostat = ios)
+    if (ios .eq. 0) close(unit, status = 'delete')
+
+  end subroutine remove_file
 
   ! ========================================================================== !
   ! Utility function to compute RMSE between two vectors

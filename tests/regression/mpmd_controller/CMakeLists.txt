@@ -27,8 +27,35 @@ set(CMAKE_Fortran_MODULE_DIRECTORY ${NEKO_TOP_MOD_DIR} CACHE PATH
 
 find_program(MPMD_PYTHON_EXECUTABLE NAMES python3 python)
 
+# The regression launches Neko and a Python peer in one MPMD job. It needs
+# mpi4py, the ADIOS2 Python bindings and pySEMTools in the active Python, and
+# a Neko-TOP configured with ADIOS2_DIR (Neko's ADIOS2 build splits
+# MPI_COMM_WORLD, which the peer matches). It is opt-in: run it with
+#   NEKO_TOP_RUN_MPMD_REGRESSION=1 ctest -L mpmd_optin
+# Otherwise it exits 77 and CTest reports it as skipped, with the reason.
+# Opted in on a build without ADIOS2, it fails.
+#
+# Open MPI 5 can fail on multi-app (MPMD) mpirun launches in some
+# environments; PMIX_MCA_pmdl=^ompi works around that. It is passed to the
+# test only if it was set when CMake ran; ctest also inherits it from the
+# calling shell.
+set(mpmd_controller_env
+    PATH=${neko_PATH}
+    LD_LIBRARY_PATH=${neko_LD_LIBRARY_PATH}
+    PYTHON_BIN=${MPMD_PYTHON_EXECUTABLE}
+    NEKO_LAUNCHER=mpirun
+    NEKO_STARTUP_DELAY=0
+    NEKO_TOP_HAVE_ADIOS2=${HAVE_ADIOS2}
+    NEKO_DIR=${NEKO_DIR}
+)
+if (HAVE_ADIOS2)
+    list(APPEND mpmd_controller_env "ADIOS2_DIR=${ADIOS2_DIR}")
+endif()
+if (DEFINED ENV{PMIX_MCA_pmdl})
+    list(APPEND mpmd_controller_env "PMIX_MCA_pmdl=$ENV{PMIX_MCA_pmdl}")
+endif()
+
 if(MPMD_PYTHON_EXECUTABLE)
-    # This local-only regression requires mpi4py and is not run by CI.
     add_test(NAME mpmd_controller_build
         COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
             --target reg_mpmd_controller_bin
@@ -40,11 +67,7 @@ if(MPMD_PYTHON_EXECUTABLE)
 
     add_test(NAME mpmd_controller_regression
         COMMAND ${CMAKE_COMMAND} -E env
-            PATH=${neko_PATH}
-            LD_LIBRARY_PATH=${neko_LD_LIBRARY_PATH}
-            PYTHON_BIN=${MPMD_PYTHON_EXECUTABLE}
-            NEKO_LAUNCHER=mpirun
-            NEKO_STARTUP_DELAY=0
+            ${mpmd_controller_env}
             bash ${CMAKE_CURRENT_SOURCE_DIR}/run.sh
             ${CMAKE_CURRENT_SOURCE_DIR}/unused.case
             ${CMAKE_CURRENT_SOURCE_DIR}/controller_peer.py
@@ -53,8 +76,9 @@ if(MPMD_PYTHON_EXECUTABLE)
     )
     set_tests_properties(mpmd_controller_regression PROPERTIES
         DEPENDS "mpmd_controller_build"
-        LABELS "regression;mpmd"
+        LABELS "regression;mpmd;mpmd_optin"
         RESOURCE_LOCK "mpmd_controller_workspace"
+        SKIP_RETURN_CODE 77
         TIMEOUT 120
     )
 endif()

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import os
 import re
 from pathlib import Path
 
@@ -97,7 +98,8 @@ def main():
 
     script_dir = Path(__file__).resolve().parent
     case_path = find_case_file([script_dir, Path.cwd()])
-    log_path = case_path.with_suffix(".log")
+    # The Neko log of the run script, see run() in scripts/functions.sh
+    log_path = case_path.parent / os.environ.get("NEKO_LOG_FILE", "neko.log")
     if not log_path.exists():
         raise SystemExit(f"Log file not found: {log_path}")
 

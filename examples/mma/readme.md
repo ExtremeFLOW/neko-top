@@ -79,6 +79,9 @@ If the mesh $x$-coordinates exceed the design variable bounds `"xmin": 0.0` and 
 
 - `driver.f90`: Main program that sets up and runs the optimization problem.
 - `example_problem.f90`: Contains custom definition for the objective function and sensitivity.
+  The driver registers the objective as `mma_obj`, and `mma.case` lists it
+  under `optimization.objectives`, see
+  [Custom objectives and constraints](@ref objectives_custom).
 - `box.nmsh`: Mesh file defining the spectral element grid.
 
 ---

@@ -1,0 +1,1288 @@
+! HDF5 checkpoint/restart test for the steepest-descent optimizer.
+!
+! Run A executes 12 iterations with a checkpoint saved every 6, on a
+! separable analytic problem (as in steepest_descent_convergence.pf) chosen
+! so that the per-variable move limit `delta` has already shrunk below its
+! initial value by iteration 6 (one variable starts far enough from its
+! target that it overshoots and oscillates). A continuation parameter the
+! objective actually uses (an additive shift of the target) changes between
+! iterations 1 and 6, so a restart that fails to restore the continuation
+! state before re-evaluating the problem (the bug fixed by
+! "Restore continuation parameters before re-evaluating on restart")
+! produces an observably different trajectory from there on.
+!
+! Run B is a factory-fresh optimizer restarted from the iteration-6
+! checkpoint and run on to iteration 12. Its final design must be bitwise
+! identical to Run A's, which is also the end-to-end check for the private
+! xold1/xold2/delta state: dropping the load of any one of them replaces it
+! with the factory-time fill (the initial design, not iteration 5/4/6), so
+! the move-limit update at the first post-restart step (iteration 7 >= 3)
+! diverges and the final designs no longer match.
+!
+! The next four tests cover the checkpoint written on running out of time,
+! which is named like an interval checkpoint, and the automatic restart from
+! the latest checkpoint, as in a job that a scheduler requeues. The last
+! four cover the partial file a checkpoint is written to before it is renamed
+! to its final name.
+module steepest_descent_checkpoint
+  use mpi
+  use pfunit
+  use hdf5
+  use hdf5_session, only: hdf5_session_init, hdf5_session_finalize
+  use num_types, only: rp, dp, sp
+  use json_module, only: json_file
+  use vector, only: vector_t
+  use vector_math, only: vector_glsc3, vector_sub2, vector_cadd, &
+       vector_col3, vector_cmult
+  use design, only: design_t
+  use objective, only: objective_t
+  use problem, only: problem_t
+  use optimizer, only: optimizer_t, optimizer_factory, &
+       checkpoint_partial_filename
+  use continuation_scheduler, only: nekotop_continuation
+  use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
+  use comm, only: pe_rank, pe_size, NEKO_COMM, MPI_REAL_PRECISION
+  use device, only: DEVICE_TO_HOST, HOST_TO_DEVICE
+  use registry, only: neko_registry
+  use scratch_registry, only: neko_scratch_registry
+  use utils, only: neko_error
+
+  implicit none
+
+  logical :: initialized_lock = .false.
+
+  !> Checkpoint directory/base used by both runs, unique to this test.
+  character(len=*), parameter :: CKPT_PATH = './sd_checkpoints/'
+  character(len=*), parameter :: CKPT_BASE = 'sd_ckpt'
+  character(len=*), parameter :: CKPT_ITER6 = CKPT_PATH // CKPT_BASE // &
+       '_00006.h5'
+  integer, parameter :: N_GLOBAL = 3
+  !> The pause of a stub design write in seconds, longer than the run time
+  !! of 4 s given where it is used.
+  real(kind=dp), parameter :: PAUSE_SECONDS = 6.0_dp
+
+  !> The final checkpoint name a recording design watches, the file name its
+  !! last checkpoint save was handed, and whether the final file existed
+  !! during that save.
+  character(len=256) :: watched_final = ''
+  character(len=256) :: recorded_name = ''
+  logical :: final_existed_during_save = .false.
+
+  ! ========================================================================== !
+  ! Inline helpers (kept per-file: one helper module compiled into several
+  ! test targets races in parallel builds).
+
+  !> Stub design that just stores its values; `update_design` has no mask
+  !! here (the checkpoint test does not need one). It also records the
+  !! output-counter and write calls it receives, in call order.
+  type, extends(design_t) :: stub_design_t
+     type(vector_t) :: values
+     !> Number of set_output_counter calls and the last index passed
+     integer :: n_counter_calls = 0
+     integer :: counter_idx = -1
+     !> Indices of the write calls, in order
+     integer :: n_writes = 0
+     integer :: written(64) = -1
+     !> Index of the write call that pauses for PAUSE_SECONDS, or -1
+     integer :: sleep_at = -1
+   contains
+     procedure, pass(this) :: init => stub_design_init
+     procedure, pass(this) :: free => stub_design_free
+     procedure, pass(this) :: get_values => stub_design_get_values
+     procedure, pass(this) :: update_design => stub_design_update_design
+     procedure, pass(this) :: map_forward => stub_design_map_forward
+     procedure, pass(this) :: map_backward => stub_design_map_backward
+     procedure, pass(this) :: write => stub_design_write
+     procedure, pass(this) :: set_output_counter => &
+          stub_design_set_output_counter
+  end type stub_design_t
+
+  !> Stub design that records its checkpoint saves; the design is the last
+  !! writer into a checkpoint file.
+  type, extends(stub_design_t) :: recording_design_t
+   contains
+     procedure, pass(this) :: save_checkpoint => &
+          recording_design_save_checkpoint
+  end type recording_design_t
+
+  !> f = sum w (x - d - shift)^2, globally reduced, with its exact gradient.
+  !! `shift` is a continuation-controlled additive target shift: when
+  !! associated, every evaluation adds its *current* value, so the
+  !! objective genuinely depends on the continuation state at the time it
+  !! is evaluated -- not just at construction.
+  type, extends(objective_t) :: quad_obj_t
+     type(vector_t) :: w, d
+     real(kind=rp), pointer :: shift => null()
+   contains
+     procedure, pass(this) :: free => quad_obj_free
+     procedure, pass(this) :: update_value => quad_obj_update_value
+     procedure, pass(this) :: update_sensitivity => quad_obj_update_sensitivity
+  end type quad_obj_t
+
+  @TestCase
+  type, extends(MPITestCase) :: test_sd_checkpoint
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_sd_checkpoint
+
+contains
+
+  !> Delete any checkpoint files left behind by a previous run of this test
+  !! on rank 0, then barrier, so a repeat `ctest -R` does not see stale
+  !! state (pattern: tests/unit/mma/io_hdf5.pf:132-139).
+  subroutine setUp(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: ierr
+
+    if (.not. initialized_lock) then
+       initialized_lock = .true.
+       call neko_init()
+       call nekotop_log%init(env_prefix = "NEKO_TOP")
+    end if
+
+    if (pe_rank .eq. 0) then
+       call execute_command_line('rm -rf ' // CKPT_PATH)
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+  end subroutine setUp
+
+  subroutine tearDown(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! stub_design_t
+
+  subroutine stub_design_init(this, x0)
+    class(stub_design_t), intent(inout) :: this
+    real(kind=rp), intent(in) :: x0(:)
+
+    call this%init_base('sd_checkpoint_stub', size(x0))
+    this%values = x0
+    this%n_counter_calls = 0
+    this%counter_idx = -1
+    this%n_writes = 0
+    this%written = -1
+    this%sleep_at = -1
+  end subroutine stub_design_init
+
+  subroutine stub_design_free(this)
+    class(stub_design_t), intent(inout) :: this
+
+    call this%values%free()
+    call this%free_base()
+  end subroutine stub_design_free
+
+  !> Publishes `this%values` into the caller's vector: a host-side copy,
+  !! so the caller's device side must be refreshed afterward.
+  subroutine stub_design_get_values(this, values)
+    class(stub_design_t), intent(in) :: this
+    type(vector_t), intent(inout) :: values
+
+    if (this%size() .gt. 0) values%x(1:this%size()) = this%values%x(:)
+    call values%copy_from(HOST_TO_DEVICE, .true.)
+  end subroutine stub_design_get_values
+
+  !> `values` arrives with device-side data current from the optimizer's
+  !! own device-dispatching update kernel, so it must be synced to host
+  !! before this reads it, and back to device afterward since the
+  !! optimizer immediately uses it again in a device-dispatching op.
+  subroutine stub_design_update_design(this, values)
+    class(stub_design_t), intent(inout) :: this
+    type(vector_t), intent(inout) :: values
+
+    if (this%size() .eq. 0) return
+    call values%copy_from(DEVICE_TO_HOST, .true.)
+    this%values%x(:) = values%x(1:this%size())
+    call this%values%copy_from(HOST_TO_DEVICE, .true.)
+  end subroutine stub_design_update_design
+
+  subroutine stub_design_map_forward(this)
+    class(stub_design_t), intent(inout) :: this
+  end subroutine stub_design_map_forward
+
+  subroutine stub_design_map_backward(this, sensitivity)
+    class(stub_design_t), intent(inout) :: this
+    type(vector_t), intent(in) :: sensitivity
+  end subroutine stub_design_map_backward
+
+  subroutine stub_design_write(this, idx)
+    class(stub_design_t), intent(inout) :: this
+    integer, intent(in) :: idx
+
+    ! Keep counting past the end, so the length assertion still fails
+    this%n_writes = this%n_writes + 1
+    if (this%n_writes .le. size(this%written)) &
+         this%written(this%n_writes) = idx
+    if (idx .eq. this%sleep_at) call pause_for(PAUSE_SECONDS)
+  end subroutine stub_design_write
+
+  !> Wait without forking a process.
+  !! @param seconds The time to wait.
+  subroutine pause_for(seconds)
+    real(kind=dp), intent(in) :: seconds
+    real(kind=dp) :: start
+
+    start = MPI_Wtime()
+    do while (MPI_Wtime() - start .lt. seconds)
+    end do
+  end subroutine pause_for
+
+  !> Record the file name of the save and whether the watched final file
+  !! exists at that moment, then save as the stub design does.
+  subroutine recording_design_save_checkpoint(this, filename, overwrite)
+    class(recording_design_t), intent(in) :: this
+    character(len=*), intent(in) :: filename
+    logical, intent(in), optional :: overwrite
+
+    recorded_name = filename
+    inquire(file = trim(watched_final), exist = final_existed_during_save)
+    call this%stub_design_t%save_checkpoint(filename, overwrite)
+  end subroutine recording_design_save_checkpoint
+
+  subroutine stub_design_set_output_counter(this, idx)
+    class(stub_design_t), intent(inout) :: this
+    integer, intent(in) :: idx
+
+    this%n_counter_calls = this%n_counter_calls + 1
+    this%counter_idx = idx
+  end subroutine stub_design_set_output_counter
+
+  ! ========================================================================== !
+  ! quad_obj_t
+
+  subroutine quad_obj_free(this)
+    class(quad_obj_t), intent(inout) :: this
+
+    call this%w%free()
+    call this%d%free()
+    nullify(this%shift)
+    call this%free_base()
+  end subroutine quad_obj_free
+
+  !> All device-dispatching vector_math ops (vector_glsc3 included), so
+  !! this is correct on both CPU and device builds without any manual
+  !! host/device copy: `r` is local scratch, freed within this same call so
+  !! there is no cross-test leak hazard the way there is for a `@test`
+  !! body's locals.
+  subroutine quad_obj_update_value(this, design)
+    class(quad_obj_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+    type(vector_t) :: r
+    real(kind=rp) :: s
+
+    s = 0.0_rp
+    if (associated(this%shift)) s = this%shift
+
+    call r%init(design%size())
+    call design%get_values(r)
+    call vector_sub2(r, this%d)
+    call vector_cadd(r, -s)
+    this%value = vector_glsc3(this%w, r, r)
+    call r%free()
+  end subroutine quad_obj_update_value
+
+  subroutine quad_obj_update_sensitivity(this, design)
+    class(quad_obj_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+    type(vector_t) :: r
+    real(kind=rp) :: s
+
+    s = 0.0_rp
+    if (associated(this%shift)) s = this%shift
+
+    call r%init(design%size())
+    call design%get_values(r)
+    call vector_sub2(r, this%d)
+    call vector_cadd(r, -s)
+    call vector_col3(this%sensitivity, this%w, r)
+    call vector_cmult(this%sensitivity, 2.0_rp)
+    call r%free()
+  end subroutine quad_obj_update_sensitivity
+
+  ! ========================================================================== !
+  ! HDF5 sanity check: read back `delta` from the iteration-6 checkpoint
+  ! collectively. This is the guard against a vacuous pass:
+  ! if `delta` never moved away from its initial value, none of the
+  ! "skip loading delta/xold1/xold2" mutations would be observable.
+
+  !> @param[out] ok .false. if the file, group or dataset could not be
+  !! opened, or the read failed -- in which case `delta_min` is left at a
+  !! visibly-invalid sentinel rather than whatever `buf` happens to hold
+  !! (under `-finit-real=snan`, reading an untouched `buf` is itself an
+  !! FPE trap, not just a wrong answer).
+  subroutine read_checkpoint_delta_min(filename, n, delta_min, ok)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: n
+    real(kind=rp), intent(out) :: delta_min
+    logical, intent(out) :: ok
+    integer(hid_t) :: fapl_id, xf_id, file_id, grp_id, dset_id, h5t_real
+    integer(hsize_t) :: ddim(1)
+    real(kind=rp) :: buf(n)
+    integer :: ierr, read_ierr
+    logical :: file_exists
+
+    ok = .false.
+    delta_min = huge(1.0_rp)
+    buf = huge(1.0_rp)
+
+    inquire(file = trim(filename), exist = file_exists)
+    if (.not. file_exists) return
+
+    ddim(1) = int(n, hsize_t)
+
+    ! neko_init owns the HDF5 session for this test, so native-type constants
+    ! are already valid without opening or closing the library locally.
+    select case (rp)
+    case (dp)
+       h5t_real = H5T_NATIVE_DOUBLE
+    case (sp)
+       h5t_real = H5T_NATIVE_REAL
+    case default
+       call neko_error('steepest_descent_checkpoint: unsupported real kind')
+    end select
+
+    call h5pcreate_f(H5P_FILE_ACCESS_F, fapl_id, ierr)
+    call h5pset_fapl_mpio_f(fapl_id, NEKO_COMM%mpi_val, MPI_INFO_NULL, ierr)
+    call h5fopen_f(trim(filename), H5F_ACC_RDONLY_F, file_id, ierr, &
+         access_prp = fapl_id)
+    if (ierr .ne. 0) then
+       call h5pclose_f(fapl_id, ierr)
+       return
+    end if
+
+    call h5gopen_f(file_id, '/SteepestDescent/checkpoint', grp_id, ierr)
+    if (ierr .ne. 0) then
+       call h5fclose_f(file_id, ierr)
+       call h5pclose_f(fapl_id, ierr)
+       return
+    end if
+
+    call h5dopen_f(grp_id, 'delta', dset_id, ierr)
+    if (ierr .ne. 0) then
+       call h5gclose_f(grp_id, ierr)
+       call h5fclose_f(file_id, ierr)
+       call h5pclose_f(fapl_id, ierr)
+       return
+    end if
+
+    call h5pcreate_f(H5P_DATASET_XFER_F, xf_id, ierr)
+    call h5pset_dxpl_mpio_f(xf_id, H5FD_MPIO_COLLECTIVE_F, ierr)
+    call h5dread_f(dset_id, h5t_real, buf, ddim, read_ierr, &
+         xfer_prp = xf_id)
+    call h5pclose_f(xf_id, ierr)
+    call h5dclose_f(dset_id, ierr)
+    call h5gclose_f(grp_id, ierr)
+    call h5fclose_f(file_id, ierr)
+    call h5pclose_f(fapl_id, ierr)
+    if (read_ierr .ne. 0) return
+
+    delta_min = minval(buf)
+    ok = .true.
+  end subroutine read_checkpoint_delta_min
+
+  ! ========================================================================== !
+  ! The test: run, checkpoint, restart, compare.
+
+  @test(npes=[2])
+  subroutine restart_matches_original_run(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    type(vector_t) :: x_a, x_b
+    real(kind=rp), parameter :: move_limit_initial = 0.1_rp
+    type(json_file) :: parameters
+    class(objective_t), allocatable :: obj
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    real(kind=rp) :: cont_initial
+    integer :: n, iter, ierr, ok_flag, global_ok_flag
+    logical :: conv, delta_read_ok
+    real(kind=rp) :: delta_min, global_delta_min, local_diff, global_diff
+    character(len=256) :: msg
+    integer :: i
+    character(len=*), parameter :: json_str = &
+         '{"optimization": {"cont_param": [0.0, 0.02, 0.04, 0.06, 0.08, ' // &
+         '0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22], "solver": ' // &
+         '{"type": "steepest_descent", "enable_output": false, ' // &
+         '"max_iterations": 12, "checkpoint": {"path": "' // CKPT_PATH // &
+         '", "base": "' // CKPT_BASE // '", "interval": 6}}}}'
+    character(len=*), parameter :: json_str_restart = &
+         '{"optimization": {"cont_param": [0.0, 0.02, 0.04, 0.06, 0.08, ' // &
+         '0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22], "solver": ' // &
+         '{"type": "steepest_descent", "enable_output": false, ' // &
+         '"max_iterations": 12, "restart_file": "' // CKPT_ITER6 // '"}}}'
+
+    ! Global layout (3 variables): 2 on rank 0, 1 on rank 1. Entry 1 starts
+    ! far from its target with a large weight, so it overshoots and
+    ! oscillates, shrinking its move limit below 0.1 well before iteration 6.
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    ! ------------------------------------------------------------------- !
+    ! Run A: 12 iterations, checkpointing every 6.
+
+    call des%init(x0)
+
+    call parameters%initialize()
+    call parameters%load_from_string(json_str)
+
+    call nekotop_continuation%init(parameters)
+    call nekotop_continuation%json_get_or_register(parameters, &
+         'optimization.cont_param', shift_var, cont_initial)
+    shift_var = cont_initial
+
+    call prob%init(parameters, des)
+    allocate(quad_obj_t :: obj)
+    select type (q => obj)
+    type is (quad_obj_t)
+       call q%init_base('quadratic', n, 1.0_rp)
+       ! The overloaded vector_t assignment allocates and syncs the
+       ! device side in one step (vector_assign_array), unlike a raw
+       ! `%x = w` write, which would leave the device side stale.
+       q%w = w
+       q%d = d
+       q%shift => shift_var
+    end select
+    call prob%add_objective(obj)
+
+    call optimizer_factory(opt, parameters, prob, des)
+    call parameters%destroy()
+
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    call x_a%init(n)
+    call des%get_values(x_a)
+    call x_a%copy_from(DEVICE_TO_HOST, .true.)
+
+    ! Guard against a vacuous pass: delta must really have shrunk below its
+    ! initial value by iteration 6, or the "skip loading delta" mutation
+    ! would be invisible to the final comparison below. Read collectively
+    ! with the MPIO driver. A failed read reports a clear assertion rather
+    ! than comparing whatever `delta_min` happened to hold (which, under
+    ! `-finit-real=snan`, is itself an FPE trap).
+    delta_min = huge(1.0_rp)
+    delta_read_ok = .false.
+    call read_checkpoint_delta_min(CKPT_ITER6, N_GLOBAL, delta_min, &
+         delta_read_ok)
+    ok_flag = 0
+    if (delta_read_ok) ok_flag = 1
+    call MPI_Allreduce(ok_flag, global_ok_flag, 1, MPI_INTEGER, MPI_MIN, &
+         NEKO_COMM%mpi_val, ierr)
+    call MPI_Allreduce(delta_min, global_delta_min, 1, &
+         MPI_REAL_PRECISION%mpi_val, MPI_MIN, NEKO_COMM%mpi_val, ierr)
+    ok_flag = global_ok_flag
+    delta_min = global_delta_min
+
+    write(msg, '(2A)') 'could not read delta back from the iteration-6 ', &
+         'checkpoint (the file, group or dataset is missing, or the read failed)'
+    @assertEqual(1, ok_flag, msg)
+
+    write(msg, '(2A)') 'the move limit should have shrunk below its initial', &
+         ' value by iteration 6, or the delta checkpoint is not being exercised'
+    @assertTrue(delta_min .lt. move_limit_initial, msg)
+
+    ! ------------------------------------------------------------------- !
+    ! Tear down Run A and reset the shared registries, exactly as
+    ! optimizer_checkpoint.pf does between its two phases.
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
+
+    ! ------------------------------------------------------------------- !
+    ! Run B: a factory-fresh optimizer restarted from the iteration-6
+    ! checkpoint, run on to iteration 12.
+
+    call des%init(x0)
+
+    call parameters%initialize()
+    call parameters%load_from_string(json_str_restart)
+
+    call nekotop_continuation%init(parameters)
+    call nekotop_continuation%json_get_or_register(parameters, &
+         'optimization.cont_param', shift_var, cont_initial)
+    shift_var = cont_initial
+
+    call prob%init(parameters, des)
+    allocate(quad_obj_t :: obj)
+    select type (q => obj)
+    type is (quad_obj_t)
+       call q%init_base('quadratic', n, 1.0_rp)
+       ! The overloaded vector_t assignment allocates and syncs the
+       ! device side in one step (vector_assign_array), unlike a raw
+       ! `%x = w` write, which would leave the device side stale.
+       q%w = w
+       q%d = d
+       q%shift => shift_var
+    end select
+    call prob%add_objective(obj)
+
+    call optimizer_factory(opt, parameters, prob, des)
+    call parameters%destroy()
+
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    call x_b%init(n)
+    call des%get_values(x_b)
+    call x_b%copy_from(DEVICE_TO_HOST, .true.)
+
+    ! --------------------------------------------------------------------- !
+    ! Compare: on CPU the two final designs must be bitwise identical.
+
+    local_diff = 0.0_rp
+    do i = 1, n
+       local_diff = max(local_diff, abs(x_b%x(i) - x_a%x(i)))
+    end do
+    call MPI_Allreduce(local_diff, global_diff, 1, &
+         MPI_REAL_PRECISION%mpi_val, MPI_MAX, NEKO_COMM%mpi_val, ierr)
+    write(msg, '(2A)') 'the restarted run should reproduce the original run ', &
+         'bitwise on CPU'
+    @assertEqual(0.0_rp, global_diff, 0.0_rp, msg)
+
+    if (allocated(opt)) then
+       call opt%free()
+       deallocate(opt)
+    end if
+    call prob%free()
+    call des%free()
+    call x_a%free()
+    call x_b%free()
+    call nekotop_continuation%free()
+
+  end subroutine restart_matches_original_run
+
+  ! ========================================================================== !
+  ! Output of the checkpointed iteration is not written again on a restart.
+
+  !> Build the quadratic problem and the optimizer for `json_str` on the
+  !! given design, as the test above does. `shift_var` must outlive the run.
+  !! @param json_str Case JSON holding the `optimization` object.
+  !! @param n Number of local design entries.
+  !! @param w Local weights of the quadratic objective.
+  !! @param d Local offsets of the quadratic objective.
+  !! @param des The design, already initialised.
+  !! @param prob The problem to initialise.
+  !! @param opt The optimizer to allocate from the factory.
+  !! @param shift_var Continuation parameter the objective points at.
+  subroutine setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
+    character(len=*), intent(in) :: json_str
+    integer, intent(in) :: n
+    real(kind=rp), intent(in) :: w(:), d(:)
+    class(stub_design_t), intent(inout) :: des
+    type(problem_t), intent(inout) :: prob
+    class(optimizer_t), allocatable, intent(inout) :: opt
+    real(kind=rp), target, intent(inout) :: shift_var
+    type(json_file) :: parameters
+    class(objective_t), allocatable :: obj
+    real(kind=rp) :: cont_initial
+
+    call parameters%initialize()
+    call parameters%load_from_string(json_str)
+
+    call nekotop_continuation%init(parameters)
+    call nekotop_continuation%json_get_or_register(parameters, &
+         'optimization.cont_param', shift_var, cont_initial)
+    shift_var = cont_initial
+
+    call prob%init(parameters, des)
+    allocate(quad_obj_t :: obj)
+    select type (q => obj)
+    type is (quad_obj_t)
+       call q%init_base('quadratic', n, 1.0_rp)
+       q%w = w
+       q%d = d
+       q%shift => shift_var
+    end select
+    call prob%add_objective(obj)
+
+    call optimizer_factory(opt, parameters, prob, des)
+    call parameters%destroy()
+  end subroutine setup_quadratic_run
+
+  !> A fresh start writes the starting design once (index 0) and then one
+  !! write per iteration. A restart from the iteration-3 checkpoint sets the
+  !! output counter to 3, never writes index 3 again, and its first write is
+  !! index 4, followed by 5 and 6. The write log of each run is checked in
+  !! full, so a missing, repeated or shifted index fails.
+  @test(npes=[2])
+  subroutine restart_keeps_checkpointed_output(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    integer, parameter :: k = 3
+    character(len=*), parameter :: ckpt_k = CKPT_PATH // CKPT_BASE // &
+         '_00003.h5'
+    character(len=*), parameter :: cont = '"cont_param": [0.0, 0.02, 0.04, ' &
+         // '0.06, 0.08, 0.10, 0.12, 0.14], '
+    character(len=*), parameter :: json_str = &
+         '{"optimization": {' // cont // '"solver": ' // &
+         '{"type": "steepest_descent", "enable_output": false, ' // &
+         '"max_iterations": 6, "checkpoint": {"path": "' // CKPT_PATH // &
+         '", "base": "' // CKPT_BASE // '", "interval": 3}}}}'
+    character(len=*), parameter :: json_str_restart = &
+         '{"optimization": {' // cont // '"solver": ' // &
+         '{"type": "steepest_descent", "enable_output": false, ' // &
+         '"max_iterations": 6, "restart_file": "' // ckpt_k // '"}}}'
+    integer :: n
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    ! ------------------------------------------------------------------- !
+    ! Fresh start: write(0) once, then write(1) .. write(6); the output
+    ! counter is left alone.
+
+    call des%init(x0)
+    call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(7, des%n_writes, 'fresh start: number of design writes')
+    @assertEqual([0, 1, 2, 3, 4, 5, 6], des%written(1:des%n_writes), &
+         'fresh start: write indices')
+    @assertEqual(0, des%n_counter_calls, &
+         'fresh start must not set the output counter')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
+
+    ! ------------------------------------------------------------------- !
+    ! Restart from the iteration-3 checkpoint, and run on to 6.
+
+    call des%init(x0)
+    call setup_quadratic_run(json_str_restart, n, w, d, des, prob, opt, &
+         shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(1, des%n_counter_calls, &
+         'restart: set_output_counter must be called exactly once')
+    @assertEqual(k, des%counter_idx, &
+         'restart: output counter must be the checkpointed iteration')
+    @assertEqual(3, des%n_writes, 'restart: number of design writes')
+    @assertEqual([k + 1, k + 2, k + 3], des%written(1:des%n_writes), &
+         'restart: write indices must follow the checkpoint')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+  end subroutine restart_keeps_checkpointed_output
+
+  ! ========================================================================== !
+  ! Checkpoint on running out of time, and the automatic restart.
+
+  !> Whether a file exists.
+  !! @param filename Name of the file.
+  logical function path_exists(filename)
+    character(len=*), intent(in) :: filename
+
+    inquire(file = filename, exist = path_exists)
+  end function path_exists
+
+  !> Name of the checkpoint of an iteration in CKPT_PATH, as the optimizer
+  !! builds it.
+  !! @param iter The iteration.
+  function ckpt_name(iter) result(filename)
+    integer, intent(in) :: iter
+    character(len=:), allocatable :: filename
+    character(len=5) :: iter_str
+
+    write(iter_str, '(I5.5)') iter
+    filename = CKPT_PATH // CKPT_BASE // '_' // iter_str // '.h5'
+  end function ckpt_name
+
+  !> Free a run built by setup_quadratic_run and reset the registries.
+  !! @param des The design.
+  !! @param prob The problem.
+  !! @param opt The optimizer.
+  subroutine free_quadratic_run(des, prob, opt)
+    class(stub_design_t), intent(inout) :: des
+    type(problem_t), intent(inout) :: prob
+    class(optimizer_t), allocatable, intent(inout) :: opt
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+    call neko_registry%free()
+    call neko_scratch_registry%free()
+    call neko_registry%init()
+    call neko_scratch_registry%init()
+  end subroutine free_quadratic_run
+
+  !> A job that runs out of time is resubmitted with the same case, as a
+  !! scheduler requeue does, and restarts from the latest checkpoint found.
+  !! With a run time of 1 us every job is out of time after its first
+  !! iteration. Job 1 stops at iteration 1, which is not a multiple of the
+  !! interval 2, so the checkpoint of iteration 1 is written on running out
+  !! of time. Job 2 stops at iteration 2, whose interval checkpoint is
+  !! already written, and must neither fail on the existing file nor write a
+  !! second one. Job 3 stops at 3, and job 4, without a run time limit,
+  !! finishes at 6. The final design must match an uninterrupted run.
+  @test(npes=[2])
+  subroutine runtime_checkpoint_requeue_chain(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    type(vector_t) :: x_ref, x_end
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    real(kind=rp) :: local_diff, global_diff
+    character(len=*), parameter :: cont = '"cont_param": [0.0, 0.02, 0.04, ' &
+         // '0.06, 0.08, 0.10, 0.12, 0.14], '
+    character(len=*), parameter :: solver = '"solver": {"type": ' // &
+         '"steepest_descent", "enable_output": false, "max_iterations": 6'
+    character(len=*), parameter :: ckpt = ', "checkpoint": {"path": "' // &
+         CKPT_PATH // '", "base": "' // CKPT_BASE // '", "interval": 2}'
+    character(len=*), parameter :: json_ref = &
+         '{"optimization": {' // cont // solver // '}}}'
+    character(len=*), parameter :: json_timed = &
+         '{"optimization": {' // cont // solver // ckpt // &
+         ', "max_runtime": "0.000001"}}}'
+    character(len=*), parameter :: json_last = &
+         '{"optimization": {' // cont // solver // ckpt // '}}}'
+    character(len=*), parameter :: rt_old = CKPT_PATH // &
+         'optimizer_rt_checkpoint.h5'
+    integer :: n, i, job, ierr
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    ! Reference: an uninterrupted run without checkpoints.
+    call des%init(x0)
+    call setup_quadratic_run(json_ref, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+    call x_ref%init(n)
+    call des%get_values(x_ref)
+    call x_ref%copy_from(DEVICE_TO_HOST, .true.)
+    call free_quadratic_run(des, prob, opt)
+
+    ! Jobs 1 to 3 each run one iteration and run out of time.
+    do job = 1, 3
+       call des%init(x0)
+       call setup_quadratic_run(json_timed, n, w, d, des, prob, opt, &
+            shift_var)
+       call opt%run(prob, des)
+       call nekotop_continuation%deregister(shift_var)
+
+       @assertEqual(job, opt%get_iteration(), 'job must stop at its iteration')
+       @assertEqual(job, des%written(des%n_writes), 'last design write')
+       @assertTrue(path_exists(ckpt_name(job)), 'job must leave a checkpoint')
+       @assertFalse(path_exists(ckpt_name(job + 1)), 'no later checkpoint')
+       @assertFalse(path_exists(rt_old), 'no separate runtime checkpoint')
+
+       call free_quadratic_run(des, prob, opt)
+       call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+    end do
+
+    ! Job 4: no run time limit, restarts from iteration 3 and finishes.
+    call des%init(x0)
+    call setup_quadratic_run(json_last, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(3, des%n_writes, 'job 4: number of design writes')
+    @assertEqual([4, 5, 6], des%written(1:des%n_writes), &
+         'job 4 must continue from iteration 3')
+    @assertTrue(path_exists(ckpt_name(4)), 'job 4: interval checkpoint 4')
+    @assertFalse(path_exists(ckpt_name(5)), 'job 4: no checkpoint 5')
+    @assertTrue(path_exists(ckpt_name(6)), 'job 4: interval checkpoint 6')
+
+    call x_end%init(n)
+    call des%get_values(x_end)
+    call x_end%copy_from(DEVICE_TO_HOST, .true.)
+    local_diff = 0.0_rp
+    do i = 1, n
+       local_diff = max(local_diff, abs(x_end%x(i) - x_ref%x(i)))
+    end do
+    call MPI_Allreduce(local_diff, global_diff, 1, &
+         MPI_REAL_PRECISION%mpi_val, MPI_MAX, NEKO_COMM%mpi_val, ierr)
+    @assertEqual(0.0_rp, global_diff, 0.0_rp, 'requeued run must match')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call x_ref%free()
+    call x_end%free()
+    call nekotop_continuation%free()
+
+  end subroutine runtime_checkpoint_requeue_chain
+
+  !> A file named like the old runtime checkpoint, holding an older state
+  !! than the latest numbered checkpoint, must not be restored. A run of 3
+  !! iterations writes the checkpoints of iterations 1 to 3, the one of
+  !! iteration 1 is copied to the old runtime checkpoint name, and a run of
+  !! 4 iterations with a run time limit must restart from iteration 3.
+  @test(npes=[2])
+  subroutine latest_checkpoint_over_stale_file(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    character(len=*), parameter :: cont = '"cont_param": [0.0, 0.02, 0.04, ' &
+         // '0.06, 0.08, 0.10, 0.12, 0.14], '
+    character(len=*), parameter :: solver = '"solver": {"type": ' // &
+         '"steepest_descent", "enable_output": false, '
+    character(len=*), parameter :: ckpt = '"checkpoint": {"path": "' // &
+         CKPT_PATH // '", "base": "' // CKPT_BASE // '"'
+    character(len=*), parameter :: json_first = &
+         '{"optimization": {' // cont // solver // &
+         '"max_iterations": 3, ' // ckpt // ', "interval": 1}}}}'
+    character(len=*), parameter :: json_second = &
+         '{"optimization": {' // cont // solver // &
+         '"max_iterations": 4, "max_runtime": "100", ' // ckpt // '}}}}'
+    character(len=*), parameter :: rt_old = CKPT_PATH // &
+         'optimizer_rt_checkpoint.h5'
+    integer :: n, ierr
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    call des%init(x0)
+    call setup_quadratic_run(json_first, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+    call free_quadratic_run(des, prob, opt)
+
+    if (pe_rank .eq. 0) then
+       call execute_command_line('cp ' // ckpt_name(1) // ' ' // rt_old)
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+    @assertTrue(path_exists(rt_old), 'the stale file must be in place')
+    @assertTrue(path_exists(ckpt_name(3)), 'checkpoint 3 must be in place')
+
+    call des%init(x0)
+    call setup_quadratic_run(json_second, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(4, opt%get_iteration(), 'second run must finish at 4')
+    @assertEqual(1, des%n_writes, 'second run: number of design writes')
+    @assertEqual(4, des%written(1), 'second run must restart from 3')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+  end subroutine latest_checkpoint_over_stale_file
+
+  !> One job saves the interval checkpoint of iteration 2 and runs out of
+  !! time on iteration 3, which is not an interval iteration: the checkpoint
+  !! of iteration 3 must be written, so the record of a saved checkpoint
+  !! must not carry over from iteration 2. The run time is 4 s and the
+  !! design write of iteration 3 pauses for 6 s on every rank, so iteration
+  !! 3 is out of time whatever the load; iterations 1 and 2 take
+  !! milliseconds, far inside the 4 s.
+  @test(npes=[2])
+  subroutine runtime_checkpoint_after_interval(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    character(len=*), parameter :: json_str = '{"optimization": {' // &
+         '"cont_param": [0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14], ' // &
+         '"solver": {"type": "steepest_descent", "enable_output": false, ' // &
+         '"max_iterations": 6, "max_runtime": "4", "checkpoint": ' // &
+         '{"path": "' // CKPT_PATH // '", "base": "' // CKPT_BASE // &
+         '", "interval": 2}}}}'
+    integer :: n
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    call des%init(x0)
+    des%sleep_at = 3
+    call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(3, opt%get_iteration(), 'the job must stop at iteration 3')
+    @assertFalse(path_exists(ckpt_name(1)), 'no checkpoint 1')
+    @assertTrue(path_exists(ckpt_name(2)), 'interval checkpoint 2')
+    @assertTrue(path_exists(ckpt_name(3)), 'runtime checkpoint 3')
+    @assertFalse(path_exists(ckpt_name(4)), 'no checkpoint 4')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+  end subroutine runtime_checkpoint_after_interval
+
+  !> With an interval of 0 there are no interval checkpoints, and running
+  !! out of time still writes the checkpoint of the current iteration. The
+  !! interval must not be used as a divisor.
+  @test(npes=[2])
+  subroutine runtime_checkpoint_interval_zero(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    type(stub_design_t) :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    character(len=*), parameter :: json_str = '{"optimization": {' // &
+         '"cont_param": [0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14], ' // &
+         '"solver": {"type": "steepest_descent", "enable_output": false, ' // &
+         '"max_iterations": 6, "max_runtime": "0.000001", "checkpoint": ' // &
+         '{"path": "' // CKPT_PATH // '", "base": "' // CKPT_BASE // &
+         '", "interval": 0}}}}'
+    integer :: n
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    call des%init(x0)
+    call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+
+    @assertEqual(1, opt%get_iteration(), 'the job must stop at iteration 1')
+    @assertTrue(path_exists(ckpt_name(1)), 'runtime checkpoint 1')
+
+    call opt%free()
+    deallocate(opt)
+    call prob%free()
+    call des%free()
+    call nekotop_continuation%free()
+
+  end subroutine runtime_checkpoint_interval_zero
+
+  ! ========================================================================== !
+  ! Checkpoints are written to a partial file and renamed when complete.
+
+  !> Case JSON of one steepest-descent job of the quadratic problem.
+  !! @param max_iterations The maximum number of iterations.
+  !! @param interval The checkpoint interval.
+  !! @param overwrite The checkpoint overwrite flag.
+  !! @param restart_file The file to restart from, or '' for the latest.
+  function job_json(max_iterations, interval, overwrite, restart_file) &
+       result(json_str)
+    integer, intent(in) :: max_iterations, interval
+    logical, intent(in) :: overwrite
+    character(len=*), intent(in) :: restart_file
+    character(len=:), allocatable :: json_str
+    character(len=16) :: max_str, int_str
+
+    write(max_str, '(I0)') max_iterations
+    write(int_str, '(I0)') interval
+    json_str = '{"optimization": {"cont_param": [0.0, 0.02, 0.04, 0.06, ' // &
+         '0.08, 0.10, 0.12, 0.14], "solver": {"type": "steepest_descent", ' // &
+         '"enable_output": false, "max_iterations": ' // trim(max_str) // &
+         ', "checkpoint": {"path": "' // CKPT_PATH // '", "base": "' // &
+         CKPT_BASE // '", "interval": ' // trim(int_str) // &
+         ', "overwrite": '
+    if (overwrite) then
+       json_str = json_str // 'true}'
+    else
+       json_str = json_str // 'false}'
+    end if
+    if (len_trim(restart_file) .gt. 0) then
+       json_str = json_str // ', "restart_file": "' // trim(restart_file) // &
+            '"'
+    end if
+    json_str = json_str // '}}}'
+  end function job_json
+
+  !> Name of the partial file of the checkpoint of an iteration.
+  !! @param iter The iteration.
+  function part_name(iter) result(filename)
+    integer, intent(in) :: iter
+    character(len=:), allocatable :: filename
+
+    filename = checkpoint_partial_filename(ckpt_name(iter))
+  end function part_name
+
+  !> Run one job of the quadratic problem and free it again.
+  !! @param json_str Case JSON of the job.
+  !! @param n_writes Number of design writes of the job.
+  !! @param first_write Index of the first design write, or -1.
+  !! @param record Whether to use a design that records its saves.
+  subroutine run_job(json_str, n_writes, first_write, record)
+    character(len=*), intent(in) :: json_str
+    integer, intent(out) :: n_writes, first_write
+    logical, intent(in), optional :: record
+    class(stub_design_t), allocatable :: des
+    type(problem_t) :: prob
+    class(optimizer_t), allocatable :: opt
+    real(kind=rp), allocatable :: w(:), d(:), x0(:)
+    real(kind=rp), target :: shift_var
+    integer :: n
+
+    if (pe_rank .eq. 0) then
+       n = 2
+       w = [5.0_rp, 1.0_rp]
+       d = [0.437_rp, 0.3_rp]
+       x0 = [0.9_rp, 0.5_rp]
+    else
+       n = 1
+       w = [0.8_rp]
+       d = [0.65_rp]
+       x0 = [0.1_rp]
+    end if
+
+    if (present(record)) then
+       if (record) allocate(recording_design_t :: des)
+    end if
+    if (.not. allocated(des)) allocate(stub_design_t :: des)
+
+    call des%init(x0)
+    call setup_quadratic_run(json_str, n, w, d, des, prob, opt, shift_var)
+    call opt%run(prob, des)
+    call nekotop_continuation%deregister(shift_var)
+    n_writes = des%n_writes
+    first_write = des%written(1)
+    call free_quadratic_run(des, prob, opt)
+    deallocate(des)
+  end subroutine run_job
+
+  !> Write a file that is not an HDF5 file, on rank 0.
+  !! @param filename Name of the file.
+  subroutine write_garbage(filename)
+    character(len=*), intent(in) :: filename
+    integer :: unit, ierr
+
+    if (pe_rank .eq. 0) then
+       open(newunit = unit, file = filename, access = 'stream', &
+            status = 'replace')
+       write(unit) 'not an HDF5 file'
+       close(unit)
+    end if
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+  end subroutine write_garbage
+
+  !> Add a group to an HDF5 file, or check whether it has one, on rank 0.
+  !! @param filename Name of the file.
+  !! @param group Name of the group.
+  !! @param add Whether to add the group rather than to look for it.
+  !! @param found Whether the group exists, on every rank.
+  !! @param opened Whether the file could be opened, on every rank.
+  subroutine hdf5_group(filename, group, add, found, opened)
+    character(len=*), intent(in) :: filename, group
+    logical, intent(in) :: add
+    logical, intent(out) :: found, opened
+    integer(hid_t) :: file_id, grp_id
+    integer :: ierr, open_ierr
+
+    found = .false.
+    opened = .false.
+    if (pe_rank .eq. 0) then
+       call hdf5_session_init()
+       if (add) then
+          call h5fopen_f(filename, H5F_ACC_RDWR_F, file_id, open_ierr)
+       else
+          call h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, open_ierr)
+       end if
+       opened = open_ierr .eq. 0
+       if (opened) then
+          if (add) then
+             call h5gcreate_f(file_id, group, grp_id, ierr)
+             call h5gclose_f(grp_id, ierr)
+          end if
+          call h5lexists_f(file_id, group, found, ierr)
+          call h5fclose_f(file_id, ierr)
+       end if
+       call hdf5_session_finalize()
+    end if
+    call MPI_Bcast(found, 1, MPI_LOGICAL, 0, NEKO_COMM%mpi_val, ierr)
+    call MPI_Bcast(opened, 1, MPI_LOGICAL, 0, NEKO_COMM%mpi_val, ierr)
+  end subroutine hdf5_group
+
+  !> After a save, no partial file is left and the checkpoint loads.
+  @test(npes=[2])
+  subroutine save_leaves_no_partial_file(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write
+
+    call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
+
+    @assertTrue(path_exists(ckpt_name(1)), 'checkpoint 1')
+    @assertTrue(path_exists(ckpt_name(2)), 'checkpoint 2')
+    @assertFalse(path_exists(part_name(1)), 'partial file 1 left behind')
+    @assertFalse(path_exists(part_name(2)), 'partial file 2 left behind')
+
+    call run_job(job_json(3, -1, .false., ''), n_writes, first_write)
+    @assertEqual(1, n_writes, 'restart from 2: number of design writes')
+    @assertEqual(3, first_write, 'restart from 2: first design write')
+  end subroutine save_leaves_no_partial_file
+
+  !> A partial file left by a killed job does not stop the save of the same
+  !! checkpoint, whatever checkpoint.overwrite says, and is replaced.
+  @test(npes=[2])
+  subroutine stale_partial_file_is_replaced(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write, ierr
+
+    if (pe_rank .eq. 0) call execute_command_line('mkdir -p ' // CKPT_PATH)
+    call MPI_Barrier(NEKO_COMM%mpi_val, ierr)
+    call write_garbage(part_name(1))
+
+    call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
+
+    @assertTrue(path_exists(ckpt_name(1)), 'checkpoint 1')
+    @assertFalse(path_exists(part_name(1)), 'stale partial file left')
+
+    call run_job(job_json(2, -1, .false., ckpt_name(1)), n_writes, &
+         first_write)
+    @assertEqual(1, n_writes, 'restart from 1: number of design writes')
+    @assertEqual(2, first_write, 'restart from 1: first design write')
+  end subroutine stale_partial_file_is_replaced
+
+  !> A partial file, as a job killed while saving the checkpoint of
+  !! iteration 3 leaves, is not picked by the restart, which uses the
+  !! complete checkpoint of iteration 2.
+  @test(npes=[2])
+  subroutine partial_file_ignored_by_restart(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write
+
+    call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
+    call write_garbage(part_name(3))
+
+    call run_job(job_json(4, -1, .false., ''), n_writes, first_write)
+    @assertEqual(2, n_writes, 'restart from 2: number of design writes')
+    @assertEqual(3, first_write, 'restart from 2: first design write')
+  end subroutine partial_file_ignored_by_restart
+
+  !> With overwrite, an existing checkpoint is replaced as a whole: a group
+  !! added to the old file is gone from the new one, which loads.
+  @test(npes=[2])
+  subroutine overwrite_replaces_checkpoint(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write
+    logical :: found, opened
+
+    call run_job(job_json(2, 1, .false., ''), n_writes, first_write)
+    call hdf5_group(ckpt_name(2), 'Stale', .true., found, opened)
+    @assertTrue(opened, 'checkpoint 2 must open before the overwrite')
+    @assertTrue(found, 'the group must have been added to checkpoint 2')
+
+    call run_job(job_json(2, 1, .true., ckpt_name(1)), n_writes, &
+         first_write)
+    @assertEqual(2, first_write, 'restart from 1: first design write')
+    call hdf5_group(ckpt_name(2), 'Stale', .false., found, opened)
+    @assertTrue(opened, 'checkpoint 2 must open after the overwrite')
+    @assertFalse(found, 'checkpoint 2 must have been replaced')
+    @assertFalse(path_exists(part_name(2)), 'partial file 2 left behind')
+
+    call run_job(job_json(3, -1, .false., ''), n_writes, first_write)
+    @assertEqual(1, n_writes, 'restart from 2: number of design writes')
+    @assertEqual(3, first_write, 'restart from 2: first design write')
+  end subroutine overwrite_replaces_checkpoint
+
+  !> The last writer into a checkpoint, the design, is handed the partial
+  !! file, and the final file does not exist until the save is complete, so
+  !! a job killed during the save leaves no file under the final name.
+  @test(npes=[2])
+  subroutine final_file_appears_complete(this)
+    class(test_sd_checkpoint), intent(inout) :: this
+    integer :: n_writes, first_write
+
+    watched_final = ckpt_name(1)
+    recorded_name = ''
+    final_existed_during_save = .true.
+    call run_job(job_json(1, 1, .false., ''), n_writes, first_write, &
+         record = .true.)
+
+    @assertEqual(part_name(1), trim(recorded_name), &
+         'the design must be saved into the partial file')
+    @assertFalse(final_existed_during_save, &
+         'the final file must not exist during the save')
+    @assertTrue(path_exists(ckpt_name(1)), &
+         'the final file must exist after the save')
+  end subroutine final_file_appears_complete
+
+end module steepest_descent_checkpoint

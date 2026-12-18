@@ -1,6 +1,8 @@
 # Neko-TOP (Topology Optimization in Neko)
 
-[![Documentation](https://github.com/ExtremeFLOW/neko-top/actions/workflows/documentation.yml/badge.svg?branch=develop&event=push)](https://github.com/ExtremeFLOW/neko-top/actions/workflows/documentation.yml)
+[![Latest Release](https://img.shields.io/github/release/ExtremeFlow/Neko-TOP.svg?style=flat)](https://github.com/ExtremeFlow/Neko-TOP/releases)
+[![DOI](https://zenodo.org/badge/748243004.svg)](https://doi.org/10.5281/zenodo.22961896)
+[![Documentation](https://img.shields.io/badge/Documentation-gray?logo=github)](https://extremeflow.github.io/neko-top/)
 
 The Neko-TOP library is an extension of the Neko library, which is a high-order
 spectral element solver. The Neko-TOP library is designed to solve topology
@@ -14,20 +16,19 @@ https://extremeflow.github.io/neko-top/.
 
 The Neko-TOP library is dependent on the following libraries:
 
+- CMake 3.21 or higher.
 - Fortran 2008  
     We assume gfortran, use `FC` environment variable to override.
 - MPI: We tested with OpenMPI 3.1.
-- [Neko](https://github.com/ExtremeFlow/Neko)
-    - [![Neko: Neko-TOP branch](https://github.com/ExtremeFLOW/neko-top/actions/workflows/neko_neko-top.yml/badge.svg?event=schedule)](https://github.com/ExtremeFLOW/neko-top/actions/workflows/neko_neko-top.yml)
-    - [![Neko: Develop branch](https://github.com/ExtremeFLOW/neko-top/actions/workflows/neko_develop.yml/badge.svg?event=schedule)](https://github.com/ExtremeFLOW/neko-top/actions/workflows/neko_develop.yml)
-    - [![Neko: Master branch](https://github.com/ExtremeFLOW/neko-top/actions/workflows/neko_master.yml/badge.svg?event=schedule)](https://github.com/ExtremeFLOW/neko-top/actions/workflows/neko_master.yml)
-
+- [Neko](https://github.com/ExtremeFlow/Neko).
 - [JSON-Fortran](https://github.com/jacobwilliams/json-fortran).
-- CUDA; Optional for GPU acceleration in Neko.
+- [HDF5](https://www.hdfgroup.org/downloads/hdf5/).
 
-The Neko-TOP library is also dependent on the following libraries for testing:
+Optionally we support the following libraries:
 
-- pFUnit         (Built through CMake if unavailable)
+- pFUnit for unit testing. See the `tests` folder for more information.
+- ADIOS2, with MPI, SST and its Python bindings, for POD state recovery.
+- Device backend for GPU acceleration in Neko-TOP is provided through Neko.
 
 ## Quick-start compilation
 
@@ -50,35 +51,29 @@ export CUDA_ARCH=80
 ./setup.sh -d CUDA
 ```
 
-## Python and MPI build order
+## POD state recovery (ADIOS2 and Python)
 
-For the ADIOS2-enabled Python workflow, the build order matters. The intended
-order is:
-
-1. Create and activate a fresh Python environment.
-2. Install `mpi4py` into that environment with the MPI compiler wrapper that
-   will be used for the rest of the build.
-3. Build ADIOS2 against that same active Python environment.
-4. Build Neko against that ADIOS2 installation.
-5. Build Neko-TOP on top of that Neko build.
-
-In practice, `./setup.sh` performs steps 3-5, so the critical requirement is
-that steps 1-2 are done first in the shell where setup is invoked. This avoids
-mixing one Python environment for `mpi4py` with another Python environment for
-ADIOS2 and the runtime scripts.
-
-The recommended workflow is therefore:
+The optional POD state recovery for unsteady problems streams snapshots to a
+Python program through ADIOS2. It needs ADIOS2, Neko built with ADIOS2, and a
+Python virtual environment with `mpi4py` built against the same MPI. The order
+of the build matters; see the Installation page of the
+[documentation](https://extremeflow.github.io/neko-top/) (the section on ADIOS2
+and Python for POD state recovery) and `scripts/python/requirements-pod.txt`.
+In short:
 
 ```sh
-python -m venv PATH_TO_ENV
-source PATH_TO_ENV/bin/activate
-MPICC=mpicc python -m pip install --no-binary=mpi4py mpi4py
+python3 -m venv /path/to/pod-venv && source /path/to/pod-venv/bin/activate
+MPICC=mpicc python -m pip install -r scripts/python/requirements-pod.txt
+echo 'source /path/to/pod-venv/bin/activate' >> prepare.env
+echo 'export ADIOS2_DIR=adios2' >> prepare.env
 ./setup.sh -e
 ```
 
-If the active Python environment or MPI toolchain changes after ADIOS2 has been
-built, rebuild from ADIOS2 onward so that `mpi4py`, ADIOS2, Neko, and
-Neko-TOP all agree on the same Python and MPI stack.
+`ADIOS2_DIR` and the `source` line belong in `prepare.env`, which `setup.sh` and
+`run.sh` read: a `setup.sh` run without `ADIOS2_DIR` configures Neko-TOP without
+POD state recovery (the configure summary then shows `ADIOS2: Disabled`). The
+run scripts of the POD examples check the Python side before every launch;
+`python scripts/python/validate_mpmd_runtime.py` runs the same check by hand.
 
 ## Example execution
 
@@ -94,6 +89,11 @@ argument.
 
 After successful execution of Neko, the results will be moved to the `results`
 folder and the log folder will be cleaned.
+
+Neko writes the flow and adjoint solves to `neko.log` and Neko-TOP writes the
+optimization to `neko-top.log`, both in the run directory; see
+[Running examples](documentation/pages/user_guide/examples.md) for the
+variables that change this.
 
 The `status.sh` script provide a simple way of probing the current status of an
 example.

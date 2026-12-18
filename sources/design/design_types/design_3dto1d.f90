@@ -53,11 +53,13 @@ module design_3dto1d
   use json_module, only: json_file
   use json_utils, only: json_get
   use utils, only: neko_error
+  use nekotop_logger, only: nekotop_log, LOG_SIZE
 
   use vector, only: vector_t
   use math, only: copy
 
-  use mpi_f08, only: mpi_exscan, mpi_sum, MPI_INTEGER, MPI_Allreduce
+  use mpi_f08, only: mpi_exscan, mpi_sum, MPI_INTEGER, MPI_Allreduce, &
+       MPI_Gather, MPI_Gatherv
   use comm, only: pe_rank, pe_size, neko_comm, mpi_real_precision
 
   use fld_file_output, only: fld_file_output_t
@@ -174,6 +176,7 @@ contains
     real(rp) :: L_total
     integer, allocatable :: recvcounts(:), displs(:)
     integer :: root_rank = 0
+    character(len=LOG_SIZE) :: msg
 
     L_total = 2.0_rp
 
@@ -190,7 +193,7 @@ contains
        ! Calculate element length and x positions
        Le = L_total / real(global_size, kind=rp)
        do i = 1, global_size
-          global_x(i) = Le * (i - 0.5_rp) ! Center of each element
+          global_x(i) = Le * (real(i, kind=rp) - 0.5_rp) ! Element center
        end do
     else
        ! Non-root ranks: minimal dummy allocations
@@ -210,10 +213,9 @@ contains
        end do
     endif
 
-    if (NEKO_BCKND_DEVICE .eq. 1) then
-       call device_memcpy(this%values%x, this%values%x_d, local_size, &
-            DEVICE_TO_HOST, sync = .false.)
-    end if
+    ! MPI_Gatherv reads the host buffer, so the copy must have completed
+    call this%values%copy_from(DEVICE_TO_HOST, sync = .true.)
+
     ! Now gather the actual data with proper displacement handling
     call MPI_Gatherv(this%values%x, local_size, mpi_real_precision, &
          global_values, recvcounts, displs, mpi_real_precision, &
@@ -236,7 +238,8 @@ contains
        close(iunit)
 
        deallocate(global_values, global_x, recvcounts, displs)
-       print *, "Design written to ", trim(filename)
+       write(msg, '(A,A)') 'Design written to ', trim(filename)
+       call nekotop_log%message(msg)
     else
        deallocate(global_values, recvcounts, displs)
     endif

@@ -37,19 +37,14 @@ module adjoint_fluid_scheme_incompressible
   use adjoint_fluid_scheme, only: adjoint_fluid_scheme_t
   use gather_scatter, only: gs_t, GS_OP_MIN, GS_OP_MAX
   use neko_config, only: NEKO_BCKND_DEVICE
-  use num_types, only: rp, i8
+  use num_types, only: rp, dp, i8
   use adjoint_source_term, only: adjoint_source_term_t
   use field, only: field_t
-  use space, only: space_t, GLL, GL
+  use space, only: space_t, GLL, operator(.ne.)
   use dofmap, only: dofmap_t
   use krylov, only: ksp_t, krylov_solver_factory, KSP_MAX_ITER
   use coefs, only: coef_t
-  use jacobi, only: jacobi_t
-  use sx_jacobi, only: sx_jacobi_t
-  use device_jacobi, only: device_jacobi_t
-  use hsmg, only: hsmg_t
-  use phmg, only: phmg_t
-  use precon, only: pc_t, precon_allocator, precon_destroy
+  use precon, only: pc_t, precon_factory
   use fluid_stats, only: fluid_stats_t
   use bc, only: bc_t
   use bc_list, only: bc_list_t
@@ -159,7 +154,6 @@ contains
     character(len=:), allocatable :: string_val1, string_val2
     character(len=:), allocatable :: json_key
     type(json_file) :: json_subdict
-    integer :: lxd
 
     !
     ! SEM simulation fundamentals
@@ -167,31 +161,25 @@ contains
 
     this%msh => msh
 
-    ! over intergration order (hard coded now, should be optional)
-    lxd = (3 * (lx + 1)) / 2
     if (msh%gdim .eq. 2) then
        call this%Xh%init(GLL, lx, lx)
     else
        call this%Xh%init(GLL, lx, lx, lx)
     end if
-    call this%Xh_GL%init(GL, lxd, lxd, lxd)
 
     ! NOTE. This shouldn't require remaking all this stuff. What should be
     ! changed on the neko side is a way of initializing a coef FULLY (ie, Bs)
     ! with just a space.
     call this%dm_Xh%init(msh, this%Xh)
-    call this%dm_Xh_GL%init(msh, this%Xh_GL)
 
     call this%gs_Xh%init(this%dm_Xh)
-    call this%gs_Xh_GL%init(this%dm_Xh_GL)
 
     call this%c_Xh%init(this%gs_Xh)
-    call this%c_Xh_GL%init(this%gs_Xh_GL)
 
-    call this%GLL_to_GL%init(this%Xh_GL, this%Xh)
-
-    ! Overintegration scratch registry (5 should be sufficient)
-    call this%scratch_GL%init(5, 2, this%dm_Xh_GL)
+    ! NOTE. The Gauss over-integration stack (Xh_GL, dm_Xh_GL, gs_Xh_GL,
+    ! c_Xh_GL, GLL_to_GL, scratch_GL) is deliberately not built here. It is
+    ! built on demand by require_gauss_stack, called by each consumer that
+    ! actually over-integrates.
 
     ! Assign a name
     call json_get_or_default(params, 'case.fluid.name', this%name, "fluid")
@@ -201,10 +189,8 @@ contains
     !
 
     call neko_log%section('Adjoint fluid')
-    write(log_buf, '(A, A)') 'Type       : ', trim(scheme)
-    call neko_log%message(log_buf)
-    write(log_buf, '(A, A)') 'Name       : ', trim(this%name)
-    call neko_log%message(log_buf)
+    call neko_log%message('Type       : ' // trim(scheme))
+    call neko_log%message('Name       : ' // trim(this%name))
 
     ! Assign velocity fields
     call neko_registry%add_field(this%dm_Xh, 'u_adj')
@@ -355,7 +341,7 @@ contains
        call this%solver_factory(this%ksp_vel, this%dm_Xh%size(), &
             string_val1, integer_val, real_val, logical_val)
        call this%precon_factory_(this%pc_vel, this%ksp_vel, &
-            this%c_Xh, this%dm_Xh, this%gs_Xh, this%bcs_vel, &
+            this%c_Xh, this%bcs_vel, &
             string_val2, json_subdict)
        call neko_log%end_section()
     end if
@@ -404,12 +390,12 @@ contains
     end if
 
     if (allocated(this%pc_vel)) then
-       call precon_destroy(this%pc_vel)
+       call this%pc_vel%free()
        deallocate(this%pc_vel)
     end if
 
     if (allocated(this%pc_prs)) then
-       call precon_destroy(this%pc_prs)
+       call this%pc_prs%free()
        deallocate(this%pc_prs)
     end if
 
@@ -458,7 +444,6 @@ contains
     call this%vlag%free()
     call this%wlag%free()
 
-
     if (associated(this%f_adj_x)) then
        call this%f_adj_x%free()
        deallocate(this%f_adj_x)
@@ -485,6 +470,7 @@ contains
     call this%Xh%free()
     call this%Xh_GL%free()
 
+    this%gauss_initialised = .false.
     nullify(this%msh)
     nullify(bc)
 
@@ -510,6 +496,15 @@ contains
        call neko_error('Fields are not allocated')
     end if
 
+    if (this%u_adj%Xh .ne. this%v_adj%Xh .or. &
+         this%u_adj%Xh .ne. this%w_adj%Xh) then
+       call neko_error('Different function spaces for velocity components')
+    end if
+
+    if (this%u_adj%msh%nelv .ne. this%p_adj%msh%nelv) then
+       call neko_error('Velocity and pressure defined on different meshes')
+    end if
+
     if (.not. allocated(this%ksp_vel)) then
        call neko_error('No Krylov solver for velocity defined')
     end if
@@ -517,12 +512,6 @@ contains
     if (.not. allocated(this%ksp_prs)) then
        call neko_error('No Krylov solver for pressure defined')
     end if
-
-    !
-    ! Setup checkpoint structure (if everything is fine)
-    !
-    call this%chkp%init()
-    call this%chkp%add_fluid(this%u_adj, this%v_adj, this%w_adj, this%p_adj)
 
   end subroutine adjoint_fluid_scheme_validate
 
@@ -605,60 +594,38 @@ contains
   end subroutine adjoint_fluid_scheme_solver_factory
 
   !> Initialize a Krylov preconditioner
-  subroutine adjoint_fluid_scheme_precon_factory(this, pc, ksp, coef, dof, gs, &
-       bclst, pctype, pcparams)
+  subroutine adjoint_fluid_scheme_precon_factory(this, pc, ksp, coef, &
+       bclst, pctype, json)
     class(adjoint_fluid_scheme_incompressible_t), intent(inout) :: this
     class(pc_t), allocatable, target, intent(inout) :: pc
     class(ksp_t), target, intent(inout) :: ksp
     type(coef_t), target, intent(in) :: coef
-    type(dofmap_t), target, intent(in) :: dof
-    type(gs_t), target, intent(inout) :: gs
     type(bc_list_t), target, intent(inout) :: bclst
     character(len=*) :: pctype
-    type(json_file), intent(inout) :: pcparams
+    type(json_file), intent(inout) :: json
 
-    call precon_allocator(pc, pctype)
-
-    select type (pcp => pc)
-    type is (jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (sx_jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (device_jacobi_t)
-       call pcp%init(coef, dof, gs)
-    type is (hsmg_t)
-       call pcp%init(coef, bclst, pcparams)
-    type is (phmg_t)
-       call pcp%init(coef, bclst, pcparams)
-    end select
-
+    call precon_factory(pc, pctype, coef, bclst, json)
     call ksp%set_pc(pc)
 
   end subroutine adjoint_fluid_scheme_precon_factory
 
-  !> Compute CFL
-  ! TODO
-  ! HARRY
-  ! ok this needs to be discussed.
-  ! To me, the CFL is based on the convecting velocity, so I would argue
-  ! that the CFL of the adjoint is based on
-  ! u, v, w
-  ! not
-  ! u_adj, v_adj, w_adj
-  !
-  ! Then again, this function is really only used for varaible timestep,
-  ! which we can't use if we're checkpointing...
-  !
-  ! hmmmmm.... requires more thought. Because people optimal ICs or Arnouldi
-  ! may use variable timesteps... or us in a steady case..
-  !
-  ! for now.... let's ignore it
+  !> Compute the CFL number of an adjoint time step.
+  !!
+  !! @details The adjoint equations are linear in the adjoint velocity, and
+  !! the primal velocity convects it. The explicit convective terms therefore
+  !! limit the time step through the primal velocity, the baseflow, and not
+  !! through the adjoint velocity, whose amplitude scales with the objective.
+  !! The baseflow is the final forward state in a steady problem, and the
+  !! forward state restored for the current step in an unsteady one.
+  !! @param this The fluid scheme.
+  !! @param dt The time step.
+  !! @return The CFL number of the baseflow.
   function adjoint_compute_cfl(this, dt) result(c)
     class(adjoint_fluid_scheme_incompressible_t), intent(in) :: this
-    real(kind=rp), intent(in) :: dt
-    real(kind=rp) :: c
+    real(kind=dp), intent(in) :: dt
+    real(kind=dp) :: c
 
-    c = cfl(dt, this%u_adj%x, this%v_adj%x, this%w_adj%x, &
+    c = cfl(dt, this%u_b%x, this%v_b%x, this%w_b%x, &
          this%Xh, this%c_Xh, this%msh%nelv, this%msh%gdim)
 
   end function adjoint_compute_cfl
@@ -690,6 +657,8 @@ contains
        call device_memcpy(this%mu%x, this%mu%x_d, this%mu%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(nut)
   end subroutine adjoint_fluid_scheme_update_material_properties
 
   !> Sets rho and mu
@@ -785,6 +754,8 @@ contains
        call device_memcpy(this%mu%x, this%mu%x_d, this%mu%size(), &
             DEVICE_TO_HOST, sync=.false.)
     end if
+
+    nullify(dummy_mp_ptr)
   end subroutine adjoint_fluid_scheme_set_material_properties
 
 end module adjoint_fluid_scheme_incompressible

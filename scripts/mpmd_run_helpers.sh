@@ -2,16 +2,30 @@
 
 # Generic helpers for coupled Neko/Python ADIOS2 MPMD launches.
 #
-# This layer locates and validates the runtime recorded by setup.sh, then runs
-# a mixed Python/Neko job through mpirun or srun --multi-prog. Cluster-specific
+# This layer locates and validates the active MPMD runtime, then runs a mixed
+# Python/Neko job through mpirun or srun --multi-prog. Cluster-specific
 # placement remains separate so that it can build on this portable path.
-
-_mpmd_helper_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-if [ -f "${_mpmd_helper_dir}/mpmd_slurm_helpers.sh" ]; then
-    # shellcheck disable=SC1091
-    source "${_mpmd_helper_dir}/mpmd_slurm_helpers.sh"
-fi
-unset _mpmd_helper_dir
+#
+# Environment variables read by the launch path, all optional:
+#   NEKO_LAUNCHER        auto (default), mpirun or srun. auto picks srun inside
+#                        a Slurm job, else mpirun, else srun.
+#   NEKO_LAUNCHER_FLAGS  extra flags placed right after mpirun or srun, e.g.
+#                        "--oversubscribe" for Open MPI on a workstation with
+#                        fewer cores than ranks.
+#   NEKO_STARTUP_DELAY   seconds the Neko ranks wait before they start
+#                        (default 0).
+#   OMP_NUM_THREADS      OpenMP threads per Neko rank (default 1).
+#   PY_THREADS           OpenMP and BLAS threads per Python rank (default 1).
+#   NEKO_LOG_FILE, NEKO_LOG_LEVEL, NEKO_TOP_LOG_FILE, NEKO_TOP_LOG_LEVEL
+#                        Neko's and Neko-TOP's log settings; passed on to the
+#                        Neko ranks explicitly.
+#   PYTHON_BIN           Python interpreter (default python3, else python).
+#   NEKO_POD_OPEN_TIMEOUT
+#                        seconds the POD driver waits to open the snapshot
+#                        stream (unset: pySEMTools default); passed on to
+#                        the Python ranks explicitly.
+#   ADIOS2_DIR           ADIOS2 prefix; relative paths are taken under
+#                        EXTERNAL_DIR (default <repository>/external).
 
 # Find which python should be used
 function mpmd_python_exe() {
@@ -50,28 +64,69 @@ function mpmd_find_repo_root() {
     printf '%s\n' "${root_dir}"
 }
 
-function mpmd_runtime_env_file() {
-    local root_dir=$1
-    local repo_root
+function mpmd_prepend_path_var() {
+    local var_name=$1
+    local path_value=$2
+    local current_value
 
-    repo_root=$(mpmd_find_repo_root "${root_dir}") || return 1
-    printf '%s\n' "${repo_root}/build/mpmd_runtime.env"
-}
-
-function mpmd_source_runtime_env() {
-    local root_dir=$1
-    local runtime_env
-
-    runtime_env=$(mpmd_runtime_env_file "${root_dir}") || return 1
-    if [ ! -f "${runtime_env}" ]; then
-        echo "Error: MPMD runtime env not found: ${runtime_env}" >&2
-        echo "Run setup.sh after activating the target Python environment." >&2
-        return 1
+    if [ ! -d "${path_value}" ]; then
+        return 0
     fi
 
-    # shellcheck disable=SC1090
-    source "${runtime_env}"
-    export MPMD_RUNTIME_ENV_FILE="${runtime_env}"
+    current_value=${!var_name:-}
+    case ":${current_value}:" in
+        *:"${path_value}":*) ;;
+        *)
+            if [ -n "${current_value}" ]; then
+                export "${var_name}=${path_value}:${current_value}"
+            else
+                export "${var_name}=${path_value}"
+            fi
+            ;;
+    esac
+}
+
+function mpmd_configure_local_runtime() {
+    local root_dir=$1
+    local repo_root
+    local pyexe
+    local adios2_lines
+    local name
+    local value
+
+    repo_root=$(mpmd_find_repo_root "${root_dir}") || return 1
+
+    if [ -z "${NEKO_DIR:-}" ] && [ -d "${repo_root}/external/neko" ]; then
+        export NEKO_DIR="${repo_root}/external/neko"
+    fi
+    if [ -n "${NEKO_DIR:-}" ]; then
+        mpmd_prepend_path_var PATH "${NEKO_DIR}/bin"
+        mpmd_prepend_path_var LD_LIBRARY_PATH "${NEKO_DIR}/lib"
+    fi
+
+    # The ADIOS2 prefix and the directories of its libraries and Python
+    # bindings come from the runtime validator, which applies the same rule
+    # when it is run by hand. A notice goes to stdout: scripts/functions.sh
+    # treats output on stderr as a failure.
+    pyexe=$(mpmd_python_exe 2>/dev/null || true)
+    if [ -n "${pyexe}" ]; then
+        adios2_lines=$("${pyexe}" -B \
+            "${repo_root}/scripts/python/validate_mpmd_runtime.py" \
+            --adios2-env) || return 1
+        while IFS=$'\t' read -r name value; do
+            case "${name}" in
+                ADIOS2_DIR) export ADIOS2_DIR="${value}" ;;
+                LD_LIBRARY_PATH|PYTHONPATH)
+                    mpmd_prepend_path_var "${name}" "${value}" ;;
+                NOTICE) echo "Notice: ${value}" ;;
+            esac
+        done <<< "${adios2_lines}"
+    fi
+    if [ -n "${ADIOS2_DIR:-}" ]; then
+        mpmd_prepend_path_var PATH "${ADIOS2_DIR}/bin"
+        mpmd_prepend_path_var PKG_CONFIG_PATH "${ADIOS2_DIR}/lib/pkgconfig"
+        mpmd_prepend_path_var PKG_CONFIG_PATH "${ADIOS2_DIR}/lib64/pkgconfig"
+    fi
 }
 
 function mpmd_validate_python_runtime() {
@@ -92,56 +147,66 @@ function mpmd_validate_python_runtime() {
         return 1
     }
 
-    if ! "${pyexe}" "${validator}"; then
+    if ! "${pyexe}" -B "${validator}"; then
         echo "Error: the active Python runtime is not valid." >&2
         echo "Python: ${pyexe}" >&2
-        echo "Runtime env: ${MPMD_RUNTIME_ENV_FILE:-<unset>}" >&2
+        echo "ADIOS2_DIR: ${ADIOS2_DIR:-<unset>}" >&2
         return 1
     fi
 
     export PYTHON_BIN="${pyexe}"
 }
 
+# Neko compiles its ADIOS2 code (io/nek_adios2.cpp) into libneko.a only when
+# its configure found ADIOS2; the top-level CMakeLists.txt checks the same.
 function mpmd_validate_neko_adios2() {
-    local neko_makefile
+    local neko_lib=""
+    local neko_objects
+    local candidate
 
-    # Neko records enabled optional backends in its generated Makefile, not config.h.
-    neko_makefile="${NEKO_DIR:-}/src/Makefile"
-    if [ ! -f "${neko_makefile}" ] ||
-        ! grep -Eq '^[[:space:]]*io/nek_adios2\.lo([[:space:]]|$)' \
-            "${neko_makefile}"
-    then
-        echo "Error: Neko was not built with ADIOS2 support." >&2
+    if [ -z "${NEKO_DIR:-}" ]; then
+        echo "Error: NEKO_DIR is not set; cannot check Neko for ADIOS2." >&2
+        return 1
+    fi
+    for candidate in "${NEKO_DIR}"/lib/libneko.a "${NEKO_DIR}"/lib64/libneko.a
+    do
+        if [ -f "${candidate}" ]; then
+            neko_lib=${candidate}
+            break
+        fi
+    done
+    if [ -z "${neko_lib}" ]; then
+        echo "Error: no libneko.a under ${NEKO_DIR}/lib or lib64;" \
+            "cannot check Neko for ADIOS2." >&2
+        return 1
+    fi
+
+    # Capture the listing first: with pipefail, grep -q closing the pipe early
+    # would make ar fail with SIGPIPE.
+    if ! neko_objects=$(ar t "${neko_lib}"); then
+        echo "Error: could not list ${neko_lib} with ar." >&2
+        return 1
+    fi
+    if ! grep -q 'nek_adios2' <<< "${neko_objects}"; then
+        echo "Error: Neko was not built with ADIOS2 support" \
+            "(no nek_adios2 object in ${neko_lib})." >&2
         echo "Rebuild Neko after setting ADIOS2_DIR." >&2
         return 1
     fi
 }
 
-function mpmd_prepare_python_runtime() {
+function mpmd_prepare_runtime() {
     local root_dir=$1
 
-    mpmd_source_runtime_env "${root_dir}" || return 1
+    mpmd_configure_local_runtime "${root_dir}" || return 1
     mpmd_validate_python_runtime "${root_dir}" || return 1
     mpmd_validate_neko_adios2
 }
 
-function mpmd_ensure_python_runtime() {
+function mpmd_ensure_runtime() {
     local root_dir=${1:-${MAIN_DIR:-.}}
 
-    mpmd_prepare_python_runtime "${root_dir}"
-}
-
-function mpmd_ensure_adios2_python() {
-    mpmd_ensure_python_runtime "$@"
-}
-
-function mpmd_startup_delay() {
-    if [ -n "${NEKO_STARTUP_DELAY:-}" ]; then
-        printf '%s\n' "${NEKO_STARTUP_DELAY}"
-        return 0
-    fi
-
-    printf '%s\n' "${MPMD_NEKO_STARTUP_DELAY:-20}"
+    mpmd_prepare_runtime "${root_dir}"
 }
 
 function mpmd_selected_launcher() {
@@ -198,11 +263,56 @@ function mpmd_print_runtime_env() {
     echo "NEKO_LAUNCHER:      ${NEKO_LAUNCHER:-auto}"
     echo "Selected launcher:  $(mpmd_selected_launcher 2>/dev/null || echo \
 '<unavailable>')"
-    echo "Python runtime env: ${MPMD_RUNTIME_ENV_FILE:-<unset>}"
-    echo "ADIOS2_PATH:        ${ADIOS2_PATH:-<unset>}"
+    echo "CONDA_PREFIX:       ${CONDA_PREFIX:-<unset>}"
+    echo "VIRTUAL_ENV:        ${VIRTUAL_ENV:-<unset>}"
+    echo "ADIOS2_DIR:         ${ADIOS2_DIR:-<unset>}"
     echo "PYTHONPATH:         ${PYTHONPATH:-<unset>}"
     echo "LD_LIBRARY_PATH:    ${LD_LIBRARY_PATH:-<unset>}"
     echo "---------------------------------------------------------"
+}
+
+# Print the srun --multi-prog rank field for count ranks starting at first:
+# "first" for one rank, else "first-last". One line per program (rather than
+# per rank) keeps the file below the 60000 bytes srun accepts.
+function mpmd_rank_range() {
+    local first=$1
+    local count=$2
+
+    if [ "${count}" -eq 1 ]; then
+        printf '%s\n' "${first}"
+    else
+        printf '%s-%s\n' "${first}" "$((first + count - 1))"
+    fi
+}
+
+# Remove the SST contact files (*.sst) an earlier, interrupted run left in the
+# run directory, so that the new run cannot pick them up.
+function mpmd_remove_stale_sst() {
+    local run_dir=$1
+    local sst_file
+
+    for sst_file in "${run_dir}"/*.sst; do
+        [ -e "${sst_file}" ] || continue
+        echo "Removing stale SST contact file: ${sst_file}"
+        rm -f "${sst_file}"
+    done
+}
+
+# Report the outcome of an MPMD launch whose output went to a log file. Neko's
+# error lines are copied to stderr, where scripts/functions.sh looks for them
+# (the optimiser's runtime-limit message among them), and a failed launch is
+# reported there with its exit status, which is returned.
+function mpmd_report_launch() {
+    local rc=$1
+    local log_file=$2
+    local launcher=$3
+
+    grep -aiE '\*\*\* error' "${log_file}" >&2 || true
+    if [ "${rc}" -ne 0 ]; then
+        echo "Error: the MPMD launch through ${launcher} failed with exit" \
+            "status ${rc}. See ${log_file}." >&2
+    fi
+    return "${rc}"
 }
 
 function mpmd_launch_shared() {
@@ -212,7 +322,6 @@ function mpmd_launch_shared() {
     local py_ranks=$4
     local neko_ranks=$5
     local log_file=$6
-    local total_ranks=$((py_ranks + neko_ranks))
     local abs_case_path
     local abs_case_dir
     local abs_py_script
@@ -220,12 +329,14 @@ function mpmd_launch_shared() {
     local pyexe
     local launcher
     local startup_delay
+    local py_threads
     local py_cmd
     local neko_cmd
+    local log_var
     local conf_file
     local rc
-    local i
-    local -a mpirun_cmd
+    local -a launcher_flags
+    local -a launch_cmd
 
     if [ "${py_ranks}" -lt 1 ] || [ "${neko_ranks}" -lt 1 ]; then
         echo "Error: both Python and Neko need at least one MPI rank." >&2
@@ -239,6 +350,10 @@ function mpmd_launch_shared() {
     pyexe=$(mpmd_python_exe) || return 1
     launcher=$(mpmd_selected_launcher) || return 1
     startup_delay=${NEKO_STARTUP_DELAY:-0}
+    py_threads=${PY_THREADS:-1}
+    read -r -a launcher_flags <<< "${NEKO_LAUNCHER_FLAGS:-}"
+
+    mpmd_remove_stale_sst "${abs_case_dir}"
 
     # The launcher assigns MPMD roles; it does not split communicators. Neko
     # and the Python peer must perform matching MPI collectives after startup.
@@ -246,18 +361,39 @@ function mpmd_launch_shared() {
     printf -v py_cmd \
         'cd %q && exec /usr/bin/env NEKO_COMM_ID=1 NEKO_CTRL_PEER_ROOT=%q ' \
         "${abs_case_dir}" "${py_ranks}"
+    printf -v py_cmd '%sOMP_NUM_THREADS=%q OPENBLAS_NUM_THREADS=%q ' \
+        "${py_cmd}" "${py_threads}" "${py_threads}"
+    # Passed on explicitly: mpirun does not forward the environment to the
+    # ranks on other nodes.
+    if [ -n "${NEKO_POD_OPEN_TIMEOUT:-}" ]; then
+        printf -v py_cmd '%sNEKO_POD_OPEN_TIMEOUT=%q ' \
+            "${py_cmd}" "${NEKO_POD_OPEN_TIMEOUT}"
+    fi
     printf -v py_cmd '%s%q %q %q' \
         "${py_cmd}" "${pyexe}" "${abs_py_script}" "${abs_case_path}"
 
     printf -v neko_cmd \
         'cd %q && sleep %q && exec /usr/bin/env NEKO_COMM_ID=0 ' \
         "${abs_case_dir}" "${startup_delay}"
-    printf -v neko_cmd '%sNEKO_CTRL_PEER_ROOT=0 %q %q' \
+    # Passed on explicitly for the same reason: one OpenMP thread per Neko
+    # rank unless the user asks for more, and the log settings, without
+    # which a Neko rank 0 on another node writes both logs to the launch log.
+    printf -v neko_cmd '%sNEKO_CTRL_PEER_ROOT=0 OMP_NUM_THREADS=%q ' \
+        "${neko_cmd}" "${OMP_NUM_THREADS:-1}"
+    for log_var in NEKO_LOG_FILE NEKO_LOG_LEVEL \
+        NEKO_TOP_LOG_FILE NEKO_TOP_LOG_LEVEL; do
+        if [ -n "${!log_var:-}" ]; then
+            printf -v neko_cmd '%s%s=%q ' \
+                "${neko_cmd}" "${log_var}" "${!log_var}"
+        fi
+    done
+    printf -v neko_cmd '%s%q %q' \
         "${neko_cmd}" "${abs_neko_exe}" "${abs_case_path}"
 
     if [ "${launcher}" = "mpirun" ]; then
-        mpirun_cmd=(
+        launch_cmd=(
             mpirun
+            "${launcher_flags[@]}"
             --tag-output
             -n "${py_ranks}"
             /bin/bash
@@ -269,26 +405,34 @@ function mpmd_launch_shared() {
             -c
             "${neko_cmd}"
         )
+    else
+        conf_file=$(mktemp "${TMPDIR:-/tmp}/mpmd.XXXXXX.conf") || return 1
+        {
+            printf '%s /bin/bash -c %q\n' \
+                "$(mpmd_rank_range 0 "${py_ranks}")" "${py_cmd}"
+            printf '%s /bin/bash -c %q\n' \
+                "$(mpmd_rank_range "${py_ranks}" "${neko_ranks}")" \
+                "${neko_cmd}"
+        } > "${conf_file}"
 
-        printf 'Launching shared MPI job:'
-        printf ' %q' "${mpirun_cmd[@]}"
-        printf '\n'
-        "${mpirun_cmd[@]}" > "${log_file}" 2>&1
-        return $?
+        launch_cmd=(
+            srun
+            "${launcher_flags[@]}"
+            --unbuffered
+            --multi-prog
+            "${conf_file}"
+        )
     fi
 
-    conf_file=$(mktemp "${TMPDIR:-/tmp}/mpmd.XXXXXX.conf") || return 1
-    {
-        for ((i = 0; i < py_ranks; i++)); do
-            printf '%s /bin/bash -c %q\n' "${i}" "${py_cmd}"
-        done
-        for ((i = py_ranks; i < total_ranks; i++)); do
-            printf '%s /bin/bash -c %q\n' "${i}" "${neko_cmd}"
-        done
-    } > "${conf_file}"
+    printf 'Launching shared MPI job:'
+    printf ' %q' "${launch_cmd[@]}"
+    printf '\n'
 
-    srun --unbuffered --multi-prog "${conf_file}" > "${log_file}" 2>&1
-    rc=$?
-    rm -f "${conf_file}"
-    return ${rc}
+    rc=0
+    "${launch_cmd[@]}" > "${log_file}" 2>&1 || rc=$?
+    if [ -n "${conf_file:-}" ]; then
+        rm -f "${conf_file}"
+    fi
+
+    mpmd_report_launch "${rc}" "${log_file}" "${launcher}"
 }

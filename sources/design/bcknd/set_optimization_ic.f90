@@ -36,7 +36,7 @@
 module optimization_ic
   use gather_scatter, only : gs_t, GS_OP_ADD
   use neko_config, only : NEKO_BCKND_DEVICE
-  use num_types, only : rp
+  use num_types, only : rp, dp
   use device_math, only : device_col2
   use device, only : device_memcpy, HOST_TO_DEVICE
   use field, only : field_t
@@ -49,7 +49,7 @@ module optimization_ic
   use point_zone, only: point_zone_t
   use point_zone_registry, only: neko_point_zone_registry
   use registry, only: neko_registry
-  use logger, only: neko_log, LOG_SIZE
+  use nekotop_logger, only: nekotop_log, LOG_SIZE
   use fld_file_data, only: fld_file_data_t
   use fld_file, only: fld_file_t
   use checkpoint, only: chkp_t
@@ -93,7 +93,8 @@ contains
     real(kind=rp) :: ic_value
     character(len=:), allocatable :: read_str
     character(len=:), allocatable :: fname, mesh_fname
-    real(kind=rp) :: zone_value, tol
+    real(kind=rp) :: zone_value
+    real(kind=dp) :: tol
     logical :: interpolate
 
     call json_get(params, "type", type)
@@ -113,7 +114,7 @@ contains
     case ('field')
        call json_get(params, 'file_name', fname)
        call json_get_or_default(params, 'interpolate', interpolate, .false.)
-       call json_get_or_default(params, 'tolerance', tol, 0.000001_rp)
+       call json_get_or_default(params, 'tolerance', tol, 0.000001_dp)
        call json_get_or_default(params, 'mesh_file_name', mesh_fname, "none")
 
        call set_optimization_ic_fld(fld, fname, interpolate, tol, mesh_fname)
@@ -166,9 +167,9 @@ contains
     integer :: n
     character(len=LOG_SIZE) :: log_buf
 
-    call neko_log%message("Type : uniform")
+    call nekotop_log%message("Type : uniform")
     write (log_buf, '(A,ES12.6)') "Value: ", ic_value
-    call neko_log%message(log_buf)
+    call nekotop_log%message(log_buf)
 
     fld = ic_value
     n = fld%dof%size()
@@ -197,18 +198,21 @@ contains
     class(point_zone_t), pointer :: zone
     integer :: size
 
-    call neko_log%message("Type      : point_zone")
+    call nekotop_log%message("Type      : point_zone")
     write (log_buf, '(A,ES12.6)') "Base value: ", base_value
-    call neko_log%message(log_buf)
-    call neko_log%message("Zone name : " // trim(zone_name))
+    call nekotop_log%message(log_buf)
+    log_buf = "Zone name : " // trim(zone_name)
+    call nekotop_log%message(log_buf)
     write (log_buf, '(A,ES12.6)') "Zone value: ", zone_value
-    call neko_log%message(log_buf)
+    call nekotop_log%message(log_buf)
 
     size = fld%dof%size()
     zone => neko_point_zone_registry%get_point_zone(trim(zone_name))
 
     call set_optimization_ic_uniform(fld, base_value)
     call cfill_mask(fld%x, zone_value, size, zone%mask%get(), zone%size)
+
+    nullify(zone)
 
   end subroutine set_optimization_ic_point_zone
 
@@ -231,10 +235,11 @@ contains
     type(field_t), intent(inout) :: fld
     character(len=*), intent(in) :: file_name
     logical, intent(in) :: interpolate
-    real(kind=rp), intent(in) :: tolerance
+    real(kind=dp), intent(in) :: tolerance
     character(len=*), intent(inout) :: mesh_file_name
 
     character(len=LOG_SIZE) :: log_buf
+    character(len=NEKO_FNAME_LEN) :: fname_buf
     integer :: sample_idx, sample_mesh_idx
     type(fld_file_data_t) :: fld_data
     type(file_t) :: f
@@ -249,10 +254,11 @@ contains
     type(interpolator_t) :: space_interp
     ! ----
 
-    call neko_log%message("Type         : field")
-    call neko_log%message("File name    : " // trim(file_name))
+    call nekotop_log%message("Type         : field")
+    fname_buf = "File name    : " // trim(file_name)
+    call nekotop_log%message(fname_buf)
     write (log_buf, '(A,L1)') "Interpolation: ", interpolate
-    call neko_log%message(log_buf)
+    call nekotop_log%message(log_buf)
 
     ! Extract sample index from the file name
     sample_idx = extract_fld_file_index(file_name, -1)
@@ -285,10 +291,9 @@ contains
           end if
 
           write (log_buf, '(A,ES12.6)') "Tolerance     : ", tolerance
-          call neko_log%message(log_buf)
-          write (log_buf, '(A,A)') "Mesh file     : ", &
-               trim(mesh_file_name)
-          call neko_log%message(log_buf)
+          call nekotop_log%message(log_buf)
+          fname_buf = "Mesh file     : " // trim(mesh_file_name)
+          call nekotop_log%message(fname_buf)
 
        end if ! if mesh_file_name .eq. none
 
@@ -317,8 +322,9 @@ contains
        call neko_error("The fld file must match the current mesh! " // &
             "Use 'interpolate': 'true' to enable interpolation.")
     else if (.not. mesh_mismatch .and. interpolate) then
-       call neko_log%warning("You have activated interpolation but you " // &
-            "might still be using the same mesh.")
+       log_buf = "You have activated interpolation but you " // &
+            "might still be using the same mesh."
+       call nekotop_log%warning(log_buf)
     end if
 
 
@@ -330,10 +336,12 @@ contains
           if (.not. ft%dp_precision) then
              call neko_warning("The coordinates read from the field file " // &
                   "are in single precision.")
-             call neko_log%message("It is recommended to use a mesh in " // &
-                  "double precision for better interpolation results.")
-             call neko_log%message("If the interpolation does not work, " // &
-                  "you can try to increase the tolerance.")
+             log_buf = "Use a mesh in double precision for better " // &
+                  "interpolation results."
+             call nekotop_log%message(log_buf)
+             log_buf = "If the interpolation does not " // &
+                  "work, you can try to increase the tolerance."
+             call nekotop_log%message(log_buf)
           end if
        class default
        end select

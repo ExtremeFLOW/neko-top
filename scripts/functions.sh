@@ -4,32 +4,25 @@
 # Define the run function
 
 function run {
-    set +e # Do not exit on error
 
     # Find the case file and define the log file
-    casefile=($(find . -name "*.case" -or -name "*.json"))
+    casefile=($(find . -maxdepth 1 -name "*.case" -or -name "*.json"))
     if [[ ${#casefile[@]} -eq 0 ]]; then
         printf >&2 "ERROR: No case file found.\n"
         return 1
     elif [[ ${#casefile[@]} -eq 1 ]]; then
         casefile=${casefile[0]}
-        logfile=$(basename -- ${casefile%.*}).log
-    else
-        logfile=$(basename -- $(dirname $(realpath $0))).log
     fi
 
-    # Check for recoverable errors in the error log
-    if [ -s error.log ]; then
-        grep "ERROR: Optimizer stopped after reaching the maximum runtime" \
-            error.log >/dev/null || return 1
+    # Neko and Neko-TOP log to separate files. A log file set by the user in
+    # NEKO_LOG_FILE or NEKO_TOP_LOG_FILE takes precedence over the default.
+    logfile=${NEKO_LOG_FILE:-neko.log}
+    nekotop_logfile=${NEKO_TOP_LOG_FILE:-neko-top.log}
 
-        # If the error is recoverable, clear the error log and continue
-        echo "" > error.log
-    fi
+    if [[ -f "$logfile" || -f "$nekotop_logfile" || -s error.log ]] || \
+        [[ -s output.log && "$(head -n 1 output.log)" != "Ready" ]]; then
 
-    if [ -f "$logfile" ]; then
         # Move old log files to folder with counter padded to 2 digits
-
         old_run=run_$(find ./ -maxdepth 1 -type d -name "run_*" | wc -l)
         old_run=$(printf "%s_%02d" "run" $((10#${old_run#run_} + 1)))
         mkdir -p ./$old_run
@@ -37,6 +30,11 @@ function run {
         find ./ -maxdepth 1 -not -empty -type f -name "*.log" \
             -not -name "output.log" -not -name "error.log" \
             -exec mv -ft ./$old_run {} \;
+
+        # A log file set by the user need not end in .log
+        for f in "$logfile" "$nekotop_logfile"; do
+            if [ -s "$f" ]; then mv -f "$f" ./$old_run/; fi
+        done
         cp -ft ./$old_run output.log
         [ -s error.log ] && cp -ft ./$old_run error.log
 
@@ -47,12 +45,23 @@ function run {
     # Run the example
     printf "Executing Neko.\n" > ./output.log
     printf "See $logfile for the status output.\n"
+    printf "See $nekotop_logfile for the Neko-TOP status output.\n"
     export NEKO_LOG_FILE=$logfile
+    export NEKO_TOP_LOG_FILE=$nekotop_logfile
+
+    # Run with one OpenMP thread per rank unless the environment, e.g. a job
+    # script, asks for another count. Only matters if Neko is built with OpenMP.
+    export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 
     # ------------------------------------------------------------------------ #
     # Set up the environment and find neko
-    prepare 2>error.log || return 1
-    if [ -s ./error.log ]; then
+    prepare 2>error.log
+    prep_status=$?
+    if [ $prep_status -ne 0 ]; then
+        printf "ERROR: Preparation failed with exit status %d.\n" \
+            $prep_status | tee -a error.log
+        return 1
+    elif [ -s ./error.log ]; then
         printf "ERROR: An error occured during preparation.\n"
         printf "See error.log for details.\n"
         return 1
@@ -78,11 +87,11 @@ function run {
 
     elif [ -n "$(which mpirun 2>/dev/null)" ]; then
         # Look for the number of cores to use
-        if [ ! -z "$NPROCS" ]; then
+        if [ -n "$NPROCS" ]; then
             ncores=$NPROCS
-        elif [ ! -z "$CUDA_VISIBLE_DEVICES" ]; then
+        elif [ -n "$CUDA_VISIBLE_DEVICES" ]; then
             ncores=$(echo $CUDA_VISIBLE_DEVICES | tr "," "\n" | wc -l)
-        elif [ ! -z "$LSB_DJOB_NUMPROC" ]; then
+        elif [ -n "$LSB_DJOB_NUMPROC" ]; then
             ncores=$LSB_DJOB_NUMPROC
         else
             nsockets="$(lscpu | grep "Socket(s)" | awk '{print $2}')"
@@ -90,28 +99,35 @@ function run {
             ncores=$((nsockets * ncores))
         fi
 
-        if [ -z "$ncores" ]; then
-            ncores=1
-        fi
-
-        mpirun --tag-output -n $ncores $neko $casefile 2>error.log
-
-        # Remove all lines printed from mpi rank > 0 and remove the mpi tag
-        sed -i '/^\[[0-9]*,[1-9]*\]/d' error.log
-        sed -i 's/\[1,0\]<stderr>://g' error.log
-
+        mpirun -n ${ncores:-1} $neko $casefile 2>error.log
     else
         $neko $casefile 2>error.log
-
     fi
     TIME_END=$(date +%s)
 
     # ------------------------------------------------------------------------ #
     # Check for errors and normal end
 
-    if [ -s ./error.log ]; then
-        printf "ERROR: An error occurred during execution.\n"
-        printf "See error.log for details.\n"
+    # Check for recoverable errors in the error log
+    if [[ -s error.log ]]; then
+        RECOVERABLE_LIST=(
+            "Optimizer stopped due to runtime limit"
+        )
+        for string in "${RECOVERABLE_LIST[@]}"; do
+            grep -qm 1 "$string" error.log && RECOVERABLE=true
+        done
+
+        if [ "$RECOVERABLE" == true ]; then
+            printf "\nRecoverable error found\n"
+            if [[ "$SCHEDULER" == "slurm" ]]; then
+                scontrol requeue "$SLURM_JOB_ID"
+                echo "Job have been requeued: ${SLURM_RESTART_COUNT:-0}"
+            fi
+            exit 37
+        else
+            printf "ERROR: An error occurred during execution.\n"
+            printf "See error.log for details.\n"
+        fi
         return 1
     fi
 
@@ -177,6 +193,7 @@ function prepare {
     # Ensure the environment is set up
 
     source $MAIN_DIR/scripts/dependencies.sh
+    check_system_dependencies
     find_json_fortran
     find_neko
 
@@ -285,7 +302,19 @@ function cleanup {
 
     # Move all files which are not the error or executable files to the log
     # folder
-    rsync -a --no-links --remove-source-files \
+    mkdir -p $results
+
+    # Attempt to move files and directories, but do not fallback to copying.
+    mv -t $results --no-copy $(find ./ -maxdepth 1 -type d) 2>/dev/null || true
+    mv -t $results --no-copy $(find ./ -maxdepth 1 -type f \
+        -not -name "error.log" \
+        -not -name "output.log" \
+        -not -name "*.smod" \
+        -not -name "neko") 2>/dev/null || true
+
+    # Copy files and directories which could not be moved.
+    rsync -arm --remove-source-files \
+        --include "run_*/*" \
         --exclude "output.log" \
         --exclude "error.log" \
         --exclude "neko" \

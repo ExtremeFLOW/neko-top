@@ -1,6 +1,6 @@
 !> @file scalar_mixing_objective_function.f90
 !! @copyright
-!! Copyright (c) 2025, The Neko-TOP Authors
+!! Copyright (c) 2025-2026, The Neko-TOP Authors
 !! All rights reserved.
 !!
 !! Redistribution and use in source and binary forms, with or without
@@ -36,12 +36,12 @@
 !! \f$ F = \frac{1}{|\Omega_{obj}|}\int_{\Omega_{obj}}
 !! \frac{1}{2}\left(\phi - \phi_{ref}\right)^2 d\Omega, \f$
 module scalar_mixing_objective
-  use num_types, only: rp
+  use num_types, only: rp, dp
   use objective, only: objective_t
   use simulation_m, only: simulation_t
   use design, only: design_t
   use json_module, only: json_file
-  use json_utils, only: json_get_or_default
+  use json_utils, only: json_get, json_get_or_default
   use field, only: field_t
   use field_math, only: field_copy, field_cadd, field_col2, field_cmult
   use neko_config, only: NEKO_BCKND_DEVICE
@@ -67,11 +67,11 @@ module scalar_mixing_objective
      private
 
      !> pointer to the primal passive scalar fields \f$\phi\f$
-     type(field_t), pointer :: phi
+     type(field_t), pointer :: phi => null()
      !> Target concentration in the optimized region \f$\phi_{ref}\f$
      real(kind=rp) :: phi_ref
      !> Coefficients defined on a given mesh
-     class(coef_t), pointer :: coef
+     class(coef_t), pointer :: coef => null()
      !> Volume of the domain \f$|\Omega_{obj}|\f$
      real(kind=rp) :: domain_volume
      !> name of the scalar field being acted on
@@ -81,7 +81,9 @@ module scalar_mixing_objective
      ! THESE SHOULD BE DELETED WHEN THE DESIGN UPDATE COMES IN.
      ! These sensitivity should return zero, and the simulation
      ! should compute the u u_adj component
-     type(field_t), pointer :: u, v, w, u_adj, v_adj, w_adj
+     type(field_t), pointer :: u => null(), v => null(), w => null()
+     type(field_t), pointer :: u_adj => null(), v_adj => null(), &
+          w_adj => null()
 
    contains
 
@@ -116,23 +118,27 @@ contains
     type(simulation_t), target, intent(inout) :: simulation
     real(kind=rp) :: weight
     real(kind=rp) :: phi_ref
-    real(kind=rp) :: start_time, end_time
+    real(kind=dp) :: start_time, end_time
     character(len=:), allocatable :: name
     character(len=:), allocatable :: mask_name
     character(len=:), allocatable :: scalar_name
 
-    call nekotop_continuation%json_get_or_register(json, 'weight', &
-         this%weight, weight, 1.0_rp)
     call json_get_or_default(json, "mask_name", mask_name, "")
-    call json_get_or_default(json, "target_concentration", phi_ref, 0.5_rp)
+    call json_get(json, "phi_ref", phi_ref)
     call json_get_or_default(json, "name", name, "Scalar Mixing")
     call json_get_or_default(json, "scalar_name", scalar_name, "s")
-    call json_get_or_default(json, "start_time", start_time, 0.0_rp)
-    call json_get_or_default(json, "end_time", end_time, huge(0.0_rp))
+    call json_get_or_default(json, "start_time", start_time, 0.0_dp)
+    call json_get_or_default(json, "end_time", end_time, huge(0.0_dp))
 
     ! initialize
-    call this%init_from_attributes(design, simulation, weight, name, &
+    call this%init_from_attributes(design, simulation, 1.0_rp, name, &
          mask_name, phi_ref, scalar_name, start_time, end_time)
+
+    ! The weight is registered last, as init_from_attributes frees the
+    ! objective and freeing deregisters the weight.
+    call nekotop_continuation%json_get_or_register(json, 'weight', &
+         this%weight, weight, 1.0_rp)
+    this%weight = weight
   end subroutine scalar_mixing_init_json_sim
 
   !> The actual constructor.
@@ -156,16 +162,22 @@ contains
     character(len=*), intent(in) :: mask_name
     real(kind=rp), intent(in) :: phi_ref
     character(len=*), intent(in) :: scalar_name
-    real(kind=rp), intent(in) :: start_time
-    real(kind=rp), intent(in) :: end_time
+    real(kind=dp), intent(in) :: start_time
+    real(kind=dp), intent(in) :: end_time
 
     type(adjoint_mixing_scalar_source_term_t) :: adjoint_forcing
+    real(kind=rp) :: forcing_start, forcing_end
     integer :: i_scalar, i_adjoint_scalar
+    character(len=:), allocatable :: scalar_name_copy
 
     ! Start by checking if the adjoint scalar has been initialized
     if (.not.allocated(simulation%adjoint_case%adjoint_scalars)) then
        call neko_error("adjoint passive scalar not initialized")
     end if
+
+    ! Copy before free, in case the argument is this%scalar_name.
+    scalar_name_copy = trim(scalar_name)
+    call this%free()
 
     ! Call the base initializer
     call this%init_base(name, design%size(), weight, mask_name, &
@@ -181,7 +193,7 @@ contains
        this%domain_volume = this%coef%volume
     end if
 
-    this%scalar_name = trim(scalar_name)
+    call move_alloc(scalar_name_copy, this%scalar_name)
 
     ! figure out the index associated with the scalar and adjoint scalar.
     call get_scalar_indicies(i_scalar, i_adjoint_scalar, simulation%scalars, &
@@ -199,15 +211,16 @@ contains
       this%phi => simulation%scalars%scalar_fields(i_scalar)%scalar%s
 
       ! Initialize the scalar mixing adjoint source term
+      call this%get_forcing_window(simulation, forcing_start, forcing_end)
       call adjoint_forcing%init_from_components(f_phi_adj, this%phi, &
-           this%get_weight(), this%phi_ref, this%mask, this%has_mask, &
-           this%coef, this%start_time, this%end_time)
+           this%weight, this%phi_ref, this%mask, this%has_mask, &
+           this%coef, forcing_start, forcing_end, this%forcing_scale)
 
     end associate
 
     ! append adjoint source term to the adjoint passive scalar equation
-    call simulation%adjoint_scalars%adjoint_scalar_fields(i_adjoint_scalar) &
-         %source_term%add_source_term(adjoint_forcing)
+    call this%add_forcing(simulation%adjoint_scalars% &
+         adjoint_scalar_fields(i_adjoint_scalar)%source_term, adjoint_forcing)
 
     !--------------------------------------------------------------------------
     ! THIS SHOULD BE REPLACED WHEN THE DESIGN UPDATE OCCURS
@@ -220,6 +233,7 @@ contains
   end subroutine scalar_mixing_init_attributes
 
   !> Destructor.
+  !! @param this The objective.
   subroutine scalar_mixing_free(this)
     class(scalar_mixing_objective_t), intent(inout) :: this
     call this%free_base()
@@ -231,6 +245,9 @@ contains
     this%u_adj => null()
     this%v_adj => null()
     this%w_adj => null()
+    this%coef => null()
+
+    if (allocated(this%scalar_name)) deallocate(this%scalar_name)
 
   end subroutine scalar_mixing_free
 

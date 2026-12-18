@@ -47,10 +47,11 @@ module adjoint_scalar_convection_source_term
   use field_math, only: field_subcol3, field_sub2, field_col3
   use operators, only: grad, dudxyz
   use utils, only: neko_error
+  use gather_scatter, only: GS_OP_ADD
   use scratch_registry, only: neko_scratch_registry, scratch_registry_t
   use neko_config, only: NEKO_BCKND_DEVICE
-  use math, only: col2, invcol2
-  use device_math, only: device_col2, device_invcol2
+  use math, only: col2
+  use device_math, only: device_col2
   implicit none
   private
   public :: adjoint_scalar_convection_source_term_allocate
@@ -85,7 +86,7 @@ module adjoint_scalar_convection_source_term
      type(scratch_registry_t), pointer :: scratch_GL
 
    contains
-     !> The common constructor using a JSON object.
+     !> The constructor from JSON, which stops with an error.
      procedure, pass(this) :: init => &
           adjoint_scalar_convection_source_term_init_from_json
      !> The constructor from type components.
@@ -106,7 +107,8 @@ contains
     allocate(adjoint_scalar_convection_source_term_t::obj)
   end subroutine adjoint_scalar_convection_source_term_allocate
 
-  !> The common constructor using a JSON object.
+  !> The constructor from JSON, which stops with an error: the adjoint case
+  !! adds the term itself, from components, when case.adjoint_scalar is set.
   !! @param this The object.
   !! @param json The JSON object for the source.
   !! @param fields A list of fields for adding the source values.
@@ -120,13 +122,9 @@ contains
     type(coef_t), intent(in), target :: coef
     character(len=*), intent(in) :: variable_name
 
-    ! this is a bit weird... because I don't think this should come from the
-    ! JSON.
-    ! Maybe we should think of all these source terms as only "appendable"
-    !
-    ! Because we'll never have the whole case here, so we'll never be able
-    ! init from components anyway...
-
+    call neko_error("The adjoint_scalar_convection source term cannot be " // &
+         "built from JSON; the adjoint case adds it when " // &
+         "case.adjoint_scalar is set.")
 
   end subroutine adjoint_scalar_convection_source_term_init_from_json
 
@@ -244,11 +242,16 @@ contains
        if (NEKO_BCKND_DEVICE .eq. 1) then
           call device_col2(accumulate%x_d, this%c_Xh_GL%B_d, n_GL)
           call this%GLL_to_GL%map(work%x, accumulate%x, nel, this%Xh_GLL)
-          call device_invcol2(work%x_d, this%coef%B_d, work%size())
+          ! Sum contributions from adjoining elements at shared dofs before
+          ! normalizing.
+          call this%coef%gs_h%op(work, GS_OP_ADD)
+          call device_col2(work%x_d, this%coef%Binv_d, work%size())
        else
           call col2(accumulate%x, this%c_Xh_GL%B, n_GL)
           call this%GLL_to_GL%map(work%x, accumulate%x, nel, this%Xh_GLL)
-          call invcol2(work%x, this%coef%B, work%size())
+          ! See comment in the device branch above.
+          call this%coef%gs_h%op(work, GS_OP_ADD)
+          call col2(work%x, this%coef%Binv, work%size())
        end if
        call field_sub2(fu, work)
 
@@ -260,11 +263,16 @@ contains
        if (NEKO_BCKND_DEVICE .eq. 1) then
           call device_col2(accumulate%x_d, this%c_Xh_GL%B_d, n_GL)
           call this%GLL_to_GL%map(work%x, accumulate%x, nel, this%Xh_GLL)
-          call device_invcol2(work%x_d, this%coef%B_d, work%size())
+          ! Sum contributions from adjoining elements at shared dofs before
+          ! normalizing.
+          call this%coef%gs_h%op(work, GS_OP_ADD)
+          call device_col2(work%x_d, this%coef%Binv_d, work%size())
        else
           call col2(accumulate%x, this%c_Xh_GL%B, n_GL)
           call this%GLL_to_GL%map(work%x, accumulate%x, nel, this%Xh_GLL)
-          call invcol2(work%x, this%coef%B, work%size())
+          ! See comment in the device branch above.
+          call this%coef%gs_h%op(work, GS_OP_ADD)
+          call col2(work%x, this%coef%Binv, work%size())
        end if
        call field_sub2(fv, work)
 
@@ -276,11 +284,16 @@ contains
        if (NEKO_BCKND_DEVICE .eq. 1) then
           call device_col2(accumulate%x_d, this%c_Xh_GL%B_d, n_GL)
           call this%GLL_to_GL%map(work%x, accumulate%x, nel, this%Xh_GLL)
-          call device_invcol2(work%x_d, this%coef%B_d, work%size())
+          ! Sum contributions from adjoining elements at shared dofs before
+          ! normalizing.
+          call this%coef%gs_h%op(work, GS_OP_ADD)
+          call device_col2(work%x_d, this%coef%Binv_d, work%size())
        else
           call col2(accumulate%x, this%c_Xh_GL%B, n_GL)
           call this%GLL_to_GL%map(work%x, accumulate%x, nel, this%Xh_GLL)
-          call invcol2(work%x, this%coef%B, work%size())
+          ! See comment in the device branch above.
+          call this%coef%gs_h%op(work, GS_OP_ADD)
+          call col2(work%x, this%coef%Binv, work%size())
        end if
        call field_sub2(fw, work)
 
@@ -295,6 +308,9 @@ contains
 
     ! free the scratch
     call neko_scratch_registry%relinquish_field(temp_indices)
+
+    nullify(fu, fv, fw, dsdx, dsdy, dsdz, work, accumulate, fld_GL, s_GL, &
+         s_adj_GL)
   end subroutine adjoint_scalar_convection_source_term_compute
 
 end module adjoint_scalar_convection_source_term
