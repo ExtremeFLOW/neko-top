@@ -4,9 +4,13 @@
 #
 # Started in the background by the job script, on the node the batch script
 # runs on (the first node of the job), with the PID of the job script as its
-# argument. It samples until that process ends and writes one tab-separated
-# line every MONITOR_INTERVAL seconds to $MONITOR_DIR/node_<hostname>.tsv. All
-# sizes are MiB.
+# argument, from the folder of the run. It samples until that process ends,
+# the job script stops it, or $MONITOR_DIR is removed, and appends one
+# tab-separated line every MONITOR_INTERVAL seconds to
+# $MONITOR_DIR/node_<hostname>.tsv, after a header line if that file is new or
+# empty. The job script points MONITOR_DIR at a live folder outside the folder
+# of the run and appends the file to pilot_metrics/ once it has stopped this
+# script. All sizes are MiB.
 #
 # Columns:
 #   epoch                  Unix time of the sample
@@ -71,8 +75,7 @@ function sample {
 }
 
 # ---------------------------------------------------------------------------- #
-# Sample until the watched process ends, or until the folder is moved to the
-# results at the end of the run.
+# Sample until the watched process ends or the output folder is removed.
 
 [ -s "$out" ] || header >"$out"
 while kill -0 "$watch_pid" 2>/dev/null && [ -d "$(dirname "$out")" ]; do

@@ -67,10 +67,18 @@ fi
 #
 # Everything goes to pilot_metrics/, which ends up in the results folder after
 # a clean end and stays in the log folder otherwise.
+#
+# The memory sampler writes to a live folder beside the log folder, named
+# after the log folder and the job, so that nothing it writes changes a file
+# the clean-up of scripts/functions.sh is moving. pilot_end stops it and then
+# appends its samples to pilot_metrics/. Every part of a requeued job has the
+# same job ID: if a part ends without pilot_end, the next part appends to the
+# same live file and moves it at its end.
 
 export MONITOR_DIR=$(pwd)/pilot_metrics
 export MONITOR_INTERVAL=${MONITOR_INTERVAL:-5}
 mkdir -p "$MONITOR_DIR"
+monitor_live=$(cd .. && pwd)/.${PWD##*/}_monitor_${SLURM_JOB_ID:-$$}
 
 # Job, nodes, code and settings at the start of this part of the job
 {
@@ -86,10 +94,13 @@ mkdir -p "$MONITOR_DIR"
     printf "neko_md5\t%s\n" "$(md5sum ./neko | cut -d' ' -f1)"
 } >"$MONITOR_DIR/job_${SLURM_JOB_ID}_${SLURM_RESTART_COUNT:-0}.tsv" 2>&1 || true
 
-# Memory of the first node, sampled from this batch script until it ends
+# Memory of the first node, sampled from this batch script until it ends or
+# pilot_end stops it
 monitor_pid=""
 if [ -f ./monitor.sh ]; then
-    bash ./monitor.sh $$ </dev/null >/dev/null 2>>"$MONITOR_DIR/monitor.err" &
+    mkdir -p "$monitor_live"
+    MONITOR_DIR=$monitor_live bash ./monitor.sh $$ </dev/null >/dev/null \
+        2>>"$monitor_live/monitor.err" &
     monitor_pid=$!
 fi
 
@@ -102,21 +113,42 @@ EOF
 
 chmod +x ./select_gpu
 
-# The summary and the Slurm accounting when the script exits, whatever the
-# reason. After a clean end the cleanup has moved the files to the results
-# folder. A requeue (exit status 37) ends the script soon after, so it only
-# gets the summary.
+# The samples, the summary and the Slurm accounting when the script exits,
+# whatever the reason. After a clean end (exit status 0) the clean-up has
+# moved the files to the results folder, and they go there; otherwise (a
+# requeue with exit status 37, a failure) they go to the log folder. The
+# sampler is stopped before anything is written, and its live file is appended
+# to pilot_metrics/node_<hostname>.tsv, with the header only if that file is
+# new. A requeue ends the script soon after, so it gets no Slurm accounting.
 function pilot_end {
     local status=$?
-    local dest
+    local dest f node moved=true
     rm -f ./select_gpu
-    if [ -n "$monitor_pid" ]; then kill "$monitor_pid" 2>/dev/null || true; fi
+    if [ -n "$monitor_pid" ]; then
+        kill "$monitor_pid" 2>/dev/null || true
+        wait "$monitor_pid" 2>/dev/null || true
+    fi
 
     dest=$(pwd)
-    if [[ -n "${RPATH:-}" && -d "$RPATH/$example/pilot_metrics" ]]; then
+    if [[ $status -eq 0 && -n "${RPATH:-}" && \
+        -d "$RPATH/$example/pilot_metrics" ]]; then
         dest=$RPATH/$example
     fi
     mkdir -p "$dest/pilot_metrics"
+
+    # The live folder is kept if its files could not be appended.
+    if [ -d "$monitor_live" ]; then
+        for f in "$monitor_live"/node_*.tsv "$monitor_live"/monitor.err; do
+            [ -s "$f" ] || continue
+            node=$dest/pilot_metrics/$(basename "$f")
+            if [[ -s "$node" && "$f" == *.tsv ]]; then
+                tail -n +2 "$f" >>"$node" || moved=false
+            else
+                cat "$f" >>"$node" || moved=false
+            fi
+        done
+        if [ "$moved" == true ]; then rm -fr "$monitor_live"; fi
+    fi
 
     if [ "$status" -ne 37 ]; then
         sleep 10 # Let Slurm close the accounting of the finished step
