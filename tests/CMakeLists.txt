@@ -14,15 +14,21 @@ set_target_properties(Tests PROPERTIES
     FOLDER "Tests"
 )
 
+# Default the tests to one OpenMP thread per rank, see CTestCustom.cmake. ctest
+# reads the file from the top of the build tree.
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/CTestCustom.cmake
+    ${CMAKE_BINARY_DIR}/CTestCustom.cmake COPYONLY)
+
 # Set the shared test sources directory. This is where modules and other shared
 # test files are located.
 set(SHARED_TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/shared)
 
 # ============================================================================ #
-# Add subdirectories for unit and regression tests.
+# Add subdirectories for unit, regression and install tests.
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/unit)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/regression)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/install)
 
 # The case-file schema tests are pytest tests that need neither pFUnit nor MPI.
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/schema)

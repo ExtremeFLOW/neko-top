@@ -104,7 +104,7 @@
           "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
         },
         "scalar_name": {
-          "description": "Name of the scalar. Default `s`. The value is ignored while the case has one scalar and one adjoint scalar, the only configuration the code runs: get_scalar_indicies then returns (1, 1) without comparing names (neko_ext.f90:523-527). It is compared with the primal scalar names only with several scalars, which abort first (adjoint_case.f90:266-267).",
+          "description": "Name of the scalar. Default `s`. The value is ignored while the case has one scalar and one adjoint scalar, the only configuration the code runs: get_scalar_indicies then returns (1, 1) without comparing names (neko_ext.f90:523-527). It is compared with the primal scalar names only with several scalars, which abort first (adjoint_case.f90:274-275).",
           "type": "string"
         }
       },

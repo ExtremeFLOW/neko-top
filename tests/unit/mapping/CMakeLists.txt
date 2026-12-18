@@ -61,26 +61,34 @@ add_dependencies(Unit
 # Set test properties
 set_tests_properties(mapping_finite_difference PROPERTIES
     LABELS "unit;mapping"
-    ENVIRONMENT "NEKO_LOG_FILE=mapping_finite_difference.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=mapping_finite_difference_neko.log;\
+NEKO_TOP_LOG_FILE=mapping_finite_difference_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(mapping_pde_filter PROPERTIES
     LABELS "unit;mapping"
-    ENVIRONMENT "NEKO_LOG_FILE=mapping_pde_filter.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=mapping_pde_filter_neko.log;\
+NEKO_TOP_LOG_FILE=mapping_pde_filter_neko-top.log"
     TIMEOUT 120
 )
 
-# The suite counts the warnings in its log, so it needs NEKO_LOG_FILE.
+# The suite counts the warnings in its log, so it needs NEKO_TOP_LOG_FILE.
 set_tests_properties(mapping_pde_filter_convergence PROPERTIES
     LABELS "unit;mapping"
-    ENVIRONMENT "NEKO_LOG_FILE=mapping_pde_filter_convergence.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=mapping_pde_filter_convergence_neko.log;\
+NEKO_TOP_LOG_FILE=mapping_pde_filter_convergence_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(mapping_pde_filter_lifecycle PROPERTIES
     LABELS "unit;mapping"
-    ENVIRONMENT "NEKO_LOG_FILE=mapping_pde_filter_lifecycle.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=mapping_pde_filter_lifecycle_neko.log;\
+NEKO_TOP_LOG_FILE=mapping_pde_filter_lifecycle_neko-top.log"
     TIMEOUT 120
 )
 

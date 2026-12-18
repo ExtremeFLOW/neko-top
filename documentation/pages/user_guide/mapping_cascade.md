@@ -183,6 +183,9 @@ A mapping based on the [RAMP](10.1007/s001580100129) taking the form
 \f]
 where \f$q\f$ is a penalty parameter.
 
+The `convex_up` option of earlier versions has been removed, and a case file
+that still sets it stops with an error.
+
 This is increasing, with \f$X_\text{out}(0) = f_\text{min}\f$ (fluid) and
 \f$X_\text{out}(1) = f_\text{max}\f$ (solid), for the convention
 x=0: fluid, x=1: solid. For the converse convention (x=0: solid,
@@ -251,8 +254,8 @@ A smooth Heaviside mapping taking the form,
 where \f$\beta>0\f$ controls the steepness and \f$\eta\in[0,1]\f$ describes
 the threshold.
 
-The mapping can be selected by prescribing `"type": "heaviside_mapping"` and
-has the following input parameters:
+The mapping can be selected by prescribing `"type": "heaviside_mapping"`
+(`"heaviside_projection"` is accepted as an alias) and has the following input parameters:
 
 | Name   | Description                                 | Admissible values | Default value |
 | ------ | ------------------------------------------- | ----------------- | ------------- |

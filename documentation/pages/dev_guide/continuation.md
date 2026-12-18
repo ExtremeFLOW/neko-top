@@ -30,7 +30,8 @@ Each continuation parameter is defined as:
 - A **list of values**
 - A number of iterations per value
 
-At runtime at the end of each optimization iteration:
+At runtime, at the start of each optimization iteration (before the optimizer's
+`step`):
 
 - The scheduler updates all registered parameters
 - Each parameter selects a value based on the current iteration and assigned
@@ -47,12 +48,15 @@ Represents a single continuation-controlled variable.
 
 ```fortran
 type continuation_parameter_t
+   logical :: active = .false.
    character(len=:), allocatable :: name
    real(rp), pointer :: target => null()
    real(rp), allocatable :: values(:)
    integer :: iterations_per_value = 0
 end type
 ```
+A parameter is `active` from `init` until `free`; inactive parameters are
+skipped by `update`.
 
 
 ### 3.2 Continuation Scheduler
@@ -61,8 +65,7 @@ continuation parameters and provides an update functionality that updates all
 registered parameters.
 ```fortran
 type continuation_scheduler_t
-     type(continuation_parameter_t), allocatable :: params(:)
-     integer :: default_iterations = 1
+     type(continuation_parameter_t), allocatable, private :: params(:)
    contains
      procedure :: init => init_scheduler
      procedure :: free => free_scheduler
@@ -70,10 +73,13 @@ type continuation_scheduler_t
      procedure :: register_parameter
      procedure :: deregister
      procedure :: update
-     procedure :: get_param_name
+     procedure :: get_name
+     procedure :: get_value
      procedure :: get_n_params
 end type
 ```
+The default number of iterations per value, set by `init`, is a module-level
+variable (`default_iterations`, initially 1), not a component of the type.
 
 ### 3.3 Global Instance
 A global instance of the continuation scheduler is provided as
@@ -130,6 +136,8 @@ run.
 ```fortran
 call nekotop_continuation%register_parameter(name, target, values, iterations)
 ```
+`iterations` is optional; without it the scheduler's default is used.
+
 It is possible to use `json_get_or_register` function in the scheduler to read
 the parameter from the json file. Note that if the parameter in the json is an
 array, or the name of a vector constant, then it will automatically register in
@@ -165,8 +173,10 @@ deallocated, typically in its destructor:
 ```fortran
 call nekotop_continuation%deregister(target)
 ```
-This removes every parameter that updates `target`, and keeps the others in
-their order. A constructor that frees its object first must register the
+This frees every parameter that updates `target`; the others keep their
+index (the freed entries stay in the array and are skipped by `update`).
+Freeing the scheduler (`free`) while a parameter is still registered is an
+error. A constructor that frees its object first must register the
 parameters after the free, or the free removes the registration it has just
 made.
 
@@ -174,7 +184,9 @@ made.
 ```fortran
 call nekotop_continuation%update(iter)
 ```
-`idx = (iter - 1) / iterations_per_value + 1` `target = values(idx)`
+`idx = (iter - 1) / iterations_per_value + 1`, limited to `size(values)`, and
+then `target = values(idx)`, so the last value persists once the list is
+exhausted.
 
 
 ## 7. JSON Integration
@@ -197,13 +209,17 @@ The case-file side of this is described, for users, in
 ```fortran
 call nekotop_continuation%update(current_iteration)
 ```
+On a restart, the optimizer also calls `update` with the checkpointed
+iteration before re-evaluating the problem (`optimizer_run`).
 ### Logging
 Continuation parameters are appended to log headers and values in the
-`optimizer`.
+`optimizer`, using `get_n_params`, `get_name` and `get_value`.
 
 
 ## 9. Free()
-The scheduler should be freed at the end of the simulation in the driver.
+The scheduler is freed at the end of the simulation in the drivers
+(`sources/drivers/topopt.f90`, `topopt-user.f90`), after every registered
+parameter has been deregistered.
 ```fortran
 call nekotop_continuation%free()
 ```

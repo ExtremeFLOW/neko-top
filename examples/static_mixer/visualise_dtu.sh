@@ -27,11 +27,11 @@
 # Memory specifications. Amount we need and when to kill the
 # program using too much memory.
 
-#BSUB -R "rusage[mem=16GB]"
-#BSUB -M 16GB
+#BSUB -R "rusage[mem=48GB]"
+#BSUB -M 48GB
 
 # Time specifications (hh:mm)
-#BSUB -W 02:00
+#BSUB -W 04:00
 
 # -- Notification options
 
@@ -42,7 +42,7 @@
 
 # Definitions of output files.
 #BSUB -oo output.log
-#BSUB -eo error.err
+#BSUB -eo error.log
 
 # ============================================================================ #
 # Determine if the script is run on the HPC or locally
@@ -114,9 +114,9 @@ for exp in "${experiments[@]}"; do
             fi
 
             # Create the gifs from the generated png files.
-            python $gifmaker --pattern Temperature_[0-9]*.png --fps 25 \
+            python3 $gifmaker --pattern Temperature_[0-9]*.png --fps 25 \
                 --quality high $RESULT_ROOT/$exp/visualisation/${color}/
-            python $gifmaker --pattern Velocity_[0-9]*.png --fps 25 \
+            python3 $gifmaker --pattern Velocity_[0-9]*.png --fps 25 \
                 --quality high $RESULT_ROOT/$exp/visualisation/${color}/
         fi
     done

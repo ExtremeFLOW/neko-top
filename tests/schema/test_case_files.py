@@ -61,18 +61,18 @@ EXPECTED_REJECTED = {
     "tests/unit/sensitivity/unsteady_variable_timestep.case": (
         "variable_timestep",
         "an unsteady run with case.time.variable_timestep aborts "
-        "(simulation.f90:283)"),
+        "(simulation.f90:293)"),
     "tests/unit/sensitivity/unsteady_variable_timestep_without_timestep.case":
     ("variable_timestep",
      "the same abort, without the `timestep` that caps the first step"),
     "tests/unit/sensitivity/unsteady_exact_output_time.case": (
         "exact_output_time",
         "an unsteady run with case.time.exact_output_time aborts "
-        "(simulation.f90:289-297) before Neko asks for a variable timestep"),
+        "(simulation.f90:299-307) before Neko asks for a variable timestep"),
     "tests/unit/sensitivity/unsteady_steady_component.case": (
         "simulation_components",
         "an unsteady run with a `steady` simulation component aborts "
-        "(simulation.f90:301-303)"),
+        "(simulation.f90:311-313)"),
     "tests/unit/sensitivity/brinkman_dissipation_dealias_mismatch.case": (
         "dealias_sensitivity",
         "dealias_sensitivity and dealias_forcing differ "

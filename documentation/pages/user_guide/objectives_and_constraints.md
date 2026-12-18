@@ -46,7 +46,7 @@ and constraints
 
 1. [Volume constraint](@ref constraint_volume)
 
-have currently been implemented in `neko-top`·
+have currently been implemented in `neko-top`.
 Objectives and constraints of your own can be added to this list without
 changing `neko-top`, see
 [Custom objectives and constraints](@ref objectives_custom).

@@ -58,7 +58,9 @@ add_dependencies(Unit volume_constraint_free)
 
 set_tests_properties(volume_constraint_free PROPERTIES
     LABELS "unit;constraints"
-    ENVIRONMENT "NEKO_LOG_FILE=volume_constraint_free.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=volume_constraint_free_neko.log;\
+NEKO_TOP_LOG_FILE=volume_constraint_free_neko-top.log"
     TIMEOUT 120
 )
 

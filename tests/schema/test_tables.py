@@ -42,22 +42,22 @@ ACCEPTED_BY_THE_CODE = [
     ("array_with_iterations", S,
      {"optimization.design.mapping[2].f_max": [1.0, 10.0],
       "optimization.design.mapping[2].f_max_iterations": 2}),
-    # optimizer.f90:550: checkpoint.interval <= 0 disables checkpoints.
+    # optimizer.f90:570: checkpoint.interval <= 0 disables checkpoints.
     ("checkpoint_interval_zero", S,
      {"optimization.solver.checkpoint": {"interval": 0, "format": "h5",
                                          "overwrite": True}}),
     # mma_optimizer.f90:132: max_iterations 0 evaluates the initial design.
     ("max_iterations_zero", S, {"optimization.solver.max_iterations": 0}),
-    # optimizer.f90:428: a full D-H:M:S duration, or none at all.
+    # optimizer.f90:446: a full D-H:M:S duration, or none at all.
     ("max_runtime_days", S, {"optimization.solver.max_runtime": "1-02:03:04"}),
     ("max_runtime_empty", S, {"optimization.solver.max_runtime": ""}),
-    # optimizer.f90:433: empty restart_file means no restart.
+    # optimizer.f90:451: empty restart_file means no restart.
     ("restart_file_empty", S, {"optimization.solver.restart_file": ""}),
     # mma.f90:290: both backends are known to the MMA object.
     ("mma_backend_cpu", S, {"optimization.solver.mma.backend": "cpu"}),
     # mma.f90:291: the other subsolver.
     ("mma_pdip", S, {"optimization.solver.mma.subsolver": "pdip"}),
-    # adjoint_case.f90:408-409,421-430: the layout of case.output_layout.
+    # adjoint_case.f90:416-417,429-438: the layout of case.output_layout.
     ("adjoint_output_format_adios2", S,
      {"case.adjoint_fluid.output_format": "adios2"}),
     # mma.f90:301-302: the dip safeguard, for dip and one constraint.
@@ -104,7 +104,7 @@ ACCEPTED_BY_THE_CODE = [
       "optimization.solver.mma.a0": 0.0}),
     ("mma_c_negative_dip_unconstrained", S,
      {"optimization.constraints": [], "optimization.solver.mma.c": -1.0}),
-    # optimizer.f90:826-861: the longest names that still fit in 256.
+    # optimizer.f90:862-897: the longest names that still fit in 256.
     ("checkpoint_base_233_default_path", S,
      {"optimization.solver.checkpoint.base": "b" * 233}),
     ("checkpoint_path_226_default_base", S,
@@ -116,15 +116,31 @@ ACCEPTED_BY_THE_CODE = [
       "optimization.solver.checkpoint.base": "b" * 40}),
     ("fd_test_tolerance_positive", S,
      {"optimization.fd_test_tolerance": 1.0e-3}),
+    # tests/shared/sensitivity.f90:214-222: the global steps are checked only
+    # when a global direction runs, so a strict `local`-only check needs none.
+    ("fd_test_strict_local_only", S,
+     {"optimization.fd_test_strict": True,
+      "optimization.fd_test_directions": ["local"]}),
+    # sensitivity.f90:214-217: the local steps are checked only when `local`
+    # runs, and :435-438 compare the names without regard to case.
+    ("fd_test_one_local_step_without_local", S,
+     {"optimization.fd_test_perturbations": [1.0e-2],
+      "optimization.fd_test_directions": ["Gradient", " void"]}),
+    ("fd_test_strict_four_global_steps", S,
+     {"optimization.fd_test_strict": True,
+      "optimization.fd_test_global_perturbations":
+          [1.0e-2, 2.0e-3, 5.0e-4, 1.0e-4]}),
+    ("fd_test_local_tolerance_positive", S,
+     {"optimization.fd_test_local_tolerance": 1.0e-4}),
     ("time_window_tolerance_zero", U,
      {"optimization.time_window_test": {"tolerance": 0.0}}),
-    # PDE_filter_mapping.f90:436: ident is initialised by its constructor.
+    # PDE_filter_mapping.f90:437: ident is initialised by its constructor.
     ("pde_filter_ident", S,
      {"optimization.design.mapping[0].preconditioner": "ident"}),
-    # design_brinkman.f90:293: SP/DP spellings.
+    # design_brinkman.f90:294: SP/DP spellings.
     ("design_output_precision_DP", S,
      {"optimization.design.output_precision": "DP"}),
-    # design_brinkman.f90:302: point_zone domain with its zone.
+    # design_brinkman.f90:303: point_zone domain with its zone.
     ("design_domain_full", S,
      {"optimization.design.domain": {"type": "full"}}),
     # set_optimization_ic.f90:108-110
@@ -132,7 +148,7 @@ ACCEPTED_BY_THE_CODE = [
      {"optimization.design.initial_distribution":
       {"type": "point_zone", "base_value": 0.0, "zone_value": 1.0,
        "zone_name": "optimization_domain"}}),
-    # objective.f90:151: an empty mask_name means the whole domain.
+    # objective.f90:161: an empty mask_name means the whole domain.
     ("empty_mask_name", S, {"optimization.objectives[1].mask_name": ""}),
     # steady runs ignore start_time/end_time but read them.
     ("objective_window_in_steady_run", S,
@@ -152,28 +168,28 @@ ACCEPTED_BY_THE_CODE = [
      {"case.adjoint_fluid.boundary_conditions[0]":
       {"type": "velocity_value", "zone_indices": [1, 3, 4, 5, 6],
        "value": "inflow"}}),
-    # adjoint_case.f90:452: output_value goes through the constants lookup.
+    # adjoint_case.f90:460: output_value goes through the constants lookup.
     ("adjoint_output_value_constant", S,
      {"case.adjoint_fluid.output_control": "tsteps",
       "case.adjoint_fluid.output_value": "every"}),
-    # adjoint_fluid_pnpn.f90:437: advection false uses the dummy advection;
+    # adjoint_fluid_pnpn.f90:438: advection false uses the dummy advection;
     # only an OIFS flag aborts.
     ("advection_false", S, {"case.fluid.advection": False}),
     # adjoint_scalar_pnpn_bc_fctry.f90:73: the adjoint scalar `user` BC.
     ("adjoint_scalar_bc_user", S,
      {"case.adjoint_scalar.boundary_conditions[0]":
       {"type": "user", "zone_indices": [1]}}),
-    # adjoint_case.f90:176: a disabled adjoint scalar reads nothing else.
+    # adjoint_case.f90:177: a disabled adjoint scalar reads nothing else.
     ("adjoint_scalar_disabled_with_scalar_disabled", S,
      {"case.scalar.enabled": False,
       "case.adjoint_scalar": {"enabled": False},
       "optimization.objectives[0]": {"type": "viscous_dissipation"}}),
-    # steady_simcomp.f90:126-129
+    # steady_simcomp.f90:141-144
     ("steady_simcomp_keys", S,
      {"case.simulation_components[0].tol": 1.0e-9,
       "case.simulation_components[0].log_frequency": 1,
       "case.simulation_components[0].scalar_coupled": True}),
-    # simulation.f90:271-287
+    # simulation.f90:281-297
     ("unsteady_with_variable_timestep_false", U,
      {"case.time.variable_timestep": False}),
     # checkpoint.f90:161: extra fields are looked up by name, and the
@@ -225,7 +241,7 @@ ACCEPTED_BY_THE_CODE = [
      {"optimization.design.mapping[2].type": "SIMP",
       "optimization.design.mapping[2].q": DEL,
       "optimization.design.mapping[2].p": 1.0}),
-    # design_brinkman.f90:284: `bp` is the same file as `adios2`.
+    # design_brinkman.f90:285: `bp` is the same file as `adios2`.
     ("design_output_format_bp", S,
      {"optimization.design.output_format": "bp"}),
     # steepest_descent_optimizer.f90:194-235: a key against the default of
@@ -238,24 +254,24 @@ ACCEPTED_BY_THE_CODE = [
       "optimization.solver.steepest_descent.xmin": DEL}),
     ("sd_move_limit_initial_alone", U,
      {"optimization.solver.steepest_descent.move_limit": {"initial": 0.05}}),
-    # optimizer.f90:86: 256 characters is the length of the variable.
+    # optimizer.f90:87: 256 characters is the length of the variable.
     ("restart_file_256_characters", S,
      {"optimization.solver.restart_file": "a" * 253 + ".h5"}),
-    # steady_simcomp.f90:276,335: only 0 is a division by zero.
+    # steady_simcomp.f90:305,364: only 0 is a division by zero.
     ("steady_log_frequency_negative", S,
      {"case.simulation_components[0]":
       {"type": "steady", "log_frequency": -10}}),
-    # adjoint_case.f90:473-481: a csv file and a tsteps interval of 1 or more.
+    # adjoint_case.f90:481-489: a csv file and a tsteps interval of 1 or more.
     ("adjoint_norm_file_csv", S,
      {"case.adjoint_fluid.norm_output_control": "tsteps",
       "case.adjoint_fluid.norm_output_file": "norm.csv"}),
     ("adjoint_norm_tsteps_one", S,
      {"case.adjoint_fluid.norm_output_control": "tsteps",
       "case.adjoint_fluid.norm_output_value": 1.0}),
-    # adjoint_case.f90:443-445: `org` reads case.nsamples.
+    # adjoint_case.f90:451-453: `org` reads case.nsamples.
     ("adjoint_output_control_org_with_nsamples", S,
      {"case.adjoint_fluid.output_control": "org", "case.nsamples": 10}),
-    # adjoint_fluid_scheme_incompressible.f90:215-229: the adjoint key wins,
+    # adjoint_fluid_scheme_incompressible.f90:216-230: the adjoint key wins,
     # and Neko resolves the primal constant.
     ("pressure_projection_space_constant_with_adjoint_key", S,
      {"case.fluid.pressure_solver.projection_space_size": "nproj",
@@ -291,16 +307,16 @@ ACCEPTED_BY_THE_CODE = [
     # adjoint_scalar_scheme.f90:370-373: `user` sources are fine.
     ("scalar_user_source_with_adjoint_scalar", S,
      {"case.scalar.source_terms": [{"type": "user"}]}),
-    # adjoint_fluid_pnpn.f90:468-491 and simulation.f90:271,299: the topology
+    # adjoint_fluid_pnpn.f90:469-492 and simulation.f90:281,309: the topology
     # optimisation drivers read these; without `optimization` nothing does.
     ("neko_case_with_unsteady", N, {"unsteady": True}),
     ("neko_case_with_state_recovery", N, {"state_recovery": {}}),
     ("neko_case_with_output_file", N, {"output_file": "pw.txt"}),
     ("neko_case_with_integer_norm_scaling", N, {"norm_scaling": 1}),
-    # time_window_tester.f90:128,137
+    # time_window_tester.f90:130,139
     ("time_window_test_unsteady", U,
      {"optimization.time_window_test": {"tolerance": 1.0e-10}}),
-    # design_brinkman.f90:328-330: without a mapping the cascade is empty.
+    # design_brinkman.f90:329-331: without a mapping the cascade is empty.
     ("design_without_mapping", S, {"optimization.design.mapping": DEL}),
 ]
 
@@ -354,7 +370,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
     # PDE_filter_mapping.f90:136: r is required.
     ("pde_filter_without_r", S,
      {"optimization.design.mapping[0].r": DEL}, "mapping[0]"),
-    # PDE_filter_mapping.f90:436-460: hsmg/phmg are never initialised.
+    # PDE_filter_mapping.f90:437-461: hsmg/phmg are never initialised.
     ("pde_filter_hsmg", S,
      {"optimization.design.mapping[0].preconditioner": "hsmg"}, "mapping[0]"),
     # PDE_filter_mapping.f90:290: coupled solvers abort on the first solve.
@@ -370,7 +386,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
      "mapping[0]"),
     # neko src/krylov/bcknd/cpu/cheby.f90:283,314 and krylov.f90:464: a
     # Chebyshev solve is never reported as converged, so the strict check
-    # (PDE_filter_mapping.f90:412,425-430) aborts at the first application.
+    # (PDE_filter_mapping.f90:413,426-431) aborts at the first application.
     ("pde_filter_cheby_strict", S,
      {"optimization.design.mapping[0].solver": "cheby",
       "optimization.design.mapping[0].strict_convergence": True},
@@ -396,24 +412,55 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("bp_f_max_scalar_with_iterations", S,
      {"optimization.design.mapping[2].type": "Borrvall_Petersson",
       "optimization.design.mapping[2].f_max_iterations": 2}, "mapping[2]"),
-    # design_hdf5_io.f90:160,256,355-358: the name is held as bytes.
+    # design_hdf5_io.f90:162,258,357-360: the name is held as bytes.
     ("design_name_40_two_byte_characters", S,
      {"optimization.design.name": "\u00e9" * 40,
       "optimization.solver.checkpoint.interval": 1}, "design.name"),
-    # optimizer.f90:86,435: restart_file is character(len=256), in bytes.
+    # optimizer.f90:87,453: restart_file is character(len=256), in bytes.
     ("restart_file_non_ascii_over_256_bytes", S,
      {"optimization.solver.restart_file": "\u00e9" * 130 + ".h5"},
      "restart_file"),
-    # tests/shared/sensitivity.f90:199: abs(error) > tolerance aborts.
+    # tests/shared/sensitivity.f90:186-188: a non-positive tolerance aborts.
     ("fd_test_tolerance_negative", S,
      {"optimization.fd_test_tolerance": -1.0e-3}, "fd_test_tolerance"),
     ("fd_test_tolerance_zero", S,
      {"optimization.fd_test_tolerance": 0.0}, "fd_test_tolerance"),
-    # time_window_tester.f90:233,260,272: `difference <= tolerance`.
+    # tests/shared/sensitivity.f90:192-195: a non-positive local bound.
+    ("fd_test_local_tolerance_zero", S,
+     {"optimization.fd_test_local_tolerance": 0.0},
+     "fd_test_local_tolerance"),
+    # sensitivity.f90:218-222,398-403: a strict check of a global direction
+    # needs four global steps, and the default has three.
+    ("fd_test_strict_default_global_steps", S,
+     {"optimization.fd_test_strict": True}, "$.optimization"),
+    ("fd_test_strict_three_global_steps", S,
+     {"optimization.fd_test_strict": True,
+      "optimization.fd_test_global_perturbations": [1.0e-2, 1.0e-3, 1.0e-4]},
+     "fd_test_global_perturbations"),
+    # sensitivity.f90:214-217,378-381: `local` runs by default and needs two
+    # steps.
+    ("fd_test_one_local_step", S,
+     {"optimization.fd_test_perturbations": [1.0e-2]},
+     "fd_test_perturbations"),
+    # sensitivity.f90:386-389: a step above 0.5.
+    ("fd_test_global_step_above_half", S,
+     {"optimization.fd_test_global_perturbations": [0.6, 1.0e-2]},
+     "fd_test_global_perturbations"),
+    # sensitivity.f90:431,447-451: an empty list, an unknown direction.
+    ("fd_test_directions_empty", S,
+     {"optimization.fd_test_directions": []}, "fd_test_directions"),
+    ("fd_test_directions_unknown", S,
+     {"optimization.fd_test_directions": ["random"]}, "fd_test_directions"),
+    # sensitivity.f90:245-273: the removed single-point options.
+    ("fd_test_mode_removed", S,
+     {"optimization.fd_test_mode": "dof"}, "$.optimization"),
+    ("fd_test_central_difference_removed", S,
+     {"optimization.fd_test_central_difference": False}, "$.optimization"),
+    # time_window_tester.f90:179,198: `difference <= tolerance`.
     ("time_window_tolerance_negative", U,
      {"optimization.time_window_test": {"tolerance": -1.0e-6}},
      "time_window_test"),
-    # optimizer.f90:826-861: the file name is built in character(len=256).
+    # optimizer.f90:862-897: the file name is built in character(len=256).
     ("checkpoint_base_234_default_path", S,
      {"optimization.solver.checkpoint.base": "b" * 234}, "checkpoint.base"),
     ("checkpoint_path_227_default_base", S,
@@ -506,7 +553,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
     # design.f90:301-308: simple always aborts in the shipped drivers.
     ("design_simple", S,
      {"optimization.design": {"type": "simple"}}, "optimization.design"),
-    # design_brinkman.f90:302,307
+    # design_brinkman.f90:303,308
     ("design_point_zone_without_zone", S,
      {"optimization.design.domain": {"type": "point_zone"}},
      "design.domain"),
@@ -516,10 +563,10 @@ REJECTED_AS_THE_CODE_ABORTS = [
      "design.domain"),
     ("design_domain_type", S,
      {"optimization.design.domain.type": "box"}, "design.domain"),
-    # design_brinkman.f90:293
+    # design_brinkman.f90:294
     ("design_output_precision", S,
      {"optimization.design.output_precision": "quad"}, "optimization.design"),
-    # design_brinkman.f90:284: the design is written every iteration, and
+    # design_brinkman.f90:285: the design is written every iteration, and
     # csv_file.f90:96 aborts on it.
     ("design_output_format", S,
      {"optimization.design.output_format": "csv"}, "optimization.design"),
@@ -541,9 +588,9 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"optimization.design.initial_distribution":
       {"type": "point_zone", "base_value": 0.0, "zone_name": "z"}},
      "initial_distribution"),
-    # set_optimization_ic.f90:259-270: every `field` aborts, either at :262
-    # (no .fNNNNN suffix) or at :270, where filename_chsuffix got a temporary
-    # for its output argument (:267) and the suffix reaches neko
+    # set_optimization_ic.f90:264-275: every `field` aborts, either at :267
+    # (no .fNNNNN suffix) or at :275, where filename_chsuffix got a temporary
+    # for its output argument (:272) and the suffix reaches neko
     # src/io/file.f90:133.
     ("initial_distribution_field", S,
      {"optimization.design.initial_distribution":
@@ -553,7 +600,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
       {"type": "field", "file_name": "mean0.f00001", "interpolate": True,
        "tolerance": 1.0e-6, "mesh_file_name": "none"}},
      "initial_distribution"),
-    # set_optimization_ic.f90:262: a .fNNNNN file name.
+    # set_optimization_ic.f90:267: a .fNNNNN file name.
     ("initial_distribution_field_name", S,
      {"optimization.design.initial_distribution":
       {"type": "field", "file_name": "mean0.fld"}}, "initial_distribution"),
@@ -565,7 +612,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"optimization.solver": DEL}, "$.optimization"),
     ("optimization_without_design", S,
      {"optimization.design": DEL}, "$.optimization"),
-    # optimizer.f90:429
+    # optimizer.f90:447
     ("max_runtime_format", S,
      {"optimization.solver.max_runtime": "1:2:3:4"}, "optimization.solver"),
     ("max_runtime_hours_with_days", S,
@@ -574,10 +621,10 @@ REJECTED_AS_THE_CODE_ABORTS = [
     # and an undefined value.
     ("max_runtime_slash", S,
      {"optimization.solver.max_runtime": "1/2"}, "optimization.solver"),
-    # optimizer.f90:1012
+    # optimizer.f90:1206-1212: the load accepts only an HDF5 suffix.
     ("restart_file_suffix", S,
      {"optimization.solver.restart_file": "state.txt"}, "optimization.solver"),
-    # optimizer.f90:86,435: a character(len=256) variable cuts the name.
+    # optimizer.f90:87,453: a character(len=256) variable cuts the name.
     ("restart_file_too_long", S,
      {"optimization.solver.restart_file": "a" * 254 + ".h5"},
      "optimization.solver"),
@@ -586,7 +633,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("checkpoint_base_too_long", S,
      {"optimization.solver.checkpoint.base": "b" * 257}, "checkpoint"),
     # The keys that both solvers read through optimizer_read_base_settings
-    # (optimizer.f90:415-449), on the steepest descent solver.
+    # (optimizer.f90:433-467), on the steepest descent solver.
     ("sd_max_runtime_format", U,
      {"optimization.solver.max_runtime": "1:2:3:4"}, "optimization.solver"),
     ("sd_restart_file_suffix", U,
@@ -627,7 +674,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
      "move_limit"),
     ("sd_xmin_integer", U,
      {"optimization.solver.steepest_descent.xmin": 0}, "steepest_descent"),
-    # optimizer.f90:851
+    # optimizer.f90:887
     ("checkpoint_format", S,
      {"optimization.solver.checkpoint.format": "json"}, "checkpoint"),
     # mma.f90:496, :502; mma_cpu.f90:122
@@ -682,18 +729,18 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("steepest_descent_increase_below_one", U,
      {"optimization.solver.steepest_descent.move_limit.increase": 0.9},
      "move_limit"),
-    # optimizer.f90:446: json_get_or_default type check.
+    # optimizer.f90:464: json_get_or_default type check.
     ("checkpoint_interval_real", S,
      {"optimization.solver.checkpoint.interval": 1.0}, "checkpoint"),
     ("continuation_iterations_real", S,
      {"optimization.solver.continuation_iterations": 2.0},
      "optimization.solver"),
     # ---- state recovery ---------------------------------------------------
-    # checkpoint_linear.f90:69, checkpoint.f90:425
+    # checkpoint_linear.f90:69, checkpoint.f90:433
     ("n_memory_zero", U, {"state_recovery.n_memory": 0}, "state_recovery"),
     ("n_memory_negative", U, {"state_recovery.n_memory": -1},
      "state_recovery"),
-    # checkpoint.f90:220
+    # checkpoint.f90:223
     ("state_recovery_algorithm", U,
      {"state_recovery.algorithm": "binomial"}, "state_recovery"),
     # state_recover_fctry.f90:75
@@ -707,22 +754,22 @@ REJECTED_AS_THE_CODE_ABORTS = [
     # `enabled` is not read.
     ("state_recovery_enabled", U, {"state_recovery.enabled": True},
      "state_recovery"),
-    # simulation.f90:287
+    # simulation.f90:297
     ("unsteady_without_state_recovery", U, {"state_recovery": DEL}, "$"),
     # state_recovery is not read without unsteady.
     ("state_recovery_without_unsteady", U, {"unsteady": False}, "$"),
     ("state_recovery_in_steady_case", S,
      {"state_recovery": {"type": "checkpoint"}}, "$"),
     ("unsteady_integer", U, {"unsteady": 1}, "$.unsteady"),
-    # simulation.f90:283
+    # simulation.f90:293
     ("unsteady_with_variable_timestep", U,
      {"case.time.variable_timestep": True, "case.time.max_timestep": 1.0e-2},
      "variable_timestep"),
-    # simulation.f90:289-297: an unsteady run aborts for exact_output_time
+    # simulation.f90:299-307: an unsteady run aborts for exact_output_time
     # (the same input is rejected by Neko's own time rule; the pure
     # Neko-TOP rule is tested in test_exact_output_time_rule_is_ours).
     # ---- optimization object ---------------------------------------------
-    # time_window_tester.f90:128,137: the only reader aborts for a steady run
+    # time_window_tester.f90:130,139: the only reader aborts for a steady run
     # and for an empty objective list.
     ("time_window_test_in_steady_case", S,
      {"optimization.time_window_test": {"tolerance": 1.0e-10}}, "$"),
@@ -738,7 +785,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
      "time_window_test"),
     ("fd_test_tolerance_integer", S, {"optimization.fd_test_tolerance": 1},
      "fd_test_tolerance"),
-    # adjoint_fluid_pnpn.f90:468-491 (root keys of the power iteration)
+    # adjoint_fluid_pnpn.f90:469-492 (root keys of the power iteration)
     ("output_file_suffix", S, {"output_file": "power.dat"}, "output_file"),
     ("norm_target_integer", S, {"norm_target": 1}, "norm_target"),
     ("norm_tolerance_integer", S, {"norm_tolerance": 1}, "norm_tolerance"),
@@ -753,7 +800,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"state_recovery.keep_checkpoints": "yes"}, "state_recovery"),
     ("state_recovery_extra_fields_string", U,
      {"state_recovery.extra_fields": "u"}, "state_recovery"),
-    # steady_simcomp.f90:148-151 for every driver: a steady component and
+    # steady_simcomp.f90:173-176 for every driver: a steady component and
     # more than one scalar, without an `optimization` object.
     # (base S minus its case.scalar and the adjoint scalar: next to
     # case.scalar, Neko never reads case.scalars, case.f90:319-353.)
@@ -786,7 +833,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("adjoint_fluid_ic_unknown", S,
      {"case.adjoint_fluid.initial_condition": {"type": "random"}},
      "adjoint_fluid.initial_condition"),
-    # adjoint_fluid_pnpn.f90:1042-1068
+    # adjoint_fluid_pnpn.f90:1051-1077
     ("adjoint_bc_symmetry", S,
      {"case.adjoint_fluid.boundary_conditions[0]":
       {"type": "symmetry", "zone_indices": [1]}}, "boundary_conditions[0]"),
@@ -807,7 +854,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"case.adjoint_fluid.boundary_conditions[0]":
       {"type": "velocity_value", "zone_indices": [1]}},
      "boundary_conditions[0]"),
-    # adjoint_case.f90:452-463
+    # adjoint_case.f90:460-471
     ("adjoint_output_control_unknown", S,
      {"case.adjoint_fluid.output_control": "always"}, "adjoint_fluid"),
     ("adjoint_output_control_without_value", S,
@@ -824,7 +871,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("adjoint_output_value_integer_for_time", S,
      {"case.adjoint_fluid.output_control": "simulationtime",
       "case.adjoint_fluid.output_value": 5}, "adjoint_fluid"),
-    # adjoint_case.f90:468-477
+    # adjoint_case.f90:476-485
     ("adjoint_norm_value_unread", S,
      {"case.adjoint_fluid.norm_output_value": 2.0}, "adjoint_fluid"),
     ("adjoint_norm_file_suffix", S,
@@ -851,7 +898,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("adjoint_scalar_bc_neumann_name", S,
      {"case.adjoint_scalar.boundary_conditions[1].name": "walls"},
      "adjoint_scalar.boundary_conditions[1]"),
-    # adjoint_case.f90:473-478: the norm is a vector_t, only csv writes it.
+    # adjoint_case.f90:481-486: the norm is a vector_t, only csv writes it.
     ("adjoint_norm_file_fld", S,
      {"case.adjoint_fluid.norm_output_control": "tsteps",
       "case.adjoint_fluid.norm_output_file": "n.fld"}, "adjoint_fluid"),
@@ -859,7 +906,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
     ("adjoint_norm_tsteps_below_one", S,
      {"case.adjoint_fluid.norm_output_control": "tsteps",
       "case.adjoint_fluid.norm_output_value": 0.5}, "adjoint_fluid"),
-    # adjoint_case.f90:443-445: case.nsamples has no default.
+    # adjoint_case.f90:451-453: case.nsamples has no default.
     ("adjoint_output_control_org_without_nsamples", S,
      {"case.adjoint_fluid.output_control": "org"}, "$.case"),
     ("adjoint_scalar_solver_monitor_string", S,
@@ -873,7 +920,7 @@ REJECTED_AS_THE_CODE_ABORTS = [
     # case.numerics.dealias.
     ("adjoint_scalar_dealias_coupling_removed", S,
      {"case.adjoint_scalar.dealias_coupling_term": True}, "adjoint_scalar"),
-    # adjoint_case.f90:452-480 and neko src/common/json_utils.f90:599
+    # adjoint_case.f90:460-488 and neko src/common/json_utils.f90:599
     ("adjoint_output_value_simulationtime_without_value", S,
      {"case.adjoint_fluid.output_control": "simulationtime"}, "adjoint_fluid"),
     ("adjoint_output_value_without_control", S,
@@ -889,10 +936,10 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"case.adjoint_fluid.pressure_solver": {"projection_space_size": 5.0}},
      "adjoint_fluid.pressure_solver"),
     # ---- adjoint scalar ---------------------------------------------------
-    # adjoint_case.f90:309-312
+    # adjoint_case.f90:317-320
     ("adjoint_scalar_without_initial_condition", S,
      {"case.adjoint_scalar.initial_condition": DEL}, "adjoint_scalar"),
-    # adjoint_case.f90:332
+    # adjoint_case.f90:340
     ("adjoint_scalar_ic_user", S,
      {"case.adjoint_scalar.initial_condition": {"type": "user"}},
      "adjoint_scalar.initial_condition"),
@@ -915,8 +962,8 @@ REJECTED_AS_THE_CODE_ABORTS = [
      {"case.adjoint_scalar.primal_name": "temperature"}, "adjoint_scalar"),
     ("adjoint_scalar_primal_name_missing_for_named_scalar", S,
      {"case.scalar.name": "temperature"}, "adjoint_scalar"),
-    # adjoint_case.f90:252
-    # adjoint_case.f90:180-185: an object is counted by its members.
+    # adjoint_case.f90:260
+    # adjoint_case.f90:181-192: an object is counted by its members.
     ("adjoint_scalars_object", S,
      {"case.adjoint_scalar": DEL, "case.scalar.enabled": False,
       "case.adjoint_scalars": {"a": {"primal_name": "s"}}},
@@ -1203,20 +1250,20 @@ OPTIMIZING_RESTRICTIONS = [
       [{"type": "no_slip", "zone_indices": [1, 3, 4, 5, 6]},
        {"type": "outflow", "zone_indices": [2]}]},
      "case.fluid.scheme"),
-    # adjoint_fluid_pnpn.f90:316
+    # adjoint_fluid_pnpn.f90:317
     ("full_stress_formulation", S,
      {"case.fluid.full_stress_formulation": True}, "full_stress"),
-    # adjoint_fluid_pnpn.f90:338
+    # adjoint_fluid_pnpn.f90:339
     ("nut_field", S, {"case.fluid.full_stress_formulation": True,
                       "case.fluid.nut_field": "nut"}, "full_stress"),
-    # adjoint_fluid_scheme_incompressible.f90:242
+    # adjoint_fluid_scheme_incompressible.f90:243
     ("flow_rate_force", S,
      {"case.fluid.flow_rate_force": {"direction": "X", "value": 1.0,
                                       "use_averaged_flow": False}},
      "case.fluid"),
     # adjoint_curl_curl.f90:136
     ("cyclic", S, {"case.fluid.cyclic": True}, "cyclic"),
-    # advection_adjoint_fctry.f90:105, adjoint_fluid_pnpn.f90:741
+    # advection_adjoint_fctry.f90:105, adjoint_fluid_pnpn.f90:738
     ("oifs", S, {"case.numerics.oifs": True}, "oifs"),
     ("oifs_without_advection", S,
      {"case.numerics.oifs": True, "case.fluid.advection": False}, "oifs"),
@@ -1235,7 +1282,7 @@ OPTIMIZING_RESTRICTIONS = [
     ("scalar_with_disabled_adjoint_scalar", S,
      {"case.adjoint_scalar.enabled": False, "optimization.objectives[0]":
       {"type": "viscous_dissipation"}}, "adjoint_scalar"),
-    # adjoint_case.f90:204: an adjoint scalar needs the scalar.
+    # adjoint_case.f90:211: an adjoint scalar needs the scalar.
     ("adjoint_scalar_without_scalar", S,
      {"case.scalar": DEL, "optimization.objectives[0]":
       {"type": "viscous_dissipation"}}, "$.case"),
@@ -1254,13 +1301,13 @@ OPTIMIZING_RESTRICTIONS = [
      {"case.fluid.boundary_conditions[2]":
       {"velocity": {"type": "symmetry"}, "pressure": {"type": "outflow"},
        "zone_indices": [7]}}, "boundary_conditions"),
-    # adjoint_case.f90:180-185: an object is counted by its members.
+    # adjoint_case.f90:181-192: an object is counted by its members.
     ("adjoint_scalars_object", S,
      {"case.scalar.enabled": False, "case.adjoint_scalar": DEL,
       "case.adjoint_scalars": {"a": {"primal_name": "s"}},
       "optimization.objectives[0]": {"type": "viscous_dissipation"}},
      "adjoint_scalars"),
-    # adjoint_case.f90:252
+    # adjoint_case.f90:260
     ("adjoint_scalars", S,
      {"case.scalar.enabled": False, "case.adjoint_scalar": DEL,
       "case.adjoint_scalars": [{"primal_name": "s"}],
@@ -1281,11 +1328,11 @@ OPTIMIZING_RESTRICTIONS = [
      {"case.numerics.dealias": False,
       "optimization.objectives[0].dealias_sensitivity": True,
       "optimization.objectives[0].dealias_forcing": DEL}, "objectives[0]"),
-    # simulation.f90:283
+    # simulation.f90:293
     ("unsteady_variable_timestep", U,
      {"case.time.variable_timestep": True, "case.time.max_timestep": 1.0e-2},
      "variable_timestep"),
-    # simulation.f90:300-303: a steady simulation component in an unsteady
+    # simulation.f90:310-313: a steady simulation component in an unsteady
     # run aborts.
     ("steady_simcomp_in_unsteady_run", U,
      {"case.simulation_components": [{"type": "steady"}]},
@@ -1306,7 +1353,7 @@ ACCEPTED_BY_THE_CODE += [
       "optimization.design.mapping[1].beta_iterations": DEL}),
     # mapping_handler.f90:443-457,299-312: an empty cascade is the identity.
     ("design_empty_mapping", S, {"optimization.design.mapping": []}),
-    # design_hdf5_io.f90:256: the name is only stored when a design checkpoint
+    # design_hdf5_io.f90:258: the name is only stored when a design checkpoint
     # is written (default interval -1: none).
     ("design_long_name_without_checkpoint", S,
      {"optimization.design.name": "a" * 70}),
@@ -1331,11 +1378,11 @@ ACCEPTED_BY_THE_CODE += [
     ("mma_xmin_xmax_both_above_one", S,
      {"optimization.solver.mma.xmin": 1.5,
       "optimization.solver.mma.xmax": 2.0}),
-    # mma_optimizer.f90:194,328-336: only the constraints are scaled.
+    # mma_optimizer.f90:195,334-342: only the constraints are scaled.
     ("mma_negative_scale_without_constraints", S,
      {"optimization.solver.mma.scale": -1.0,
       "optimization.constraints": []}),
-    # mma_optimizer.f90:328-331: abs(scale / g1) with auto_scale.
+    # mma_optimizer.f90:334-337: abs(scale / g1) with auto_scale.
     ("mma_negative_scale_with_auto_scale", S,
      {"optimization.solver.mma.scale": -1000.0,
       "optimization.solver.mma.auto_scale": True}),
@@ -1393,7 +1440,7 @@ ACCEPTED_BY_THE_CODE += [
      dict(_NO_ADJOINT_SCALAR_OBJECTIVE,
           **{"case.scalar.enabled": False,
              "case.adjoint_scalar": {"enabled": False, "name": "s"}})),
-    # adjoint_case.f90:175-196: a disabled adjoint scalar reads no primal_name.
+    # adjoint_case.f90:176-203: a disabled adjoint scalar reads no primal_name.
     ("adjoint_scalar_disabled_with_named_scalar", S,
      dict(_NO_ADJOINT_SCALAR_OBJECTIVE,
           **{"case.scalar.name": "phi", "case.scalar.enabled": False,
@@ -1404,7 +1451,7 @@ ACCEPTED_BY_THE_CODE += [
     # neko_ext.f90:216-217: a disabled entry of the array form is not built.
     ("scalars_item_disabled", S,
      {"case.scalars": [dict(SCALAR_ITEM, enabled=False)]}),
-    # time_window_tester.f90:199-202: a frozen fluid reaches a steady state.
+    # time_window_tester.f90:201-204: a frozen fluid reaches a steady state.
     ("time_window_require_steady_with_freeze_flow", U,
      {"optimization.time_window_test": {"require_steady_state": True},
       "case.fluid.freeze_flow": True}),
@@ -1412,7 +1459,7 @@ ACCEPTED_BY_THE_CODE += [
     ("state_recovery_extra_fields_adjoint_pressure", U,
      {"state_recovery.extra_fields": ["p_adj"]}),
     # Without `optimization` no driver builds the adjoint or reads these
-    # (sources/drivers/neko.f90:42-45).
+    # (sources/drivers/neko.f90:44-50).
     ("neko_case_adjoint_fluid_freeze_only", N,
      {"case.adjoint_fluid": {"freeze_flow": True}}),
     ("neko_case_adjoint_fluid_without_initial_condition", N,
@@ -1433,7 +1480,7 @@ ACCEPTED_BY_THE_CODE += [
 REJECTED_AS_THE_CODE_ABORTS += [
     # ---- mapping ----------------------------------------------------------
     # cg.f90:189,255,267: `rnorm < abs_tol` is never met by tol <= 0, which
-    # aborts with strict_convergence (PDE_filter_mapping.f90:412,425-430) and
+    # aborts with strict_convergence (PDE_filter_mapping.f90:413,426-431) and
     # only logs without it.
     ("pde_filter_tol_zero_strict", S,
      {"optimization.design.mapping[0].tol": 0.0,
@@ -1451,12 +1498,12 @@ REJECTED_AS_THE_CODE_ABORTS += [
      {"optimization.design.mapping[0].r": DEL,
       "optimization.design.mapping[0].r_iterations": DEL}, "mapping[0]"),
     # ---- design -----------------------------------------------------------
-    # design_brinkman.f90:274,297-302: zone_name is read only for point_zone,
+    # design_brinkman.f90:275,298-303: zone_name is read only for point_zone,
     # and without a type the domain is `full`.
     ("design_domain_zone_name_only", S,
      {"optimization.design.domain": {"zone_name": "optimization_domain"}},
      "domain"),
-    # design_hdf5_io.f90:256,355-358: the read-back buffer has 64 characters.
+    # design_hdf5_io.f90:258,357-360: the read-back buffer has 64 characters.
     ("design_long_name_with_checkpoint_interval", S,
      {"optimization.design.name": "a" * 70,
       "optimization.solver.checkpoint.interval": 1}, "design.name"),
@@ -1467,11 +1514,11 @@ REJECTED_AS_THE_CODE_ABORTS += [
      {"optimization.design.name": "a" * 70,
       "optimization.solver.max_runtime": "1:00:00"}, "design.name"),
     # ---- problem ----------------------------------------------------------
-    # time_window_tester.f90:199-202: nothing freezes the fluid.
+    # time_window_tester.f90:201-204: nothing freezes the fluid.
     ("time_window_require_steady_without_freeze_flow", U,
      {"optimization.time_window_test": {"require_steady_state": True}},
      "case.fluid"),
-    # time_window_tester.f90:137: the key itself is required.
+    # time_window_tester.f90:139: the key itself is required.
     ("time_window_test_without_objectives_key", U,
      {"optimization.time_window_test": {"tolerance": 1.0e-10},
       "optimization.objectives": DEL}, "optimization"),
@@ -1546,7 +1593,7 @@ REJECTED_AS_THE_CODE_ABORTS += [
     ("adjoint_scalar_bc_without_type", S,
      {"case.adjoint_scalar.boundary_conditions[0]": {"zone_indices": [1]}},
      "adjoint_scalar"),
-    # adjoint_case.f90:180-183,260: case.adjoint_scalars alone reads
+    # adjoint_case.f90:181-190,268: case.adjoint_scalars alone reads
     # case.scalars without `found`; a missing path leaves json-fortran in an
     # exception state and `case.time` is then reported missing.
     ("adjoint_scalars_empty_without_scalars", S,
@@ -1571,7 +1618,7 @@ OPTIMIZING_RESTRICTIONS += [
       "case.adjoint_scalar.solver":
       {"type": "cg", "preconditioner": {"type": "hsmg"}}},
      "adjoint_scalar.solver"),
-    # adjoint_case.f90:452-459: only meaningful for the topology drivers.
+    # adjoint_case.f90:460-467: only meaningful for the topology drivers.
     ("adjoint_fluid_without_initial_condition", S,
      {"case.adjoint_fluid.initial_condition": DEL},
      "case.adjoint_fluid"),
@@ -1605,7 +1652,7 @@ ACCEPTED_BY_THE_CODE += [
      {"case.scalars": [dict(SCALAR_ITEM)]}),
     ("scalars_enabled_entry_without_scalar_optimization_free", N,
      {"case.scalars": [dict(SCALAR_ITEM, enabled=True)]}),
-    # adjoint_case.f90:175-186: case.adjoint_scalar wins; adjoint_scalars is
+    # adjoint_case.f90:176-193: case.adjoint_scalar wins; adjoint_scalars is
     # read only in the else branch.
     ("adjoint_scalars_next_to_adjoint_scalar", S,
      {"case.adjoint_scalars": [{"primal_name": "s"}]}),
@@ -1627,13 +1674,13 @@ ACCEPTED_BY_THE_CODE += [
     # problem.f90:533,553,625: no window means no clock mismatch.
     ("unsteady_restart_without_objective_window", U,
      {"case.restart_file": "restart.chkp"}),
-    # time_window_tester.f90:113-115,199-202: checked only when true.
+    # time_window_tester.f90:115-117,201-204: checked only when true.
     ("time_window_require_steady_state_false", U,
      {"optimization.time_window_test": {"require_steady_state": False}}),
     # simulation_component_fctry.f90: an unsteady run may carry lambda2.
     ("unsteady_with_lambda2", U,
      {"case.simulation_components": [{"type": "lambda2"}]}),
-    # simulation.f90:271-286: the variable timestep is checked for unsteady
+    # simulation.f90:281-296: the variable timestep is checked for unsteady
     # runs only; tests/unit/sensitivity/CMakeLists.txt:13 registers one.
     ("steady_with_variable_timestep", S,
      {"case.time.variable_timestep": True}),
@@ -1646,7 +1693,7 @@ ACCEPTED_BY_THE_CODE += [
       "case.adjoint_fluid.velocity_solver":
       {"type": "cg", "preconditioner": {"type": "hsmg"},
        "absolute_tolerance": 1.0e-4}}),
-    # mma_optimizer.f90:194,328-336: without auto_scale the factor is scale.
+    # mma_optimizer.f90:195,334-342: without auto_scale the factor is scale.
     ("scale_positive_auto_scale_false", S,
      {"optimization.solver.mma.scale": 2.0,
       "optimization.solver.mma.auto_scale": False}),
@@ -1678,7 +1725,7 @@ REJECTED_AS_THE_CODE_ABORTS += [
     # scalar, so also an absent one.
     ("scalar_mixing_without_adjoint_scalar", S,
      {"case.adjoint_scalar": DEL}, "$.case"),
-    # time_window_tester.f90:128-131,199-202
+    # time_window_tester.f90:130-133,201-204
     ("time_window_test_with_unsteady_false", S,
      {"unsteady": False, "optimization.time_window_test": {}}, "unsteady"),
     ("time_window_require_steady_state_with_freeze_flow_absent", U,
@@ -1695,7 +1742,7 @@ REJECTED_AS_THE_CODE_ABORTS += [
       "case.adjoint_fluid.velocity_solver":
       {"type": "cg", "preconditioner": {"type": "hsmg"},
        "absolute_tolerance": 1.0e-4}}, "velocity_solver"),
-    # output_file is read as a string (adjoint_fluid_pnpn.f90:468-491)
+    # output_file is read as a string (adjoint_fluid_pnpn.f90:469-492)
     ("root_output_file_integer", S, {"output_file": 5}, "output_file"),
 ]
 
@@ -2093,7 +2140,7 @@ def test_strict_class_survives_a_whole_resource_ref(registry, schemas):
 
 
 def test_exact_output_time_rule_is_ours(registry):
-    """simulation.f90:289-297 aborts an unsteady run with
+    """simulation.f90:299-307 aborts an unsteady run with
     case.time.exact_output_time true, whatever variable_timestep says. The
     rule is tested on Neko-TOP's `optimizing` definition alone: it must not
     lean on a rule of Neko's time schema."""
@@ -2110,7 +2157,7 @@ def test_exact_output_time_rule_is_ours(registry):
 
 def test_common_solver_keys_are_defined_once(top_schemas):
     """mma and steepest_descent read these keys through one Fortran routine
-    (optimizer.f90:415-449): both closed objects refer to one definition, so
+    (optimizer.f90:433-467): both closed objects refer to one definition, so
     the two cannot drift."""
     schema = top_schemas["urn:neko-top:schema:optimizer"]["$defs"]
     shared = ["max_iterations", "enable_output", "max_runtime",

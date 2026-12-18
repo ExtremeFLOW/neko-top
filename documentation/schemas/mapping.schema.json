@@ -390,7 +390,7 @@
         },
         "tol": {
           "description": "Tolerance of the filter solve. Default 1.0e-10. Above 0 with `strict_convergence`.",
-          "$comment": "Every Krylov exit test is `rnorm < abs_tol` (neko src/krylov/bcknd/cpu/cg.f90:189,255,267), so a tolerance <= 0 is never met by a non-zero residual: the solve runs max_iter iterations and reports 'did not converge'. That only aborts with strict_convergence (PDE_filter_mapping.f90:346-348,367,482-490), which is where the rule is (allOf below); otherwise the run continues.",
+          "$comment": "Every Krylov exit test is `rnorm < abs_tol` (neko src/krylov/bcknd/cpu/cg.f90:189,255,267), so a tolerance <= 0 is never met by a non-zero residual: the solve runs max_iter iterations and reports 'did not converge'. That only aborts with strict_convergence (PDE_filter_mapping.f90:346-348,368,484-492), which is where the rule is (allOf below); otherwise the run continues.",
           "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
         },
         "max_iter": {
@@ -411,7 +411,7 @@
         },
         "preconditioner": {
           "description": "Preconditioner of the filter solve. Default `jacobi`.",
-          "$comment": "filter_precon_factory initialises the Jacobi and identity preconditioners only and aborts for any other type (PDE_filter_mapping.f90:520-534), `hsmg` and `phmg` included. Neko's hsmg coarse grid has the same limitation (neko src/krylov/pc_hsmg.f90:361-371), hence the shared def.",
+          "$comment": "filter_precon_factory initialises the Jacobi and identity preconditioners only and aborts for any other type (PDE_filter_mapping.f90:522-536), `hsmg` and `phmg` included. Neko's hsmg coarse grid has the same limitation (neko src/krylov/pc_hsmg.f90:361-371), hence the shared def.",
           "$ref": "urn:neko:schema:common#/$defs/coarseGridPreconditionerType"
         },
         "strict_convergence": {
@@ -442,7 +442,7 @@
           }
         },
         {
-          "$comment": "krylov_is_converged returns false whenever iter >= max_iter (neko src/krylov/krylov.f90:464). cheby_solve always completes its loop and passes iter = max_iter + 1 (neko src/krylov/bcknd/cpu/cheby.f90:283,314), so a Chebyshev solve is never converged; with max_iter 1, cg and gmres end at iter >= 1 as well (only the zero right-hand side returns early, cg.f90:189-190). With strict_convergence the first filter application therefore aborts (PDE_filter_mapping.f90:367,469,482-490). Without it the run continues and only logs 'did not converge', so max_iter 1 and cheby stay accepted there. A `tol` <= 0 is never met either (see `tol`), so it aborts the same way.",
+          "$comment": "krylov_is_converged returns false whenever iter >= max_iter (neko src/krylov/krylov.f90:464). cheby_solve always completes its loop and passes iter = max_iter + 1 (neko src/krylov/bcknd/cpu/cheby.f90:283,314), so a Chebyshev solve is never converged; with max_iter 1, cg and gmres end at iter >= 1 as well (only the zero right-hand side returns early, cg.f90:189-190). With strict_convergence the first filter application therefore aborts (PDE_filter_mapping.f90:368,471,484-492). Without it the run continues and only logs 'did not converge', so max_iter 1 and cheby stay accepted there. A `tol` <= 0 is never met either (see `tol`), so it aborts the same way.",
           "if": {
             "required": [
               "strict_convergence"

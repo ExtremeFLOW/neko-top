@@ -25,9 +25,9 @@ top level of the case file (a sibling of `case` and `optimization`):
 With `"unsteady": true` the `state_recovery` block is required: without it the
 set-up stops because the parameter is missing. The block is read by the
 state-recovery factory, whose `type` is `"checkpoint"`, or its alias
-`"simulation_checkpoint"`; it defaults to `"checkpoint"` when `type` is absent.
-The available implementation is `checkpoint`, which restarts the forward
-problem from stored checkpoints.
+`"simulation_checkpoint"`; it defaults to `"checkpoint"` when `type` is absent,
+and any other `type` stops with an error. The available implementation is
+`checkpoint`, which restarts the forward problem from stored checkpoints.
 
 Unsteady problems need a fixed timestep. The adjoint restores the forward
 states one step at a time and assumes every step had the same `dt`, so a case

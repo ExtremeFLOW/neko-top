@@ -85,6 +85,21 @@ weak form),
 \f]
 where \f$\mathbf {v}\f$ is a test function.
 
+\warning The density must be uniform in space. Like `Neko`'s fluid step, the
+adjoint step multiplies its explicit terms by the density field point by
+point, but it takes the time derivative and the pressure solve at the
+density of a single point, so with a density that varies in space it is not
+the transpose of the forward step and the sensitivities are wrong. A
+density set in the case file (`rho`, or `Re`) is uniform. The density is
+checked over all points when the adjoint is set up, when the forward and the
+adjoint runs start, and after every forward time step and every adjoint time
+step that calls a user `material_properties` routine, so a density that
+varies stops the run with an error, whether a user `material_properties`
+routine or another user routine writing the `fluid_rho` field set it. The
+check is exact: a user routine must write one value to every point (as
+`field_cfill` does), since a density computed point by point can differ by
+round-off.
+
 ## Adjoint scalar
 The adjoint scalar equation takes the following form
 \f[
@@ -139,7 +154,8 @@ integrated on the over-integration (Gauss-Legendre) points when
 choice would make the computed sensitivity something other than the gradient of
 the objective, so there is no separate switch for this term: the key
 `case.adjoint_scalar.dealias_coupling_term`, which used to provide one, has been
-removed: the code ignores it, and the case-file schema rejects it. With
+removed: the code does not read it, so it has no effect, and the case-file
+schema rejects it. With
 dealiasing on, the coupling term uses the adjoint fluid's own over-integration
 points, \f$\lfloor 3(N+2)/2 \rfloor\f$ per direction for polynomial order
 \f$N\f$, and ignores `case.numerics.dealiased_polynomial_order`; it is the
@@ -361,9 +377,9 @@ adjoint load is
 \f]
 carrying two \f$M^T\f$ factors rather than the three a term-by-term
 transpose of \f$\mathbf{W}\f$ would suggest. It is added to the adjoint
-forcing before the explicit extrapolation. That step scales the forcing by
-\f$\rho\f$ and weights the lagged values, so the adjoint velocity right-hand
-side receives \f$\mu\, D_c^T M^T D_c^T M^T G\, p^\dagger\f$, weighted over
+forcing before the forcing is scaled by \f$\rho\f$ and extrapolated in
+time with the lagged values, so the adjoint velocity right-hand side
+receives \f$\mu\, D_c^T M^T D_c^T M^T G\, p^\dagger\f$, weighted over
 the adjoint pressures of the later forward steps exactly as the forward
 extrapolation weights \f$\mathbf{u}_e\f$.
 

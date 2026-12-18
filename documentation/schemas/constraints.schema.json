@@ -4,7 +4,7 @@
   "$defs": {
     "volumeConstraint": {
       "description": "Volume constraint on the design field.",
-      "$comment": "sources/problem/constraints/volume_constraint.f90:134-143; the constraint needs a Brinkman design (:310).",
+      "$comment": "sources/problem/constraints/volume_constraint.f90:134-143; the constraint needs a Brinkman design (:312).",
       "type": "object",
       "required": [
         "type",
@@ -15,7 +15,7 @@
           "const": "volume"
         },
         "limit": {
-          "description": "Limit on the design's volume fraction of the `mask_name` zone (of the whole domain when `mask_name` is empty), not an absolute volume: the constraint value is limit - volume / volume_domain (volume_constraint.f90:186-204,247-250). A minimum unless `is_max`. Required, a JSON real.",
+          "description": "Limit on the design's volume fraction of the `mask_name` zone (of the whole domain when `mask_name` is empty), not an absolute volume: the constraint value is limit - volume / volume_domain (volume_constraint.f90:186-204,249-252). A minimum unless `is_max`. Required, a JSON real.",
           "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
         },
         "is_max": {

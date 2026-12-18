@@ -6,7 +6,14 @@
         "output_at_end": false,
         "output_boundary": true,
         "time": {
-            "end_time": 0.1,
+            // end_time is 0.8, not 0.1: this case runs the steady adjoint,
+            // which is exact only at a steady forward state. At 0.1 the run
+            // is mid-transient and the void and solid errors were -1.57e-2
+            // and -1.02e-2, against the 1e-2 tolerance. At 0.8 the start
+            // residuals of the last step are 1.6e-3 (pressure) and 1.2e-4
+            // (x-velocity), against 1.0 and 6.1e-2 at 0.1, and no
+            // extrapolated error exceeds 2.8e-5.
+            "end_time": 0.8,
             "timestep": 5.0e-3
         },
         "numerics": {
