@@ -396,12 +396,12 @@ is a starting point and not a measurement.
   the Neko side a time-out that Neko-TOP cannot set.
 - **No requeue.** POD jobs are not set up for the optimiser's `max_runtime`
   pattern. The run scripts forward Neko-TOP's runtime-limit message to
-  `error.log`, where the generic job function looks for it, but a requeued POD
-  job has not been run ([Low-Re POD, pilot](@ref low-re-pod-pilot) is set up to
-  try it); the design iteration in flight is lost, and the mode
-  files of the new job overwrite those of the old. The comment in the LUMI-G job
-  scripts that the job is then requeued describes the generic mechanism, not a
-  tested POD behaviour.
+  `error.log`, where the generic job function looks for it. A requeued POD job
+  has been run on LUMI-G with [Low-Re POD, pilot](@ref low-re-pod-pilot) only;
+  the design iteration in flight is lost, and the mode files of the new job
+  overwrite those of the old. The comment in the other LUMI-G job scripts that
+  the job is then requeued describes the generic mechanism, not a tested POD
+  behaviour.
 - **Multi-node runs** are not known to have completed.
 - **The device path** has not been run: the copies of the modes and of the
   snapshots between host and device are right by reading, and untested.
