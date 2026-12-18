@@ -409,7 +409,7 @@ contains
     call h5aread_f(attr_id, H5T_NATIVE_INTEGER, m, ddim, ierr)
     call h5aclose_f(attr_id, ierr)
 
-    if (m .ne. 0) then
+    if (object%unconstrained_problem) then
        call h5aopen_f(grp_id, 'max_iter', attr_id, ierr)
        call h5aread_f(attr_id, H5T_NATIVE_INTEGER, max_iter, ddim, ierr)
        call h5aclose_f(attr_id, ierr)
