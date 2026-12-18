@@ -45,7 +45,6 @@ submodule(neko_top) neko_top_source_terms
        adjoint_mixing_scalar_source_term_allocate
   use adjoint_scalar_convection_source_term, only: &
        adjoint_scalar_convection_source_term_allocate
-  use simple_brinkman_source_term, only: simple_brinkman_source_term_allocate
   implicit none
 
 contains
@@ -56,7 +55,6 @@ contains
     procedure(source_term_allocate), pointer :: adjoint_viscous_dissipation
     procedure(source_term_allocate), pointer :: adjoint_mixing_scalar
     procedure(source_term_allocate), pointer :: adjoint_scalar_convection
-    procedure(source_term_allocate), pointer :: simple_brinkman
 
     ! Assign the pointers
     adjoint_brinkman_dissipation => &
@@ -65,7 +63,6 @@ contains
          adjoint_viscous_dissipation_source_term_allocate
     adjoint_mixing_scalar => adjoint_mixing_scalar_source_term_allocate
     adjoint_scalar_convection => adjoint_scalar_convection_source_term_allocate
-    simple_brinkman => simple_brinkman_source_term_allocate
 
     ! Register the source terms
     call register_source_term('adjoint_brinkman_dissipation', &
@@ -75,7 +72,6 @@ contains
     call register_source_term('adjoint_mixing_scalar', adjoint_mixing_scalar)
     call register_source_term('adjoint_scalar_convection', &
          adjoint_scalar_convection)
-    call register_source_term('simple_brinkman', simple_brinkman)
   end subroutine register_source_terms
 
 end submodule neko_top_source_terms

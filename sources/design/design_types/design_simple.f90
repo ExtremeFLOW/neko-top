@@ -52,7 +52,6 @@ module simple_design
   use comm, only: pe_size
   use json_module, only: json_file
   use json_utils, only: json_get, json_get_or_default
-  use simple_brinkman_source_term, only: simple_brinkman_source_term_t
   use vector, only: vector_t
   use math, only: copy
   use mpi_f08, only: MPI_Comm_size, MPI_COMM_WORLD
