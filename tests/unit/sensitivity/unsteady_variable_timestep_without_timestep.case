@@ -8,8 +8,8 @@
         "time": {
             "end_time": 0.1,
             "variable_timestep": true,
-            "target_cfl": 0.5,
-            "max_timestep": 4.0e-3
+            "exact_output_time": true,
+            "target_cfl": 0.5
         },
         "numerics": {
             "time_order": 3,

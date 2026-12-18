@@ -40,6 +40,8 @@ module augmented_lagrangian_objective
   use scratch_registry, only: neko_scratch_registry, scratch_registry_t
   use objective, only: objective_t
   use simulation_m, only: simulation_t
+  use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
+  use utils, only: neko_error
   use neko_config, only: NEKO_BCKND_DEVICE
   use math, only: copy, col2, invcol2
   use device_math, only: device_copy, device_col2, device_invcol2
@@ -166,13 +168,27 @@ contains
 
     call this%init_base(name, design%size(), weight, mask_name)
 
-    ! Save the simulation and design
+    ! Save the simulation and design. The exact transpose of the time
+    ! scheme pairs a primal state with the combination of the adjoint
+    ! levels that its explicit terms enter.
     this%u => simulation%neko_case%fluid%u
     this%v => simulation%neko_case%fluid%v
     this%w => simulation%neko_case%fluid%w
-    this%adjoint_u => simulation%adjoint_case%fluid_adj%u_adj
-    this%adjoint_v => simulation%adjoint_case%fluid_adj%v_adj
-    this%adjoint_w => simulation%adjoint_case%fluid_adj%w_adj
+    if (simulation%exact_adjoint) then
+       select type (fluid_adj => simulation%adjoint_case%fluid_adj)
+       type is (adjoint_fluid_pnpn_t)
+          this%adjoint_u => fluid_adj%u_adj_e
+          this%adjoint_v => fluid_adj%v_adj_e
+          this%adjoint_w => fluid_adj%w_adj_e
+       class default
+          call neko_error("The exact time transpose needs " // &
+               "adjoint_fluid_pnpn_t")
+       end select
+    else
+       this%adjoint_u => simulation%adjoint_case%fluid_adj%u_adj
+       this%adjoint_v => simulation%adjoint_case%fluid_adj%v_adj
+       this%adjoint_w => simulation%adjoint_case%fluid_adj%w_adj
+    end if
 
     this%dealias = dealias
     ! GLL

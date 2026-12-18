@@ -77,8 +77,8 @@ module adjoint_case
      !> Source term coupling the adjoint scalar to the adjoint fluid. The
      !! source-term handler of the adjoint fluid computes a copy of it, added
      !! at initialisation; this one is never computed, and
-     !! `set_coupling_scalar` changes it only to keep it the same as the
-     !! copy.
+     !! `set_coupling_scalar` points it at the scalar the copy reads.
+     !! `init_exact_transpose` changes the copy alone.
      type(adjoint_scalar_convection_source_term_t), allocatable :: &
           adjoint_convection_term
      type(case_t), pointer :: case
@@ -101,6 +101,10 @@ module adjoint_case
      !> Point the coupling term at the primal scalar or at its first lag.
      procedure, pass(this) :: set_coupling_scalar => &
           adjoint_case_set_coupling_scalar
+     !> Prepare the adjoint scalars for the exact transpose of the time
+     !! scheme.
+     procedure, pass(this) :: init_exact_transpose => &
+          adjoint_case_init_exact_transpose
   end type adjoint_case_t
 
 contains
@@ -558,9 +562,10 @@ contains
   !! every order, and at a constant time step the transpose is exact. The
   !! steady adjoint reads the primal scalar itself. The source-term handler
   !! of the adjoint fluid holds a copy of the term, added at
-  !! initialisation, so that copy is the one changed here; this one is
-  !! changed with it only to keep the two the same. Anything but exactly
-  !! one such term stops the run.
+  !! initialisation, so that copy is the one changed here; this one, never
+  !! computed, is pointed at the same scalar only so that both read one
+  !! field. `init_exact_transpose` changes the copy alone, so the two need
+  !! not agree otherwise. Anything but exactly one such term stops the run.
   !! @param this The adjoint case.
   !! @param lagged Whether the term reads the first lag of the primal
   !! scalar rather than the primal scalar.
@@ -602,5 +607,56 @@ contains
             "coupling it to the adjoint fluid")
     end if
   end subroutine adjoint_case_set_coupling_scalar
+
+  !> Prepare the adjoint scalars for the exact transpose of the time scheme.
+  !! @details Forward scalar step \f$ m \f$ advects the scalar of state
+  !! \f$ m - 1 \f$ with the velocity of state \f$ m \f$, and scalar steps
+  !! \f$ m \f$ to \f$ m + 2 \f$ extrapolate that advection. The coupling
+  !! term of the adjoint of state \f$ m \f$ to the adjoint fluid therefore
+  !! reads the scalar of state \f$ m - 1 \f$, which the state recovery
+  !! restores as the first lag of the primal scalar and which
+  !! `set_coupling_scalar` points it at in either time transpose, and the
+  !! combination of the adjoint scalar levels \f$ m \f$ to \f$ m + 2 \f$
+  !! that the exact step forms, and is added without extrapolation. The
+  !! source-term handler of the adjoint fluid holds a copy of the term, added
+  !! at initialisation, so that copy is the one changed here. Anything but
+  !! exactly one such term stops the run.
+  !! @param this The adjoint case.
+  subroutine adjoint_case_init_exact_transpose(this)
+    class(adjoint_case_t), target, intent(inout) :: this
+    integer :: i, n_coupling
+
+    if (.not. allocated(this%adjoint_scalars)) return
+    do i = 1, size(this%adjoint_scalars%adjoint_scalar_fields)
+       call this%adjoint_scalars%adjoint_scalar_fields(i)%init_exact()
+    end do
+
+    n_coupling = 0
+    select type (f => this%fluid_adj)
+    type is (adjoint_fluid_pnpn_t)
+       if (allocated(f%source_term%source_terms)) then
+          do i = 1, size(f%source_term%source_terms)
+             select type (st => f%source_term%source_terms(i)%source_term)
+             type is (adjoint_scalar_convection_source_term_t)
+                n_coupling = n_coupling + 1
+                st%s_adj => &
+                     this%adjoint_scalars%adjoint_scalar_fields(1)%s_adj_c
+                if (st%extrapolate) then
+                   st%extrapolate = .false.
+                   f%source_term%n_unextrapolated = &
+                        f%source_term%n_unextrapolated + 1
+                end if
+             end select
+          end do
+       end if
+    class default
+       call neko_error("The exact time transpose needs adjoint_fluid_pnpn_t")
+    end select
+
+    if (n_coupling .ne. 1) then
+       call neko_error("The exact time transpose of the adjoint scalar " // &
+            "needs exactly one term coupling it to the adjoint fluid")
+    end if
+  end subroutine adjoint_case_init_exact_transpose
 
 end module adjoint_case

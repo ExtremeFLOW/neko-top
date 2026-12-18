@@ -165,6 +165,27 @@ step from a sample. On the forward run each window must hold the steps whose
 time `start_time + n * dt` lies in it, and the adjoint must sample exactly
 those. It costs about a second.
 
+An adjoint sample is labelled by the forward state it consumes, the step
+`time%tstep` of the time state the problem passes with the sample, not by the
+number of adjoint steps taken. The exact transpose of the time scheme, the
+default, samples a state after the adjoint step over the forward step that
+reached it, and the reverse replay before that step, so a count of adjoint
+steps is one step off in the first. The test checks each label against the
+adjoint steps taken, `n_timesteps` less the adjoint's own `tstep`: the label
+of a sensitivity sample must be that number, plus one in the exact transpose,
+which samples after its step, and the label of a forcing gate, which comes
+before the step in both, must be that number. Each run also asserts, with
+`check_time_transpose` of `time_transpose_check.f90`, which
+`adjoint_step_time` shares, that the time transpose in effect, read from
+`exact_adjoint`, is the one the environment variable `TIME_TRANSPOSE` names
+(`exact` if unset), so a reverse twin that ran the exact transpose fails.
+The test is registered for both:
+`adjoint_sample_steps` runs the case as it is, and
+`adjoint_sample_steps_reverse` runs the same binary on a copy with
+`case.adjoint_fluid.time_transpose` set to `"reverse"`, written to
+`time_transpose_reverse/` in this directory of the build tree at configure
+time.
+
 This is the property that was broken before. The adjoint took the time of a
 sample to be the length of the run less its own time, which starts at
 `start_time`, so it gated a sample at `t` as if it were at
@@ -185,14 +206,18 @@ a long run, is checked by `tests/unit/problem/sample_time.pf` instead, which
 needs no simulation for its million steps.
 
 The times are compared too, bit for bit: both runs must sample step `n`, held
-by the window or not, at exactly `start_time + n * dt`. The objectives record
-the forward run's time where they accumulate their value, and the adjoint's
-where it gates their forcing, which it does at the time it accumulates their
-sensitivity at. Ten steps are far too few for the round-off of a time summed
-step by step to move a sample across a boundary half a step away, so the
-steps alone cannot tell such a time from one counted in steps. With the
-forward run put back on the simulation's own summed time the steps all pass,
-and the test fails at seven of the ten steps with
+by the window or not, at exactly `start_time + n * dt`. At the fixed time step
+of this case the state recovery records the time of every sample counted in
+steps, and the forward run takes the time of each sample from that record, and
+the adjoint the time of each sample and of each step; with a variable time
+step there is no time counted in steps, and all three take the time the
+simulation sums. The objectives record the forward run's time where they
+accumulate their value, and the adjoint's where it gates their forcing, which
+it does at the time it accumulates their sensitivity at. Ten steps are far too
+few for the round-off of a time summed step by step to move a sample across a
+boundary half a step away, so the steps alone cannot tell such a time from one
+counted in steps. With the forward run put back on the simulation's own summed
+time the steps all pass, and the test fails at seven of the ten steps with
 
 ```
 The forward run sampled step 2 at t =  2.25000000000000026E-02 instead of  2.24999999999999992E-02
@@ -217,6 +242,9 @@ the start of a step. Each step must be taken at exactly
 `start_time + (n - 1) * dt`, counted in steps as the forward run counts the
 time of its samples, and each windowed source term must be computed over the
 steps whose start time its window holds. It costs about a second.
+
+`adjoint_step_time_reverse` runs it on the same copy of the case with the
+reverse replay, as `adjoint_sample_steps_reverse` does.
 
 This is the property that was broken before. The adjoint counted the time of
 its steps in steps from zero rather than from `start_time`, so it took every

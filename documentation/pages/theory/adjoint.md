@@ -161,8 +161,8 @@ exactly this reason (see \ref unsteady_simulation "Unsteady simulations"). The
 adjoint fluid extrapolates the coupling term over adjoint steps the same way
 the forward solver extrapolates the advection over forward steps, rather than
 shifting its level, so the lag is correct at every time order and the term is
-the exact transpose of the forward one at a constant time step; Neko-TOP
-rejects a variable time step on the unsteady path. The rest of the
+the exact transpose of the forward one at a constant time step (see
+\ref adjoint-variable-time-step "Variable time step"). The rest of the
 accumulated sensitivity is exact under the same condition because of the
 \f$n = 0\f$ term of the discrete sensitivity formula in
 \ref adjoint-time-integration "Time integration" -- the sample pairing
@@ -300,7 +300,8 @@ with an explicit linear operator \f$\chi\f$ is
 \f]
 where \f$\mathbf{u}_0\f$ is the velocity the forward run started from and
 \f$\mathbf{u}_{N+1}^{\dagger} = \mathbf{0}\f$ is the adjoint's zero terminal
-condition, so the \f$n = N\f$ term is always zero.
+condition, so the \f$n = N\f$ term is always zero. The \f$n = 0\f$ term
+vanishes for a flow that starts at rest.
 
 The backward loop that solves the implicit adjoint step, then the adjoint
 pressure correction, then forms the projection to recover
@@ -310,8 +311,111 @@ the \f$n\f$ term there, pairing the velocity it has just restored,
 iteration, \f$\mathbf{u}_{n+1}^{\dagger}\f$ (the zero terminal condition on
 the loop's first iteration). That accounts for \f$n = 1, \ldots, N\f$. The
 \f$n = 0\f$ term is sampled once the loop ends, pairing the velocity the
-forward run started from, \f$\mathbf{u}_0\f$, with the adjoint velocity the
-loop has just produced, \f$\mathbf{u}_1^{\dagger}\f$.
+forward run started from, \f$\mathbf{u}_0\f$, which the state recovery keeps
+as its initial state, with the adjoint velocity the loop has just produced,
+\f$\mathbf{u}_1^{\dagger}\f$.
+
+### Variable time step {#adjoint-variable-time-step}
+With a variable time step, forward step \f$n\f$ advances from
+\f$t_{n-1}\f$ to \f$t_n = t_{n-1} + \Delta t_n\f$ and the objective is
+\f$F \approx \sum_{n=1}^{N} \Delta t_n f(\mathbf{u}_n)\f$. Step \f$n\f$
+takes the BDF coefficients \f$b_j^{(n)}\f$ and the EXT coefficients
+\f$a_j^{(n)}\f$ of its own history of steps: it solves with
+\f$b_1^{(n)} / \Delta t_n\f$, weights \f$\mathbf{u}_{n-j}\f$ in its BDF
+history by \f$b_{j+1}^{(n)} / \Delta t_n\f$, and extrapolates the explicit
+terms evaluated at \f$\mathbf{u}_{n-j}\f$ with \f$a_j^{(n)}\f$, for
+\f$j = 1, 2, 3\f$. The state recovery records every \f$t_n\f$,
+\f$\Delta t_n\f$ and these coefficients, and the adjoint goes back over
+forward step \f$n\f$ with \f$\Delta t_n\f$.
+
+The exact discrete transpose combines, for every forward state, the
+coefficients of the forward steps that use it. Scaled by
+\f$1 / \Delta t_m\f$, so that its forcing is \f$\nabla f(\mathbf{u}_m)\f$
+itself, the adjoint of \f$\mathbf{u}_m\f$ takes
+- the implicit operator of forward step \f$m\f$, with \f$b_1^{(m)}\f$;
+- the BDF column \f$(b_2^{(m+1)}, b_3^{(m+2)}, b_4^{(m+3)})\f$ on the
+  adjoints of the next three levels, divided by \f$\Delta t_m\f$ alone;
+- the EXT column \f$c_j^m = a_j^{(m+j)} \Delta t_{m+j} / \Delta t_m\f$ on
+  their explicit terms,
+
+where a step past the last one contributes nothing. The explicit terms whose
+operator does not depend on the forward state, the Brinkman term and the
+curl--curl load of the adjoint pressure, are extrapolated with the EXT column.
+The convection depends on the forward state, so it is applied once, at
+\f$\mathbf{u}_m\f$, to the combined adjoint velocity
+\f$\mathbf{u}^\dagger_{e,m} = \sum_{j=1}^{3} c_j^m
+\mathbf{u}^\dagger_{m+j}\f$. The adjoint forcing of the objective enters at
+its own level, without extrapolation. An objective with a time window gates
+it at \f$t_m\f$, with the test its value applies to the sample of
+\f$\mathbf{u}_m\f$, and scales it by the length of the run over that of the
+window, so that every level is forced exactly when its state is sampled. The
+gradient pairs every state with the combined adjoint velocity,
+\f[
+  \mathrm{d}F(\chi,\delta \chi)
+  = -\sum_{m=0}^{N} \Delta t_{\max(m,1)} \int_\Omega \delta \chi\,
+  \mathbf{u}_{e,m}^{\dagger} \cdot \mathbf{u}_m \, \mathrm{d}\Omega,
+\f]
+normalised by the same time as the objective. The initial state takes the
+column \f$c_j^0 = a_j^{(j)} \Delta t_j / \Delta t_1\f$ and adds no time to
+the normalisation. At a constant time step the columns are the constant
+coefficients and the two forms agree: \f$\mathbf{u}^\dagger_{e,m}\f$ is
+then the adjoint velocity \f$\mathbf{u}^\dagger_{m+1}\f$ above as the
+reverse replay below computes it, which at time order 2 and 3 is itself a
+combination of the levels the exact transpose solves for. It is not the adjoint
+velocity of level \f$m+1\f$ of the exact transpose, from which it differs at
+time order 2 and 3. The coefficients are recorded rather than rebuilt from the
+time steps, because those of the first steps also depend on how the history of
+the forward run was started.
+
+The adjoint scalar follows the same pattern. Forward step \f$n\f$ advances
+the fluid first and the scalar after, so its scalar step advects
+\f$\phi_{n-1}\f$ with the new velocity \f$\mathbf{u}_n\f$, and the scalar
+steps \f$n\f$ to \f$n+2\f$ extrapolate that advection with
+\f$a_1^{(n)}\f$, \f$a_2^{(n+1)}\f$ and \f$a_3^{(n+2)}\f$. The scalar
+shares the time scheme of the fluid, so the adjoint of \f$\phi_m\f$ takes
+the implicit operator, the BDF column and the EXT column of the fluid. It
+applies its advection once, with the velocity \f$\mathbf{u}_{m+1}\f$ of the
+next forward step, to the combined adjoint scalar
+\f$\phi^\dagger_{e,m} = \sum_{j=1}^{3} c_j^m \phi^\dagger_{m+j}\f$, and
+its forcing enters at its own level. The term the adjoint scalar adds to the
+adjoint fluid of \f$\mathbf{u}_m\f$ transposes the advection of scalar
+steps \f$m\f$ to \f$m+2\f$, which all advect with \f$\mathbf{u}_m\f$
+in their own slot. It is evaluated with the gradient of the scalar of the
+previous state, \f$\phi_{m-1}\f$, which the state recovery keeps with
+every state as the first lag of the scalar, on the combination
+\f[
+  \phi^\dagger_{c,m} = \sum_{j=0}^{2} d_j^m \phi^\dagger_{m+j},
+  \qquad d_j^m = a_{j+1}^{(m+j)} \Delta t_{m+j} / \Delta t_m,
+\f]
+of the adjoint scalar just solved and the next two, and is added without
+extrapolation. This column starts one level lower than the EXT column, so it
+does not vanish at the last level.
+
+This is the default, `case.adjoint_fluid.time_transpose` set to `"exact"`.
+With `"reverse"`, the adjoint instead takes the BDF and EXT coefficients of
+its own history of steps, started from equal steps of \f$\Delta t_N\f$, and
+keeps every explicit term in the extrapolation. The coupling of
+\f$\mathbf{u}_n\f$ with \f$\mathbf{u}_{n+1}^{\dagger}\f$ is weighted by
+\f$\Delta t_{n+1}\f$ at time order 1, where forward step \f$n+1\f$ alone
+applies \f$\chi\f$ to \f$\mathbf{u}_n\f$, and by \f$\Delta t_n\f$ at time
+order 2 and 3, where no single weight is exact and \f$\Delta t_n\f$ is the
+closer one. At a constant time step this is the exact discrete adjoint too,
+of the fluid. Under a variable time step it is not the exact transpose, and
+its error in the gradient does not converge as the time step is refined: a
+time-step controller that ramps the step by a fixed factor changes it more
+often on a finer grid. `"reverse"` is therefore rejected with a variable time
+step, and is for a fixed time step only. At a constant time step its
+adjoint scalar is advected with the same velocity and coupled to the adjoint
+fluid through the same scalar as in the exact transpose, and both are the
+discrete adjoint of the forward scheme, fluid and scalar alike, at time orders 1
+to 3. What separates their results is the tolerances of the adjoint
+solves, which the adjoint shares with the forward run: the adjoint pressure
+solve, for one, stops at `case.fluid.pressure_solver.absolute_tolerance`.
+The two carry the adjoint at different scales, a factor of about 3 apart at
+time order 3, so an absolute tolerance truncates them at different relative
+accuracies. On a scalar case of 80 steps at time order 3 the two
+sensitivities differ by `3.5e-9` relative with a pressure tolerance of
+`1e-12`, and by `6.5e-12` with `1e-15`.
 
 ### The curl--curl term {#adjoint-curl-curl}
 The forward pressure equation above contains the curl--curl term

@@ -75,9 +75,12 @@ module adjoint_scalar_scheme
   use scratch_registry, only : neko_scratch_registry
   use time_state, only : time_state_t
   use device, only : device_memcpy, DEVICE_TO_HOST
-  use field_math, only : field_col3, field_cmult2, field_add2, field_cfill
+  use field_math, only : field_col3, field_cmult2, field_add2, field_cfill, &
+       field_rzero, field_add2s2
   use mpi_f08, only: MPI_INTEGER, MPI_SUM
   implicit none
+  private
+  public :: adjoint_scalar_scheme_t
 
   !> Base type for a scalar advection-diffusion solver.
   type, abstract :: adjoint_scalar_scheme_t
@@ -147,6 +150,24 @@ module adjoint_scalar_scheme
           user_material_properties => null()
      !> Freeze the scheme, i.e. do nothing in step()
      logical :: freeze = .false.
+     !> Whether a step is the exact discrete transpose of the forward scalar
+     !! step it goes back over, with the coefficients set by
+     !! `set_exact_coeffs`.
+     logical :: exact_transpose = .false.
+     !> EXT column of the adjoint level of the next step, see
+     !! `state_recover_t%get_adjoint_ext_column`.
+     real(kind=rp) :: ext_col(4) = 0.0_rp
+     !> BDF column of the adjoint level of the next step, see
+     !! `state_recover_t%get_adjoint_bdf_column`.
+     real(kind=rp) :: bdf_col(4) = 0.0_rp
+     !> EXT column of the coupling of the adjoint level of the next step, see
+     !! `state_recover_t%get_adjoint_scalar_column`.
+     real(kind=rp) :: coupling_col(4) = 0.0_rp
+     !> The adjoint scalar and its lags combined with `coupling_col` after an
+     !! exact step, which the coupling term to the adjoint fluid reads. The
+     !! registry owns it, as it owns `s_adj`, so that the term, which the
+     !! adjoint fluid holds, points at no component of this scheme.
+     type(field_t), pointer :: s_adj_c => null()
      !> Whether to stop the run when a solve does not converge.
      logical :: strict_convergence = .false.
    contains
@@ -165,6 +186,17 @@ module adjoint_scalar_scheme
      !> Register this scalar scheme with the checkpoint.
      procedure, pass(this) :: register_checkpoint => &
           adjoint_scalar_scheme_register_checkpoint
+     !> Prepare the exact transpose of the time scheme.
+     procedure, pass(this) :: init_exact => adjoint_scalar_scheme_init_exact
+     !> Make the next step the exact transpose of a forward step.
+     procedure, pass(this) :: set_exact_coeffs => &
+          adjoint_scalar_scheme_set_exact_coeffs
+     !> Return to the steps with the scheme's own coefficients.
+     procedure, pass(this) :: clear_exact_coeffs => &
+          adjoint_scalar_scheme_clear_exact_coeffs
+     !> Combine the adjoint scalar and its lags for the coupling term.
+     procedure, pass(this) :: combine_coupling => &
+          adjoint_scalar_scheme_combine_coupling
      !> Constructor.
      procedure(adjoint_scalar_scheme_init_intrf), pass(this), deferred :: init
      !> Destructor.
@@ -458,6 +490,8 @@ contains
     call this%cp%free()
     call this%lambda%free()
     call this%s_adj_lag%free()
+    nullify(this%s_adj_c)
+    call this%clear_exact_coeffs()
 
     nullify(bc)
 
@@ -505,6 +539,74 @@ contains
     end if
 
   end subroutine adjoint_scalar_scheme_validate
+
+  !> Prepare the exact transpose of the time scheme.
+  !! @details Sets up the fields the exact steps fill, all zero, so that
+  !! the coupling term can point at `s_adj_c` before the first step. A
+  !! field that is already set up is left as it is.
+  !! @param this The adjoint scalar.
+  subroutine adjoint_scalar_scheme_init_exact(this)
+    class(adjoint_scalar_scheme_t), intent(inout) :: this
+    character(len=:), allocatable :: name
+
+    name = trim(this%name) // "_coupling"
+    if (.not. neko_registry%field_exists(name)) then
+       call neko_registry%add_field(this%dm_Xh, name)
+    end if
+    this%s_adj_c => neko_registry%get_field(name)
+  end subroutine adjoint_scalar_scheme_init_exact
+
+  !> Make the next step the exact transpose of a forward step.
+  !! @details The scalar shares the time scheme of the fluid, so its EXT and
+  !! BDF columns are those of the adjoint fluid of the same level.
+  !! @param this The adjoint scalar.
+  !! @param ext_col The EXT column of the level, see
+  !! `state_recover_t%get_adjoint_ext_column`.
+  !! @param bdf_col The BDF column of the level, see
+  !! `state_recover_t%get_adjoint_bdf_column`.
+  !! @param coupling_col The EXT column of the coupling of the level, see
+  !! `state_recover_t%get_adjoint_scalar_column`.
+  subroutine adjoint_scalar_scheme_set_exact_coeffs(this, ext_col, bdf_col, &
+       coupling_col)
+    class(adjoint_scalar_scheme_t), intent(inout) :: this
+    real(kind=rp), intent(in) :: ext_col(4), bdf_col(4), coupling_col(4)
+
+    if (.not. associated(this%s_adj_c)) then
+       call neko_error("The exact transpose of the adjoint scalar is " // &
+            "not initialised")
+    end if
+    this%exact_transpose = .true.
+    this%ext_col = ext_col
+    this%bdf_col = bdf_col
+    this%coupling_col = coupling_col
+  end subroutine adjoint_scalar_scheme_set_exact_coeffs
+
+  !> Return to the steps with the scheme's own coefficients.
+  !! @param this The adjoint scalar.
+  subroutine adjoint_scalar_scheme_clear_exact_coeffs(this)
+    class(adjoint_scalar_scheme_t), intent(inout) :: this
+
+    this%exact_transpose = .false.
+    this%ext_col = 0.0_rp
+    this%bdf_col = 0.0_rp
+    this%coupling_col = 0.0_rp
+  end subroutine adjoint_scalar_scheme_clear_exact_coeffs
+
+  !> Combine the adjoint scalar and its lags for the coupling term.
+  !! @details After an exact step for the adjoint of state \f$ m \f$, the
+  !! adjoint scalar and its lags are the levels \f$ m \f$ to \f$ m + 2 \f$,
+  !! which `coupling_col` combines into `s_adj_c`.
+  !! @param this The adjoint scalar.
+  subroutine adjoint_scalar_scheme_combine_coupling(this)
+    class(adjoint_scalar_scheme_t), intent(inout) :: this
+
+    call field_rzero(this%s_adj_c)
+    call field_add2s2(this%s_adj_c, this%s_adj, this%coupling_col(1))
+    call field_add2s2(this%s_adj_c, this%s_adj_lag%lf(1), &
+         this%coupling_col(2))
+    call field_add2s2(this%s_adj_c, this%s_adj_lag%lf(2), &
+         this%coupling_col(3))
+  end subroutine adjoint_scalar_scheme_combine_coupling
 
   !> Initialize a linear solver
   !! @note Currently only supporting Krylov solvers
