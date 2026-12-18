@@ -91,25 +91,39 @@ module mma
   !> MMA type
   type, public :: mma_t
      private
-     integer :: n, m, n_global, max_iter
-     real(kind=rp) :: a0, asyinit, asyincr, asydecr, epsimin, &
-          residumax, residunorm
+     integer :: n, m, n_global
+     !> Iteration limit of the subsolvers, 0 when m = 0
+     integer :: max_iter
+     real(kind=rp) :: asyinit, asyincr, asydecr, residumax, residunorm
+     !> Smallest barrier parameter of the subsolvers, 0 when m = 0
+     real(kind=rp) :: epsimin
+     !> Coefficient of z in the subproblem, 0 when m = 0
+     real(kind=rp) :: a0
      real(kind=rp) :: move_limit = 0.2_rp
-     type(vector_t) :: xold1, xold2, low, upp, alpha, beta, a, c, d, xmax, xmin
+     type(vector_t) :: xold1, xold2, low, upp, alpha, beta, xmax, xmin
+     !> Penalty parameters of the constraints, only initialised when m > 0
+     type(vector_t) :: a, c, d
      logical :: is_initialized = .false.
      logical :: is_updated = .false.
+     !> No constraints (m = 0): the constraint parameters, the subproblem
+     !! terms of the constraints and the duals are never initialised
+     logical :: unconstrained_problem = .false.
      type(scratch_registry_t) :: scratch
      character(len=:), allocatable :: subsolver, bcknd
-     !> Bracket and bisection safeguard in the dip subsolver (m = 1)
+     !> Bracket and bisection safeguard in the dip subsolver (m = 1), false
+     !! when m = 0
      logical :: bisection = .false.
 
      ! Internal dummy variables for MMA
      type(vector_t) :: p0j, q0j
+     !> Subproblem terms of the constraints, only initialised when m > 0
      type(matrix_t) :: pij, qij
      type(vector_t) :: bi
 
      !---nesessary for KKT check after updating df0dx, fval, dfdx --------
+     !> The variable z of the subproblem and its dual, 0 when m = 0
      real(kind=rp) :: z, zeta
+     ! Duals of the subproblem, only initialised when m > 0
      type(vector_t) :: y, lambda, s, mu
      type(vector_t) :: xsi, eta
    contains
@@ -124,6 +138,7 @@ module mma
      procedure, public, pass(this) :: get_residumax => mma_get_residumax
      procedure, public, pass(this) :: get_residunorm => mma_get_residunorm
      procedure, public, pass(this) :: get_max_iter => mma_get_max_iter
+     procedure, public, pass(this) :: get_bisection => mma_get_bisection
      procedure, public, pass(this) :: get_backend_and_subsolver => &
           mma_get_backend_and_subsolver
 
@@ -142,6 +157,8 @@ module mma
 
      ! Private utilities
      procedure, pass(this) :: copy_from => mma_copy_from
+     procedure, private, pass(this) :: has_constraint_data => &
+          mma_has_constraint_data
 
   end type mma_t
 
@@ -166,44 +183,82 @@ module mma
   logical, parameter :: auto_scale_default = .false.
   logical, parameter :: dip_bisection_default = .false.
 
+  !> Error message for constraint data missing with constraints
+  character(len=*), parameter :: missing_constraint_data = &
+       "MMA: the constraint values and sensitivities are required " // &
+       "when there are constraints."
+
   ! ========================================================================== !
   ! interface for cpu backend module subroutines
 
   interface
-     ! CPU update function, runs one iteration of MMA
+     ! CPU update function, runs one iteration of MMA.
+     ! @param this The MMA object.
+     ! @param iter The outer iteration number.
+     ! @param x The design variables, updated in place.
+     ! @param df0dx The sensitivities of the objective.
+     ! @param fval The constraint values, of size m. Required when m > 0,
+     ! not referenced when m = 0.
+     ! @param dfdx The constraint sensitivities, m x n. Required when
+     ! m > 0, not referenced when m = 0.
      module subroutine mma_update_cpu(this, iter, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        integer, intent(in) :: iter
        real(kind=rp), dimension(this%n), intent(inout) :: x
        real(kind=rp), dimension(this%n), intent(in) :: df0dx
-       real(kind=rp), dimension(this%m), intent(in) :: fval
-       real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
+       real(kind=rp), dimension(this%m), intent(in), optional :: fval
+       real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
      end subroutine mma_update_cpu
 
-     ! CPU KKT check for convergence
+     ! CPU KKT check for convergence.
+     ! @param this The MMA object.
+     ! @param x The design variables.
+     ! @param df0dx The sensitivities of the objective.
+     ! @param fval The constraint values, of size m. Required when m > 0,
+     ! not referenced when m = 0.
+     ! @param dfdx The constraint sensitivities, m x n. Required when
+     ! m > 0, not referenced when m = 0.
      module subroutine mma_KKT_cpu(this, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        real(kind=rp), dimension(this%n), intent(in) :: x
        real(kind=rp), dimension(this%n), intent(in) :: df0dx
-       real(kind=rp), dimension(this%m), intent(in) :: fval
-       real(kind=rp), dimension(this%m, this%n), intent(in) :: dfdx
+       real(kind=rp), dimension(this%m), intent(in), optional :: fval
+       real(kind=rp), dimension(this%m, this%n), intent(in), optional :: dfdx
      end subroutine mma_KKT_cpu
 
      ! ========================================================================== !
      ! interface for device backend module subroutines
 
-     ! Device update function, runs one iteration of MMA
+     ! Device update function, runs one iteration of MMA.
+     ! @param this The MMA object.
+     ! @param iter The outer iteration number.
+     ! @param x The device pointer of the design variables, updated in
+     ! place.
+     ! @param df0dx The device pointer of the sensitivities of the objective.
+     ! @param fval The device pointer of the constraint values. Required
+     ! when m > 0, not referenced when m = 0.
+     ! @param dfdx The device pointer of the constraint sensitivities.
+     ! Required when m > 0, not referenced when m = 0.
      module subroutine mma_update_device(this, iter, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
        integer, intent(in) :: iter
        type(c_ptr), intent(inout) :: x
-       type(c_ptr), intent(in) :: df0dx, fval, dfdx
+       type(c_ptr), intent(in) :: df0dx
+       type(c_ptr), intent(in), optional :: fval, dfdx
      end subroutine mma_update_device
 
-     !> Device KKT check for convergence
+     ! Device KKT check for convergence.
+     ! @param this The MMA object.
+     ! @param x The device pointer of the design variables.
+     ! @param df0dx The device pointer of the sensitivities of the objective.
+     ! @param fval The device pointer of the constraint values. Required
+     ! when m > 0, not referenced when m = 0.
+     ! @param dfdx The device pointer of the constraint sensitivities.
+     ! Required when m > 0, not referenced when m = 0.
      module subroutine mma_KKT_device(this, x, df0dx, fval, dfdx)
        class(mma_t), intent(inout) :: this
-       type(c_ptr), intent(in) :: x, df0dx, fval, dfdx
+       type(c_ptr), intent(in) :: x, df0dx
+       type(c_ptr), intent(in), optional :: fval, dfdx
      end subroutine mma_KKT_device
 
   end interface
@@ -248,7 +303,8 @@ contains
 
     type(json_file), intent(inout) :: json
 
-    ! Read the scaling info for fval and dfdx from json
+    ! Read the scaling info for fval and dfdx from json, only with
+    ! constraints: without, scale is its default and auto_scale is false
     real(kind=rp), intent(out) :: scale
     logical, intent(out) :: auto_scale
     ! -------------------------------------------------------------------!
@@ -259,7 +315,7 @@ contains
     !                z >= 0,   y_i >= 0,         i = 1,...,m             !
     ! -------------------------------------------------------------------!
     real(kind=rp), dimension(n) :: xmax, xmin
-    real(kind=rp), dimension(m) :: a, c, d
+    real(kind=rp), allocatable :: a(:), c(:), d(:)
     character(len=:), allocatable :: subsolver, bcknd, bcknd_default
 
     ! For reading the values from json and then set the value for the arrays
@@ -282,10 +338,6 @@ contains
 
     ! ------------------------------------------------------------------------ !
     ! Assign defaults if nothing is parsed
-    ! based on the Cpp Code by Niels
-    call json_get_or_default(json, 'mma.epsimin', epsimin, &
-         1.0e-9_rp * sqrt(real(m + n_global, rp)))
-    call json_get_or_default(json, 'mma.max_iter', max_iter, max_iter_default)
 
     ! Following parameters are set based on eq.3.8:--------
     call json_get_or_default(json, 'mma.asyinit', asyinit, asyinit_default)
@@ -294,33 +346,57 @@ contains
 
     call json_get_or_default(json, 'mma.backend', bcknd, bcknd_default)
     call json_get_or_default(json, 'mma.subsolver', subsolver, subsolver_default)
-    call json_get_or_default(json, 'mma.bisection', bisection, &
-         dip_bisection_default)
 
     call json_get_or_default(json, 'mma.xmin', xmin_const, xmin_default)
     call json_get_or_default(json, 'mma.xmax', xmax_const, xmax_default)
-    call json_get_or_default(json, 'mma.a0', a0, a0_default)
-    call json_get_or_default(json, 'mma.a', a_const, a_default)
-    call json_get_or_default(json, 'mma.c', c_const, c_default)
-    call json_get_or_default(json, 'mma.d', d_const, d_default)
     call json_get_or_default(json, 'mma.move_limit', move_limit, move_limit_default)
 
-    call json_get_or_default(json, 'mma.scale', scale, scale_default)
-    call json_get_or_default(json, 'mma.auto_scale', auto_scale, auto_scale_default)
-
-    ! Initialize the MMA object with the parsed parameters
-    a = a_const
-    c = c_const
-    d = d_const
     xmin = xmin_const
     xmax = xmax_const
 
     ! ------------------------------------------------------------------------ !
-    ! Initialize the MMA object with the parameters read from json
+    ! Initialize the MMA object with the parameters read from json. The
+    ! parameters that only apply with constraints are only read when there
+    ! are any: the iteration limit, the smallest barrier parameter and the
+    ! bisection safeguard of the subsolvers, which a problem without
+    ! constraints does not use; a0, the coefficient of z, which only exists
+    ! with constraints; and the scale and the automatic scale, which is taken
+    ! from the value of the first constraint, and only apply to the
+    ! constraints.
 
-    call this%init(x, n, m, a0, a, c, d, xmin, xmax, &
-         max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
-         move_limit, bisection)
+    scale = scale_default
+    auto_scale = .false.
+    if (m .gt. 0) then
+       ! Based on the Cpp Code by Niels
+       call json_get_or_default(json, 'mma.epsimin', epsimin, &
+            1.0e-9_rp * sqrt(real(m + n_global, rp)))
+       call json_get_or_default(json, 'mma.max_iter', max_iter, &
+            max_iter_default)
+       call json_get_or_default(json, 'mma.bisection', bisection, &
+            dip_bisection_default)
+
+       call json_get_or_default(json, 'mma.scale', scale, scale_default)
+       call json_get_or_default(json, 'mma.auto_scale', auto_scale, &
+            auto_scale_default)
+
+       call json_get_or_default(json, 'mma.a0', a0, a0_default)
+       call json_get_or_default(json, 'mma.a', a_const, a_default)
+       call json_get_or_default(json, 'mma.c', c_const, c_default)
+       call json_get_or_default(json, 'mma.d', d_const, d_default)
+
+       allocate(a(m), c(m), d(m))
+       a = a_const
+       c = c_const
+       d = d_const
+
+       call this%init(x, n, m, a0, a, c, d, xmin, xmax, &
+            max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
+            move_limit, bisection)
+    else
+       call this%init(x, n, m, xmin = xmin, xmax = xmax, asyinit = asyinit, &
+            asyincr = asyincr, asydecr = asydecr, bcknd = bcknd, &
+            subsolver = subsolver, move_limit = move_limit)
+    end if
 
   end subroutine mma_init_from_json
 
@@ -358,6 +434,15 @@ contains
     ! keeps between solves
     if (NEKO_BCKND_DEVICE .eq. 1) call device_solve_linear_system_free()
 
+    ! The parameters that only exist with constraints, so that none survives
+    ! into an object without constraints initialised after one with
+    this%max_iter = 0
+    this%epsimin = 0.0_rp
+    this%bisection = .false.
+    this%z = 0.0_rp
+    this%zeta = 0.0_rp
+    this%a0 = 0.0_rp
+
     this%is_initialized = .false.
     this%is_updated = .false.
   end subroutine mma_free
@@ -369,18 +454,21 @@ contains
   !! @param n Number of design variables on this rank.
   !! @param m Number of constraints.
   !! @param a0 MMA parameter \f$ a_0 \f$, the coefficient of z in the
-  !! objective of the subproblem.
+  !! objective of the subproblem. Required when m > 0, not referenced when
+  !! m = 0, as z only exists with constraints.
   !! @param a MMA parameters \f$ a_i \f$, of size m, the coefficients of z
-  !! in the constraints.
+  !! in the constraints. Required when m > 0, not referenced when m = 0.
   !! @param c MMA parameters \f$ c_i \f$, of size m, the linear penalties
-  !! on y.
+  !! on y. Required when m > 0, not referenced when m = 0.
   !! @param d MMA parameters \f$ d_i \f$, of size m, the quadratic
-  !! penalties on y.
+  !! penalties on y. Required when m > 0, not referenced when m = 0.
   !! @param xmin Lower bounds of the design variables, of size n.
   !! @param xmax Upper bounds of the design variables, of size n.
-  !! @param max_iter Max iterations for the subproblem (default 100).
+  !! @param max_iter Max iterations for the subproblem (default 100). Not
+  !! referenced when m = 0, as the subproblem is then solved in closed form.
   !! @param epsimin Smallest barrier parameter of the subsolvers, must be
-  !! positive (default 1e-9 * sqrt(m + n_global)).
+  !! positive (default 1e-9 * sqrt(m + n_global)). Not referenced when
+  !! m = 0.
   !! @param asyinit Initial asymptote distance (default 0.2).
   !! @param asyincr Asymptote expansion (default 1.05).
   !! @param asydecr Asymptote contraction (default 0.65).
@@ -390,7 +478,8 @@ contains
   !! @param move_limit Move limit for updating the design variables
   !! (default 0.2).
   !! @param bisection Bracket and bisection safeguard in the dip
-  !! subsolver, for a single constraint only (default false).
+  !! subsolver, for a single constraint only (default false). Not
+  !! referenced when m = 0.
   subroutine mma_init_from_components(this, x, n, m, a0, a, c, d, xmin, xmax, &
        max_iter, epsimin, asyinit, asyincr, asydecr, bcknd, subsolver, &
        move_limit, bisection)
@@ -416,8 +505,8 @@ contains
     !                z >= 0,   y_i >= 0,         i = 1,...,m             !
     ! -------------------------------------------------------------------!
     real(kind=rp), intent(in), dimension(n) :: xmax, xmin
-    real(kind=rp), intent(in), dimension(m) :: a, c, d
-    real(kind=rp), intent(in) :: a0
+    real(kind=rp), intent(in), dimension(m), optional :: a, c, d
+    real(kind=rp), intent(in), optional :: a0
     integer, intent(in), optional :: max_iter
     real(kind=rp), intent(in), optional :: epsimin, asyinit, asyincr, asydecr
     real(kind=rp), intent(in), optional :: move_limit
@@ -431,6 +520,14 @@ contains
 
     this%n = n
     this%m = m
+    this%unconstrained_problem = m .eq. 0
+
+    if (.not. this%unconstrained_problem .and. .not. (present(a0) .and. &
+         present(a) .and. present(c) .and. present(d))) then
+       call neko_error("MMA: the parameters a0, a, c and d are required " // &
+            "when there are constraints.")
+       return
+    end if
 
     call mma_vector_init(this%xold1, n)
     call mma_vector_init(this%xold2, n)
@@ -446,9 +543,6 @@ contains
     call mma_vector_init(this%alpha, n)
     call mma_vector_init(this%beta, n)
 
-    call this%a%init(m)
-    call this%c%init(m)
-    call this%d%init(m)
     call mma_vector_init(this%low, n)
     call mma_vector_init(this%upp, n)
     call mma_vector_init(this%xmax, n)
@@ -457,33 +551,43 @@ contains
     !internal dummy variables for MMA
     call mma_vector_init(this%p0j, n)
     call mma_vector_init(this%q0j, n)
-    call this%pij%init(m, n)
-    call this%qij%init(m, n)
-    call this%bi%init(m)
 
-    ! Necessary for KKT check after updating df0dx, fval, dfdx
-    call this%y%init(m)
-    call this%lambda%init(m)
-    call this%s%init(m)
-    call this%mu%init(m)
-    call mma_vector_init(this%xsi, n)
-    call mma_vector_init(this%eta, n)
-    this%z = 0.0_rp
-    this%zeta = 0.0_rp
+    ! The parameters, the subproblem terms and the duals of the constraints
+    if (.not. this%unconstrained_problem) then
+       this%z = 0.0_rp
+       this%zeta = 0.0_rp
+       this%a0 = a0
+       call this%a%init(m)
+       call this%c%init(m)
+       call this%d%init(m)
 
-    this%a0 = a0
-    this%a%x = a
-    this%c%x = c
-    this%d%x = d
+       call this%pij%init(m, n)
+       call this%qij%init(m, n)
+       call this%bi%init(m)
+
+       ! Necessary for KKT check after updating df0dx, fval, dfdx
+       call this%y%init(m)
+       call this%lambda%init(m)
+       call this%s%init(m)
+       call this%mu%init(m)
+       call mma_vector_init(this%xsi, n)
+       call mma_vector_init(this%eta, n)
+
+       this%a%x = a
+       this%c%x = c
+       this%d%x = d
+    end if
 
     ! Set the bounds for the design variable based on the problem
     this%xmax%x = xmax
     this%xmin%x = xmin
 
     if (NEKO_BCKND_DEVICE .eq. 1) then
-       call this%a%copy_from(HOST_TO_DEVICE, sync = .false.)
-       call this%c%copy_from(HOST_TO_DEVICE, sync = .false.)
-       call this%d%copy_from(HOST_TO_DEVICE, sync = .false.)
+       if (.not. this%unconstrained_problem) then
+          call this%a%copy_from(HOST_TO_DEVICE, sync = .false.)
+          call this%c%copy_from(HOST_TO_DEVICE, sync = .false.)
+          call this%d%copy_from(HOST_TO_DEVICE, sync = .false.)
+       end if
        call this%xmax%copy_from(HOST_TO_DEVICE, sync = .false.)
        call this%xmin%copy_from(HOST_TO_DEVICE, sync = .true.)
     end if
@@ -498,12 +602,6 @@ contains
 
     ! ------------------------------------------------------------------------ !
     ! Assign defaults if nothing is parsed
-
-    ! Based on the Cpp Code by Niels
-    if (.not. present(max_iter)) this%max_iter = max_iter_default
-    if (.not. present(epsimin)) then
-       this%epsimin = 1.0e-9_rp * sqrt(real(this%m + this%n_global, rp))
-    end if
 
     ! Following parameters are set based on eq.3.8
     if (.not. present(asyinit)) this%asyinit = asyinit_default
@@ -520,18 +618,14 @@ contains
 
     ! Set default subsolver
     if (.not. present(subsolver)) this%subsolver = subsolver_default
-    this%bisection = dip_bisection_default
 
     ! Assign values from inputs when present
-    if (present(max_iter)) this%max_iter = max_iter
-    if (present(epsimin)) this%epsimin = epsimin
     if (present(asyinit)) this%asyinit = asyinit
     if (present(asyincr)) this%asyincr = asyincr
     if (present(asydecr)) this%asydecr = asydecr
     if (present(move_limit)) this%move_limit = move_limit
     if (present(bcknd)) this%bcknd = bcknd
     if (present(subsolver)) this%subsolver = subsolver
-    if (present(bisection)) this%bisection = bisection
 
     ! The backend selects the implementation of the update and the KKT check
     if (this%bcknd .ne. "cpu" .and. this%bcknd .ne. "device") then
@@ -539,17 +633,30 @@ contains
             "', expected 'cpu' or 'device'.")
     end if
 
-    ! The subsolvers reduce epsilon towards epsimin by factors of 10
-    if (.not. (this%epsimin .gt. 0.0_rp)) then
-       call neko_error("MMA: epsimin must be positive.")
-    end if
+    ! The parameters of the subsolvers of the constraints, which a problem
+    ! without constraints does not use
+    if (.not. this%unconstrained_problem) then
+       ! Based on the Cpp Code by Niels
+       this%max_iter = max_iter_default
+       if (present(max_iter)) this%max_iter = max_iter
+       this%epsimin = 1.0e-9_rp * sqrt(real(this%m + this%n_global, rp))
+       if (present(epsimin)) this%epsimin = epsimin
+       this%bisection = dip_bisection_default
+       if (present(bisection)) this%bisection = bisection
 
-    ! The safeguard exists in the dip subsolver for a single constraint only
-    if (this%bisection .and. this%subsolver .ne. "dip") then
-       call neko_error("MMA: DIP bisection requires subsolver 'dip'.")
-    end if
-    if (this%bisection .and. this%m .ne. 1) then
-       call neko_error("MMA: DIP bisection requires a single constraint.")
+       ! The subsolvers reduce epsilon towards epsimin by factors of 10
+       if (.not. (this%epsimin .gt. 0.0_rp)) then
+          call neko_error("MMA: epsimin must be positive.")
+       end if
+
+       ! The safeguard exists in the dip subsolver for a single constraint
+       ! only
+       if (this%bisection .and. this%subsolver .ne. "dip") then
+          call neko_error("MMA: DIP bisection requires subsolver 'dip'.")
+       end if
+       if (this%bisection .and. this%m .ne. 1) then
+          call neko_error("MMA: DIP bisection requires a single constraint.")
+       end if
     end if
 
     call nekotop_log%section('MMA Parameters')
@@ -563,16 +670,18 @@ contains
     call nekotop_log%message(log_msg)
     write(log_msg, '(A10,1X,I0)') 'm         ', this%m
     call nekotop_log%message(log_msg)
-    write(log_msg, '(A10,1X,I0)') 'max_iter  ', this%max_iter
-    call nekotop_log%message(log_msg)
+    if (.not. this%unconstrained_problem) then
+       write(log_msg, '(A10,1X,I0)') 'max_iter  ', this%max_iter
+       call nekotop_log%message(log_msg)
 
-    if (trim(this%subsolver) == 'dip') then
-       write(log_msg, '(A10,1X,L1)') 'DIP bisect', this%bisection
+       if (trim(this%subsolver) == 'dip') then
+          write(log_msg, '(A10,1X,L1)') 'DIP bisect', this%bisection
+          call nekotop_log%message(log_msg)
+       end if
+
+       write(log_msg, '(A10,1X,E11.5)') 'epsimin   ', this%epsimin
        call nekotop_log%message(log_msg)
     end if
-
-    write(log_msg, '(A10,1X,E11.5)') 'epsimin   ', this%epsimin
-    call nekotop_log%message(log_msg)
 
     write(log_msg, '(A10,1X,E11.5)') 'asyinit   ', this%asyinit
     call nekotop_log%message(log_msg)
@@ -580,26 +689,28 @@ contains
     call nekotop_log%message(log_msg)
     write(log_msg, '(A10,1X,E11.5)') 'asydecr   ', this%asydecr
     call nekotop_log%message(log_msg)
-    write(log_msg, '(A10,1X,E11.5)') 'a0        ', this%a0
-    call nekotop_log%message(log_msg)
     write(log_msg, '(A10,1X,E11.5)') 'movelimit ', this%move_limit
     call nekotop_log%message(log_msg)
 
-    call nekotop_log%message('Parameters a')
-    do i = 1, this%m
-       write(log_msg, '(3X,A,I2,A,E11.5)') 'a(', i, ') = ', this%a%x(i)
+    if (.not. this%unconstrained_problem) then
+       write(log_msg, '(A10,1X,E11.5)') 'a0        ', this%a0
        call nekotop_log%message(log_msg)
-    end do
-    call nekotop_log%message('Parameters c')
-    do i = 1, this%m
-       write(log_msg, '(3X,A,I2,A,E11.5)') 'c(', i, ') = ', this%c%x(i)
-       call nekotop_log%message(log_msg)
-    end do
-    call nekotop_log%message('Parameters d')
-    do i = 1, this%m
-       write(log_msg, '(3X,A,I2,A,E11.5)') 'd(', i, ') = ', this%d%x(i)
-       call nekotop_log%message(log_msg)
-    end do
+       call nekotop_log%message('Parameters a')
+       do i = 1, this%m
+          write(log_msg, '(3X,A,I2,A,E11.5)') 'a(', i, ') = ', this%a%x(i)
+          call nekotop_log%message(log_msg)
+       end do
+       call nekotop_log%message('Parameters c')
+       do i = 1, this%m
+          write(log_msg, '(3X,A,I2,A,E11.5)') 'c(', i, ') = ', this%c%x(i)
+          call nekotop_log%message(log_msg)
+       end do
+       call nekotop_log%message('Parameters d')
+       do i = 1, this%m
+          write(log_msg, '(3X,A,I2,A,E11.5)') 'd(', i, ') = ', this%d%x(i)
+          call nekotop_log%message(log_msg)
+       end do
+    end if
 
     call nekotop_log%end_section()
 
@@ -611,13 +722,31 @@ contains
   ! Updator and KKT checker
 
   !> Call the update function based on the backend
+  !! @param this The MMA object.
+  !! @param iter The outer iteration number.
+  !! @param x The design variables, updated in place.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values. Required when m > 0, not referenced
+  !! when m = 0.
+  !! @param dfdx The constraint sensitivities. Required when m > 0, not
+  !! referenced when m = 0.
   subroutine mma_update_vector(this, iter, x, df0dx, fval, dfdx)
     class(mma_t), intent(inout) :: this
     integer, intent(in) :: iter
     type(vector_t), intent(inout) :: x
-    type(vector_t), intent(inout) :: df0dx, fval
-    type(matrix_t), intent(inout) :: dfdx
+    type(vector_t), intent(inout) :: df0dx
+    type(vector_t), intent(inout), optional :: fval
+    type(matrix_t), intent(inout), optional :: dfdx
     real(kind=rp) :: x_empty(0), df0dx_empty(0)
+
+    if (this%unconstrained_problem) then
+       call mma_update_unconstrained_vector(this, iter, x, df0dx)
+       return
+    end if
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     call profiler_start_region('FullMMAupdate')
     ! Select backend type
@@ -653,12 +782,71 @@ contains
     call profiler_end_region('FullMMAupdate')
   end subroutine mma_update_vector
 
+  !> Call the update function of a problem without constraints based on the
+  !! backend
+  !! @param this The MMA object, with m = 0.
+  !! @param iter The outer iteration number.
+  !! @param x The design variables, updated in place.
+  !! @param df0dx The sensitivities of the objective.
+  subroutine mma_update_unconstrained_vector(this, iter, x, df0dx)
+    class(mma_t), intent(inout) :: this
+    integer, intent(in) :: iter
+    type(vector_t), intent(inout) :: x
+    type(vector_t), intent(inout) :: df0dx
+    real(kind=rp) :: x_empty(0), df0dx_empty(0)
+
+    call profiler_start_region('FullMMAupdate')
+    select case (this%bcknd)
+    case ("cpu")
+       if (NEKO_BCKND_DEVICE .eq. 1) then
+          call x%copy_from(DEVICE_TO_HOST, sync = .false.)
+          call df0dx%copy_from(DEVICE_TO_HOST, sync = .true.)
+       end if
+
+       ! The host arrays of the design and its sensitivities may be
+       ! unallocated on a rank without design variables
+       if (this%n .gt. 0) then
+          call mma_update_cpu(this, iter, x%x, df0dx%x)
+       else
+          call mma_update_cpu(this, iter, x_empty, df0dx_empty)
+       end if
+
+       if (NEKO_BCKND_DEVICE .eq. 1) then
+          call x%copy_from(HOST_TO_DEVICE, sync = .true.)
+       end if
+
+    case ("device")
+       call mma_update_device(this, iter, x%x_d, df0dx%x_d)
+    case default
+       call neko_error('mma_update_vector: Unknown backend: ' // &
+            trim(this%bcknd))
+    end select
+    call profiler_end_region('FullMMAupdate')
+  end subroutine mma_update_unconstrained_vector
+
   !> Call the KKT ckeck function based on the backend
+  !! @param this The MMA object.
+  !! @param x The design variables.
+  !! @param df0dx The sensitivities of the objective.
+  !! @param fval The constraint values. Required when m > 0, not referenced
+  !! when m = 0.
+  !! @param dfdx The constraint sensitivities. Required when m > 0, not
+  !! referenced when m = 0.
   subroutine mma_KKT_vector(this, x, df0dx, fval, dfdx)
     class(mma_t), intent(inout) :: this
-    type(vector_t), intent(inout) :: x, df0dx, fval
-    type(matrix_t), intent(inout) :: dfdx
+    type(vector_t), intent(inout) :: x, df0dx
+    type(vector_t), intent(inout), optional :: fval
+    type(matrix_t), intent(inout), optional :: dfdx
     real(kind=rp) :: x_empty(0), df0dx_empty(0)
+
+    if (this%unconstrained_problem) then
+       call mma_KKT_unconstrained_vector(this, x, df0dx)
+       return
+    end if
+    if (.not. this%has_constraint_data(present(fval), present(dfdx))) then
+       call neko_error(missing_constraint_data)
+       return
+    end if
 
     ! Select backend type
     select case (this%bcknd )
@@ -684,6 +872,38 @@ contains
             trim(this%bcknd))
     end select
   end subroutine mma_KKT_vector
+
+  !> Call the KKT check function of a problem without constraints based on
+  !! the backend
+  !! @param this The MMA object, with m = 0.
+  !! @param x The design variables.
+  !! @param df0dx The sensitivities of the objective.
+  subroutine mma_KKT_unconstrained_vector(this, x, df0dx)
+    class(mma_t), intent(inout) :: this
+    type(vector_t), intent(inout) :: x, df0dx
+    real(kind=rp) :: x_empty(0), df0dx_empty(0)
+
+    select case (this%bcknd)
+    case ("cpu")
+       if (NEKO_BCKND_DEVICE .eq. 1) then
+          call x%copy_from(DEVICE_TO_HOST, sync = .false.)
+          call df0dx%copy_from(DEVICE_TO_HOST, sync = .true.)
+       end if
+
+       ! The host arrays of the design and its sensitivities may be
+       ! unallocated on a rank without design variables
+       if (this%n .gt. 0) then
+          call mma_KKT_cpu(this, x%x, df0dx%x)
+       else
+          call mma_KKT_cpu(this, x_empty, df0dx_empty)
+       end if
+    case ("device")
+       call mma_KKT_device(this, x%x_d, df0dx%x_d)
+    case default
+       call neko_error('mma_KKT_vector: Unknown backend: ' // &
+            trim(this%bcknd))
+    end select
+  end subroutine mma_KKT_unconstrained_vector
 
   ! ========================================================================== !
   ! IO Functions
@@ -762,12 +982,24 @@ contains
     residunorm = this%residunorm
   end function mma_get_residunorm
 
-  !> Get the maximum number of iterations for the mma_subsolve inner loop
+  !> Get the maximum number of iterations for the mma_subsolve inner loop.
+  !! It is 0 without constraints, as the subproblem is then solved in closed
+  !! form.
+  !! @param this The MMA object.
   pure function mma_get_max_iter(this) result(max_iter_value)
     class(mma_t), intent(in) :: this
     integer :: max_iter_value
     max_iter_value = this%max_iter
   end function mma_get_max_iter
+
+  !> Get whether the dip subsolver safeguards its dual iteration by a
+  !! bracket and bisection. It is false without constraints.
+  !! @param this The MMA object.
+  pure function mma_get_bisection(this) result(bisection)
+    class(mma_t), intent(in) :: this
+    logical :: bisection
+    bisection = this%bisection
+  end function mma_get_bisection
 
   !> Get the maximum number of iterations for the mma_subsolve inner loop
   pure function mma_get_backend_and_subsolver(this) result(backend_subsolver)
@@ -791,6 +1023,23 @@ contains
 
   ! ========================================================================== !
   ! Private utilities
+
+  !> Whether the constraint data needed by the problem was passed: none
+  !! without constraints, the values and the sensitivities with constraints.
+  !! @param this The MMA object.
+  !! @param has_fval Whether the constraint values were passed.
+  !! @param has_dfdx Whether the constraint sensitivities were passed.
+  !! @return `.true.` if the problem has no constraints, or if both were
+  !! passed.
+  pure function mma_has_constraint_data(this, has_fval, has_dfdx) &
+       result(has_data)
+    class(mma_t), intent(in) :: this
+    logical, intent(in) :: has_fval, has_dfdx
+    logical :: has_data
+
+    has_data = this%unconstrained_problem .or. (has_fval .and. has_dfdx)
+
+  end function mma_has_constraint_data
 
   !> Initialise a vector of n design variables, with a host array also for
   !! n = 0. vector_t leaves the host array of an empty vector unallocated,
@@ -831,20 +1080,27 @@ contains
     call this%low%copy_from(direction, sync = .false.)
     call this%upp%copy_from(direction, sync = .false.)
 
+    call this%p0j%copy_from(direction, sync = .false.)
+    call this%q0j%copy_from(direction, sync = .false.)
+    call this%alpha%copy_from(direction, sync = .false.)
+
+    ! Without constraints the state ends here
+    if (this%unconstrained_problem) then
+       call this%beta%copy_from(direction, sync = sync)
+       return
+    end if
+    call this%beta%copy_from(direction, sync = .false.)
+
     call this%a%copy_from(direction, sync = .false.)
     call this%c%copy_from(direction, sync = .false.)
     call this%d%copy_from(direction, sync = .false.)
     call this%y%copy_from(direction, sync = .false.)
     call this%s%copy_from(direction, sync = .false.)
 
-    call this%p0j%copy_from(direction, sync = .false.)
-    call this%q0j%copy_from(direction, sync = .false.)
     call this%pij%copy_from(direction, sync = .false.)
     call this%qij%copy_from(direction, sync = .false.)
     call this%bi%copy_from(direction, sync = .false.)
 
-    call this%alpha%copy_from(direction, sync = .false.)
-    call this%beta%copy_from(direction, sync = .false.)
     call this%lambda%copy_from(direction, sync = .false.)
     call this%mu%copy_from(direction, sync = .false.)
     call this%xsi%copy_from(direction, sync = .false.)

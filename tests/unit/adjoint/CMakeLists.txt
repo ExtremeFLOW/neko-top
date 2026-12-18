@@ -22,6 +22,10 @@
 # exact transpose of the primal's Karniadakis-Israeli-Orszag curl-curl
 # pressure-residual contribution, built independently from Neko's own
 # pnpn_prs_res_cpu, for random continuous fields at P = 2 and P = 5.
+#
+# adjoint_density_uniform: the density check of the adjoint passes a uniform
+# density and stops, on every rank, for one that differs at a single point by
+# a single unit in the last place, also when that point is on another rank.
 
 set(CMAKE_FOLDER "Tests/Unit/Adjoint")
 
@@ -188,6 +192,32 @@ NEKO_TOP_LOG_FILE=adv_adjoint_dealias_free_neko-top.log"
 
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     target_compile_options(adv_adjoint_dealias_free PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+# ============================================================================ #
+# adjoint_density_uniform
+
+add_pfunit_ctest(adjoint_density_uniform
+    TEST_SOURCES adjoint_density_uniform.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 2
+)
+
+add_dependencies(Unit
+    adjoint_density_uniform
+)
+
+set_tests_properties(adjoint_density_uniform PROPERTIES
+    LABELS "unit;adjoint"
+    ENVIRONMENT "NEKO_LOG_FILE=adjoint_density_uniform.log"
+    TIMEOUT 120
+)
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(adjoint_density_uniform PRIVATE
         $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
     )
 endif()

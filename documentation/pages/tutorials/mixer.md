@@ -713,6 +713,15 @@ The key parameters selected are
 Scaling factors can be adjusted to influence convergence rates of the optimization
 problem.
 
+The number of constraints is not set here: MMA takes it from the
+`constraints` list, which holds the volume constraint, so that MMA solves a
+problem with one constraint and reads `scale`. A problem without constraints
+is solved in closed form, and MMA then reads only `subsolver`, `asyinit`,
+`asyincr`, `asydecr`, `move_limit`, `xmin`, `xmax` and `backend`. The
+parameters that only apply with constraints, such as `max_iter`, `epsimin`,
+`scale`, `a0`, `a`, `c` and `d`, are listed in
+[Optimization Solver settings](@ref configuration-solver).
+
 ### The final case file
 The final case file should now read
 \include{} "examples/passive_scalar/passive_scalar.case"

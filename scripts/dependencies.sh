@@ -35,6 +35,49 @@ function check_system_dependencies() {
 
 }
 
+# Resolve the Python executable and export it for CMake/configure callers.
+function find_python_executable() {
+    local candidate
+    local resolved_python
+    local python_path
+
+    if [ -n "${PYTHON_BIN:-}" ]; then
+        if [ -x "${PYTHON_BIN}" ]; then
+            if [[ "${PYTHON_BIN}" = /* ]]; then
+                resolved_python="${PYTHON_BIN}"
+            elif [[ "${PYTHON_BIN}" == */* ]]; then
+                python_path=$(cd "$(dirname "${PYTHON_BIN}")" && pwd)
+                resolved_python="${python_path}/$(basename "${PYTHON_BIN}")"
+            else
+                resolved_python=$(command -v "${PYTHON_BIN}")
+            fi
+            export PYTHON_EXECUTABLE="${resolved_python}"
+            printf '%s\n' "${PYTHON_EXECUTABLE}"
+            return 0
+        elif command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
+            resolved_python=$(command -v "${PYTHON_BIN}")
+            export PYTHON_EXECUTABLE="${resolved_python}"
+            printf '%s\n' "${PYTHON_EXECUTABLE}"
+            return 0
+        fi
+
+        error "PYTHON_BIN is set but not executable:"
+        error "\t${PYTHON_BIN}"
+        return 1
+    fi
+
+    for candidate in python3 python; do
+        if command -v "${candidate}" >/dev/null 2>&1; then
+            resolved_python=$(command -v "${candidate}")
+            export PYTHON_EXECUTABLE="${resolved_python}"
+            printf '%s\n' "${PYTHON_EXECUTABLE}"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
 # ============================================================================ #
 # Ensure JSON-Fortran is installed, if not install it.
 function find_json_fortran() {
@@ -290,6 +333,182 @@ function find_hdf5() {
 }
 
 # ============================================================================ #
+# Ensure ADIOS2 is installed, if not install it.
+#
+# ADIOS2 is optional: nothing happens unless ADIOS2_DIR is set. A missing
+# installation is built from source with MPI, SST and the Python bindings for
+# the active Python (PYTHON_BIN, else python3 or python). Build options:
+#   ADIOS2_VERSION        release tag without the "v" (dependency-versions.env)
+#   ADIOS2_ENABLE_SST     ON (default) or OFF
+#   ADIOS2_ENABLE_PYTHON  ON (default) or OFF
+#   ADIOS2_ENABLE_HDF5    OFF (default) or ON; ON needs HDF5_ROOT. The POD
+#                         stream uses SST only, and the HDF5 this script
+#                         builds (2.x) is newer than ADIOS2 2.10 was written
+#                         for.
+#   ADIOS2_CXXFLAGS       extra C++ flags for the ADIOS2 build, e.g.
+#                         "-include cstdint" for its bundled yaml-cpp with
+#                         GCC 15.
+function find_adios2() {
+    check_environment
+    local pyexe
+    local pyver
+    local cmake_args=()
+
+    if [ -z "${ADIOS2_DIR:-}" ]; then
+        return
+    fi
+
+    if ! find_python_executable >/dev/null; then
+        error "Could not find python3 or python in PATH."
+        exit 1
+    fi
+    pyexe="${PYTHON_EXECUTABLE}"
+    pyver=$("${pyexe}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+
+    if [[ "${ADIOS2_DIR:0:1}" != "/" ]]; then
+        ADIOS2_DIR="$EXTERNAL_DIR/$ADIOS2_DIR"
+    fi
+
+    ADIOS2_CONFIG="$ADIOS2_DIR/bin/adios2-config"
+
+    if [[ ! -x "${ADIOS2_CONFIG}" ]]; then
+
+        # Never try to build into a read-only prefix, such as one provided by
+        # a module system.
+        if [[ -d "$ADIOS2_DIR" && ! -w "$ADIOS2_DIR" ]]; then
+            error "ADIOS2 not found under the read-only prefix:"
+            error "\t$ADIOS2_DIR"
+            error "It looks module-provided. Load a module that supplies"
+            error "bin/adios2-config, or set ADIOS2_DIR to a writable path to"
+            error "have one built there."
+            exit 1
+        fi
+
+        if [[ "${ADIOS2_ENABLE_HDF5:-OFF}" == "ON" ]]; then
+            find_hdf5
+            if [ -z "${HDF5_ROOT:-}" ]; then
+                error "ADIOS2_ENABLE_HDF5=ON needs HDF5_ROOT to be set."
+                exit 1
+            fi
+        fi
+
+        # Clone ADIOS2 from the repository if it does not exist.
+        if [[ ! -d "$ADIOS2_DIR" || $(ls -A "$ADIOS2_DIR" | wc -l) -eq 0 ]]; then
+            git clone --depth 1 --branch "v${ADIOS2_VERSION}" \
+                https://github.com/ornladios/ADIOS2.git "$ADIOS2_DIR"
+        fi
+
+        # The Python directory is typed PATH so that it stays relative to the
+        # install prefix: an untyped relative value is made absolute against
+        # the current directory, which installs the Python package outside
+        # ADIOS2_DIR.
+        cmake_args=(
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo
+            -DCMAKE_INSTALL_PREFIX="$ADIOS2_DIR"
+            -DCMAKE_INSTALL_PYTHONDIR:PATH="lib/python${pyver}/site-packages"
+            -DADIOS2_BUILD_EXAMPLES=OFF
+            -DADIOS2_USE_MPI=ON
+            -DADIOS2_USE_SST="${ADIOS2_ENABLE_SST:-ON}"
+            -DADIOS2_USE_Python="${ADIOS2_ENABLE_PYTHON:-ON}"
+            -DADIOS2_USE_Fortran=OFF
+            -DADIOS2_USE_BZip2=OFF
+            -DADIOS2_USE_HDF5="${ADIOS2_ENABLE_HDF5:-OFF}"
+            -DBUILD_TESTING=OFF
+            -DPython3_EXECUTABLE="$pyexe"
+            -DPython_EXECUTABLE="$pyexe"
+            -DPYTHON_EXECUTABLE="$pyexe"
+            -DPython3_FIND_STRATEGY=LOCATION
+            -DPython_FIND_STRATEGY=LOCATION
+            -DCMAKE_C_COMPILER="${MPICC:-${CC:-cc}}"
+            -DCMAKE_CXX_COMPILER="${MPICXX:-${CXX:-CC}}"
+        )
+        if [[ "${ADIOS2_ENABLE_HDF5:-OFF}" == "ON" ]]; then
+            cmake_args+=(-DHDF5_ROOT="$HDF5_ROOT")
+        fi
+        if [ -n "${ADIOS2_CXXFLAGS:-}" ]; then
+            cmake_args+=(-DCMAKE_CXX_FLAGS="$ADIOS2_CXXFLAGS")
+        fi
+
+        cmake -S "$ADIOS2_DIR" -B "$ADIOS2_DIR/build" "${cmake_args[@]}"
+        cmake --build "$ADIOS2_DIR/build" --parallel $BUILD_JOBS
+        cmake --install "$ADIOS2_DIR/build"
+        rm -fr "$ADIOS2_DIR/build"
+    fi
+
+    if [ ! -x "${ADIOS2_CONFIG}" ]; then
+        error "ADIOS2 not found at:"
+        error "\t$ADIOS2_DIR"
+        error "Please set ADIOS2_DIR to the directory containing"
+        error "the ADIOS2 installation."
+        exit 1
+    fi
+
+    export ADIOS2_DIR="$(realpath "$ADIOS2_DIR")"
+    export PATH="$ADIOS2_DIR/bin:$PATH"
+
+    [ -d "$ADIOS2_DIR/lib/pkgconfig" ] && \
+        export PKG_CONFIG_PATH="$ADIOS2_DIR/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    [ -d "$ADIOS2_DIR/lib64/pkgconfig" ] && \
+        export PKG_CONFIG_PATH="$ADIOS2_DIR/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+
+    [ -d "$ADIOS2_DIR/lib" ] && \
+        export LD_LIBRARY_PATH="$ADIOS2_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    [ -d "$ADIOS2_DIR/lib64" ] && \
+        export LD_LIBRARY_PATH="$ADIOS2_DIR/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+    # The Python bindings live under the prefix (see CMAKE_INSTALL_PYTHONDIR
+    # above); a module-provided ADIOS2 may use lib64 instead.
+    [ -d "$ADIOS2_DIR/lib/python${pyver}/site-packages" ] && \
+        export PYTHONPATH="$ADIOS2_DIR/lib/python${pyver}/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+    [ -d "$ADIOS2_DIR/lib64/python${pyver}/site-packages" ] && \
+        export PYTHONPATH="$ADIOS2_DIR/lib64/python${pyver}/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+
+    echo "Using ADIOS2_DIR=$ADIOS2_DIR"
+    echo "Using Python=$pyexe"
+}
+
+# Return ADIOS2's C++ link flags in a form that libtool keeps in LIBS.  The
+# installed adios2-config emits absolute library filenames, which libtool moves
+# ahead of libneko.a and which are then discarded by linkers using --as-needed.
+# Converting those filenames to -L/-l pairs preserves their position after
+# libneko.a in the final link command.
+function get_neko_adios2_link_flags() {
+    local adios2_config_flags
+    local adios2_flag
+    local adios2_lib_dir
+    local adios2_lib_name
+    local adios2_libs=()
+
+    if ! adios2_config_flags=$("$ADIOS2_CONFIG" --cxx-libs); then
+        error "Failed to query ADIOS2 C++ link flags from:"
+        error "\t$ADIOS2_CONFIG"
+        return 1
+    fi
+
+    for adios2_flag in $adios2_config_flags; do
+        case "$adios2_flag" in
+        */lib*.so*|*/lib*.a)
+            adios2_lib_dir=${adios2_flag%/*}
+            adios2_lib_name=${adios2_flag##*/}
+            adios2_lib_name=${adios2_lib_name#lib}
+            adios2_lib_name=${adios2_lib_name%%.so*}
+            adios2_lib_name=${adios2_lib_name%%.a}
+            adios2_libs+=("-L$adios2_lib_dir" "-l$adios2_lib_name")
+            ;;
+        *)
+            adios2_libs+=("$adios2_flag")
+            ;;
+        esac
+    done
+
+    if [[ " ${adios2_libs[*]} " != *" -lstdc++ "* ]]; then
+        adios2_libs+=("-lstdc++")
+    fi
+
+    printf '%s ' "${adios2_libs[@]}"
+}
+
+# ============================================================================ #
 # Ensure ParMETIS is installed, if not install it.
 
 function find_parmetis() {
@@ -353,12 +572,22 @@ function find_parmetis() {
 function find_neko() {
     check_environment
 
+    local neko_adios2_link_flags=""
+
     # Find the required dependencies for Neko
     find_json_fortran
     find_gslib
     find_hdf5
+    find_adios2
     find_parmetis
     [ -n "$PFUNIT_DIR" ] && find_pfunit
+
+    # ADIOS2 is available only after find_adios2 has run.  Keep its libraries
+    # and any explicitly requested compatibility flags after libneko.a.
+    if [ -n "$ADIOS2_DIR" ]; then
+        neko_adios2_link_flags=$(get_neko_adios2_link_flags)
+        neko_adios2_link_flags+="${NEKO_ADIOS2_EXTRA_LINK_FLAGS:-}"
+    fi
 
     # Determine the Neko installation directory
     NEKO_DIR=${NEKO_DIR:-"neko"}
@@ -411,6 +640,7 @@ function find_neko() {
         [ -n "$GSLIB_DIR" ] && FEATURES+=" --with-gslib=$GSLIB_DIR"
         [ -n "$BLAS_DIR" ] && FEATURES+=" --with-blas=$BLAS_DIR"
         [ -n "$HDF5_DIR" ] && FEATURES+=" --with-hdf5=$HDF5_DIR"
+        [ -n "$ADIOS2_DIR" ] && FEATURES+=" --with-adios2=$ADIOS2_DIR"
         [ -n "$PARMETIS_DIR" ] && FEATURES+=" --with-parmetis=$PARMETIS_DIR"
         [ -n "$PFUNIT_DIR" ] && FEATURES+=" --with-pfunit=$PFUNIT_DIR"
 
@@ -467,10 +697,13 @@ function find_neko() {
             # the default internally.
             [ "${NEKO_FCFLAGS+set}" ] && export FCFLAGS="$NEKO_FCFLAGS"
             [ "${NEKO_CFLAGS+set}" ] && export CFLAGS="$NEKO_CFLAGS"
+            [ "${NEKO_CXXFLAGS+set}" ] && export CXXFLAGS="$NEKO_CXXFLAGS"
             [ "${NEKO_HIPCC_FLAGS+set}" ] && export HIP_HIPCC_FLAGS="$NEKO_HIPCC_FLAGS"
             [ "${NEKO_CUDA_CFLAGS+set}" ] && export CUDA_CFLAGS="$NEKO_CUDA_CFLAGS"
 
-            ./configure --prefix="$(realpath ./)" $FEATURES
+            # ADIOS2 libraries must follow libneko.a, so pass them as LIBS.
+            ./configure --prefix="$(realpath ./)" $FEATURES \
+                ${neko_adios2_link_flags:+LIBS="$neko_adios2_link_flags"}
             NEKO_REBUILD=true
         fi
 

@@ -74,23 +74,38 @@ MMA reads from `optimization.solver` itself.
 | Json entry   | Description                                                                                                           | Admissible Values     | Default value                                      |
 | ------------ | --------------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------- |
 | `tolerance`  | Set in `optimization.solver`, not in `optimization.solver.mma`. Tolerance on the KKT residual at which the run stops. | Real                  | `1.0e-3`                                           |
-| `max_iter`   | Maximum number of iterations in the MMA subsolver.                                                                    | Integer, `> 0`        | `100`                                              |
-| `epsimin`    | Minimum barrier parameter used by MMA.                                                                                | Real, `> 0`           | `1.0e-9 * sqrt(m + n_global)`                      |
+| `max_iter`   | Maximum number of iterations in the MMA subsolver. Only with constraints.                                             | Integer, `> 0`        | `100`                                              |
+| `epsimin`    | Minimum barrier parameter used by MMA. Only with constraints.                                                         | Real, `> 0`           | `1.0e-9 * sqrt(m + n_global)`                      |
 | `asyinit`    | Initial asymptote distance factor.                                                                                    | Real, `> 0`           | `0.2`                                              |
 | `asyincr`    | Asymptote increase factor.                                                                                            | Real, `> 0`           | `1.05`                                             |
 | `asydecr`    | Asymptote decrease factor.                                                                                            | Real, `> 0`           | `0.65`                                             |
 | `move_limit` | Per-iteration move cap around current design variables.                                                               | Real                  | `0.2`                                              |
 | `backend`    | MMA execution backend.                                                                                                | `"cpu"` or `"device"` | `"cpu"` (or `"device"` when `NEKO_BCKND_DEVICE=1`) |
 | `subsolver`  | Interior-point variant used in MMA subproblems.                                                                       | `"dip"` or `"pdip"`   | `"dip"`                                            |
-| `bisection`  | Bracket and bisection safeguard of the `dip` subsolver.                                                               | `true` or `false`     | `false`                                            |
+| `bisection`  | Bracket and bisection safeguard of the `dip` subsolver. Only with constraints.                                        | `true` or `false`     | `false`                                            |
 | `xmin`       | Global lower bound applied to all design variables.                                                                   | Real                  | `0.0`                                              |
 | `xmax`       | Global upper bound applied to all design variables.                                                                   | Real                  | `1.0`                                              |
-| `a0`         | MMA scalar coefficient \f$a_0\f$.                                                                                     | Real                  | `1.0`                                              |
-| `a`          | MMA vector coefficient \f$a_i\f$ (applied uniformly).                                                                 | Real                  | `0.0`                                              |
-| `c`          | MMA vector coefficient \f$c_i\f$ (applied uniformly).                                                                 | Real                  | `1000.0`                                           |
-| `d`          | MMA vector coefficient \f$d_i\f$ (applied uniformly).                                                                 | Real                  | `0.0`                                              |
-| `scale`      | Constraint scaling target value.                                                                                      | Real, `> 0`           | `1.0`                                              |
-| `auto_scale` | Enable adaptive scaling of constraints each iteration.                                                                | `.true.` or `.false.` | `.false.`                                          |
+| `a0`         | MMA scalar coefficient \f$a_0\f$. Only with constraints.                                                              | Real                  | `1.0`                                              |
+| `a`          | MMA vector coefficient \f$a_i\f$ (applied uniformly). Only with constraints.                                          | Real                  | `0.0`                                              |
+| `c`          | MMA vector coefficient \f$c_i\f$ (applied uniformly). Only with constraints.                                          | Real                  | `1000.0`                                           |
+| `d`          | MMA vector coefficient \f$d_i\f$ (applied uniformly). Only with constraints.                                          | Real                  | `0.0`                                              |
+| `scale`      | Constraint scaling target value. Only with constraints.                                                               | Real, `> 0`           | `1.0`                                              |
+| `auto_scale` | Enable adaptive scaling of constraints each iteration. Only with constraints.                                         | `.true.` or `.false.` | `.false.`                                          |
+
+#### Parameters that only apply with constraints
+Without constraints MMA solves its subproblem in closed form, so the
+parameters of the subsolvers and of the constraints have nothing to act on.
+For a problem without constraints, `max_iter`, `epsimin`, `bisection`,
+`a0`, `a`, `c`, `d`, `scale` and `auto_scale` are not read, logged or
+written to the checkpoint, and `optimization_data.csv` has no
+`scaling factor` column. The case file of such a problem should not set
+them. A run without constraints that was started with an earlier version
+cannot be restarted with this version, see
+\ref configuration-checkpointing "Checkpointing and restart". The
+parameters `subsolver`, `asyinit`, `asyincr`, `asydecr`,
+`move_limit`, `xmin`, `xmax` and `backend` apply with and without
+constraints: without constraints, `subsolver` selects the regularisation of
+the objective's approximation.
 
 #### MMA configuration options
 - `tolerance` is the tolerance on the KKT residual: the run stops once the
@@ -100,8 +115,9 @@ MMA reads from `optimization.solver` itself.
   error.
 - `subsolver` selects the interior-point variant used inside MMA (`dip`/`pdip`).
 - `bisection` enables the safeguard of the `dip` dual iteration described
-  in @ref MMA_dip_safeguard. It requires the subsolver `dip` and a single
-  constraint, and is an error otherwise. It is not stored in the checkpoint
+  in @ref MMA_dip_safeguard. With constraints, it requires the subsolver
+  `dip` and a single constraint, and is an error otherwise. It is not read
+  for a problem without constraints. It is not stored in the checkpoint
   but read from the case file on restart, so it can be switched on at a
   restart after the log has shown an `MMA dip:` warning.
 - `backend` selects whether MMA update/KKT operations run on CPU or device
@@ -109,12 +125,14 @@ MMA reads from `optimization.solver` itself.
 
 #### MMA subproblem and asymptote options
 - `max_iter` and `epsimin` define limits for the MMA subsolver iterations and
-  barrier parameter.
+  barrier parameter. They are not read for a problem without constraints.
 - `asyinit`, `asyincr`, and `asydecr` control moving-asymptote updates.
 
 #### Design bounds and MMA coefficients
 - `a0`, `a`, `c`, and `d` are coefficients in the standard MMA subproblem
-  formulation.
+  formulation. They belong to the constraints, `a0` as the coefficient of
+  the artificial variable \f$z\f$ that only exists with constraints, and
+  are not read for a problem without constraints.
 - `xmin` and `xmax` set global lower/upper bounds for all design variables.
 - `move_limit` restricts each update to a local interval around the current
   iterate. The effective interval used by MMA is `max(xmin, x - move_limit)` to
@@ -122,9 +140,12 @@ MMA reads from `optimization.solver` itself.
   used.
 
 #### Scaling options
-- `scale` sets the constraint scaling magnitude.
+- `scale` sets the constraint scaling magnitude. It is not read for a
+  problem without constraints, whose `optimization_data.csv` has no
+  `scaling factor` column.
 - `auto_scale` enables adaptive scaling from the current constraint value at
-  each iteration.
+  each iteration. It is taken from the first constraint, and is not used for
+  a problem without constraints.
 
 \note **`tolerance` is not mesh- or scale-invariant.** MMA's regularization
 terms, its interior-point barrier floor, and `epsimin` are absolute
@@ -404,6 +425,13 @@ restarts from the checkpoint with the highest iteration number, up to
 when the maximum runtime was reached, so a job that is resubmitted, by the user
 or by the scheduler, continues from its most recent state.
 
+An MMA checkpoint only loads into a problem with the same number of
+constraints: any difference stops the run with the error
+`mma: mismatch in m during HDF5 read`. Earlier versions gave an MMA problem
+without constraints one dummy constraint, so that their checkpoints of such
+a problem hold one constraint, and a run without constraints that was
+started with such a version cannot be restarted with this one.
+
 On a restart, any \ref continuation "continuation" parameters are first
 restored to the values they held at the checkpointed iteration, before the
 problem is re-evaluated at the restored design — so the first post-restart
@@ -411,6 +439,17 @@ gradient matches the one from the original run. The optimization log and the
 optimizer's design, sensitivity, forward and adjoint output of the
 checkpointed iteration are not written again, since the run that produced the
 checkpoint already wrote them: the output continues with the next iteration.
+
+A restart appends its rows to `optimization_data.csv` when the first line of
+that file is the header of the restarted run, compared without whitespace and
+line endings. When there is no log, or it is empty, or its first line is empty
+or blank (whitespace only), the restart writes its header to it, and appends
+to it. A log with another header, such as one written by an earlier version
+with other columns, stops the run with the error
+`optimizer: the log "<name>" has another header than this run. Move or rename it before restarting.`
+and nothing is written to it: move or rename the old log, and restart again.
+A log that exists but cannot be read stops the run with the error
+`optimizer: the log "<name>" exists but cannot be read.`
 
 Parameters related to checkpointing can be set under the `optimization.solver`
 section of the case file.

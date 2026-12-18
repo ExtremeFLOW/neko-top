@@ -27,6 +27,7 @@ The Neko-TOP library is dependent on the following libraries:
 Optionally we support the following libraries:
 
 - pFUnit for unit testing. See the `tests` folder for more information.
+- ADIOS2, with MPI, SST and its Python bindings, for POD state recovery.
 - Device backend for GPU acceleration in Neko-TOP is provided through Neko.
 
 ## Quick-start compilation
@@ -49,6 +50,30 @@ example:
 export CUDA_ARCH=80
 ./setup.sh -d CUDA
 ```
+
+## POD state recovery (ADIOS2 and Python)
+
+The optional POD state recovery for unsteady problems streams snapshots to a
+Python program through ADIOS2. It needs ADIOS2, Neko built with ADIOS2, and a
+Python virtual environment with `mpi4py` built against the same MPI. The order
+of the build matters; see the Installation page of the
+[documentation](https://extremeflow.github.io/neko-top/) (the section on ADIOS2
+and Python for POD state recovery) and `scripts/python/requirements-pod.txt`.
+In short:
+
+```sh
+python3 -m venv /path/to/pod-venv && source /path/to/pod-venv/bin/activate
+MPICC=mpicc python -m pip install -r scripts/python/requirements-pod.txt
+echo 'source /path/to/pod-venv/bin/activate' >> prepare.env
+echo 'export ADIOS2_DIR=adios2' >> prepare.env
+./setup.sh -e
+```
+
+`ADIOS2_DIR` and the `source` line belong in `prepare.env`, which `setup.sh` and
+`run.sh` read: a `setup.sh` run without `ADIOS2_DIR` configures Neko-TOP without
+POD state recovery (the configure summary then shows `ADIOS2: Disabled`). The
+run scripts of the POD examples check the Python side before every launch;
+`python scripts/python/validate_mpmd_runtime.py` runs the same check by hand.
 
 ## Example execution
 

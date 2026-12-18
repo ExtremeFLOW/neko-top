@@ -274,6 +274,26 @@ done
 # Remove duplicates while preserving the original order.
 example_list=($(printf '%s\n' "${example_list[@]}" | awk '!seen[$0]++'))
 
+# Examples whose run.sh launches the coupled Neko-TOP/Python job
+# (scripts/mpmd_run_helpers.sh) need a build with ADIOS2. Without one, --all
+# leaves them out; asked for by name, they still run and report what is
+# missing.
+if [ "$ALL" == true ] && ! grep -q '^HAVE_ADIOS2:INTERNAL=TRUE$' \
+    "$MAIN_DIR/build/CMakeCache.txt" 2>/dev/null; then
+    kept_list=()
+    for example in "${example_list[@]}"; do
+        if [[ ${example: -7} == "/run.sh" ]] &&
+            grep -qE '^[[:space:]]*(source|\.)[[:space:]].*mpmd_run_helpers\.sh' \
+                "$EPATH/$example"; then
+            printf "Skipping %s: it needs a Neko-TOP build with ADIOS2.\n" \
+                "${example%/run.sh}"
+        else
+            kept_list+=("$example")
+        fi
+    done
+    example_list=("${kept_list[@]}")
+fi
+
 # If multiple examples with same name and  different file extensions are found
 # we stop the execution and print an error message.
 for example in ${example_list[@]}; do
