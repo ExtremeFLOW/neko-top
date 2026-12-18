@@ -82,6 +82,7 @@ module adjoint_fluid_pnpn
   use zero_dirichlet, only: zero_dirichlet_t
   use utils, only: neko_error
   use field_math, only: field_add2, field_copy
+  use field_mathops, only: field_opcolv
   use bc, only: bc_t, BC_DIRICHLET
   use file, only: file_t
   use operators, only: ortho
@@ -718,16 +719,12 @@ contains
       ! Compute the source terms that are extrapolated in time below
       call this%source_term%compute(time, extrapolate = .true.)
 
-      ! Add Neumann bc contributions to the RHS
-      call this%bcs_vel%apply_vector(f_x%x, f_y%x, f_z%x, &
-           this%dm_Xh%size(), time, strong = .false.)
-
       ! Add the adjoint of the primal's curl-curl pressure-residual term, a
       ! volume load explicit in the adjoint pressure (see adjoint_curl_curl).
       ! It is added before makeabf, so that the extrapolation weights the
       ! adjoint pressures of the later primal steps as the primal's sumab
-      ! weights u_e; makeabf scales f by rho, which the load's mu / rho
-      ! factor accounts for.
+      ! weights u_e; it is scaled by rho below with the other explicit
+      ! terms, which the load's mu / rho factor accounts for.
       call neko_scratch_registry%request_field(cc_x, cc_indices(1), .false.)
       call neko_scratch_registry%request_field(cc_y, cc_indices(2), .false.)
       call neko_scratch_registry%request_field(cc_z, cc_indices(3), .false.)
@@ -746,28 +743,36 @@ contains
 
       if (oifs) then
          call neko_error("OIFS not implemented for adjoint")
-
       else
          ! Add the advection operators to the right-hand-side.
          call this%adv%compute_adjoint(u, v, w, u_b, v_b, w_b, &
               f_x, f_y, f_z, &
               Xh, this%c_Xh, dm_Xh%size())
-
-         ! At this point the RHS contains the sum of the advection operator and
-         ! additional source terms, evaluated using the velocity field from the
-         ! previous time-step. Now, this value is used in the explicit time
-         ! scheme to advance both terms in time.
-         call makeabf%compute_fluid(this%abx1, this%aby1, this%abz1,&
-              this%abx2, this%aby2, this%abz2, &
-              f_x%x, f_y%x, f_z%x, &
-              rho%x(1,1,1,1), ext_bdf%advection_coeffs%x, n)
-
-         ! Add the RHS contributions coming from the BDF scheme.
-         call makebdf%compute_fluid(ulag, vlag, wlag, f_x%x, f_y%x, f_z%x, &
-              u, v, w, c_Xh%B, c_Xh%Blag, c_Xh%Blaglag, rho%x(1,1,1,1), &
-              real(dt, kind=rp), &
-              ext_bdf%diffusion_coeffs%x, ext_bdf%ndiff, n)
       end if
+
+      ! The source and advection terms are per unit mass, so they are
+      ! multiplied by the density, point by point as Neko's fluid step does.
+      ! The BDF terms and the residual take the density at one point, so
+      ! the density must be uniform in space, which adjoint_density checks.
+      call field_opcolv(f_x, f_y, f_z, rho, msh%gdim, n)
+
+      ! Add the Neumann bc contributions, which are tractions, to the RHS.
+      call this%bcs_vel%apply_vector(f_x%x, f_y%x, f_z%x, n, time, &
+           strong = .false.)
+
+      ! At this point the RHS contains the explicit terms, evaluated using the
+      ! velocity field from the previous time step. They are extrapolated in
+      ! time with the explicit scheme.
+      call makeabf%compute_fluid(this%abx1, this%aby1, this%abz1,&
+           this%abx2, this%aby2, this%abz2, &
+           f_x%x, f_y%x, f_z%x, &
+           ext_bdf%advection_coeffs%x, n)
+
+      ! Add the RHS contributions coming from the BDF scheme.
+      call makebdf%compute_fluid(ulag, vlag, wlag, f_x%x, f_y%x, f_z%x, &
+           u, v, w, c_Xh%B, c_Xh%Blag, c_Xh%Blaglag, rho%x(1,1,1,1), &
+           real(dt, kind=rp), &
+           ext_bdf%diffusion_coeffs%x, ext_bdf%ndiff, n)
 
       ! Source terms that must not be extrapolated in time are added as
       ! computed, weighted by the mass matrix and the density like the

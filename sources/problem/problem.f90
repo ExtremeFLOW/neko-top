@@ -561,6 +561,7 @@ contains
 
     call simulation%reset()
     call simulation_init(simulation%neko_case, dt_controller)
+    call simulation%check_forward_density()
 
     ! Keep the velocity the first step starts from, for the adjoint run
     if (.not. allocated(this%u_initial%x)) then
@@ -589,6 +590,7 @@ contains
        simulation%n_timesteps = simulation%n_timesteps + 1
        ! step forward
        call simulation_step(simulation%neko_case, dt_controller, loop_start)
+       call simulation%check_forward_density()
        this%run_time = this%run_time + &
             real(simulation%neko_case%time%dt, kind=xp)
        ! accumulate objective value, at the time the adjoint run gives the
