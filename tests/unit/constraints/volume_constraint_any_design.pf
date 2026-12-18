@@ -238,7 +238,7 @@ contains
   !! the value, for every value of the design on both ranks.
   !! @param this The test case.
   @test(npes=[2])
-  subroutine no_mass_sensitivity_matches_finite_difference(this)
+  subroutine no_mass_finite_difference(this)
     class(test_volume_any_design), intent(inout) :: this
     type(json_file) :: parameters
     type(simulation_t), target :: sim
@@ -298,7 +298,7 @@ contains
     call free_simulation(sim)
     call parameters%destroy()
 
-  end subroutine no_mass_sensitivity_matches_finite_difference
+  end subroutine no_mass_finite_difference
 
   !> With the mass matrix of the fluid mesh, the test design and a Brinkman
   !! design holding the same values agree, with the mass-weighted mean as
