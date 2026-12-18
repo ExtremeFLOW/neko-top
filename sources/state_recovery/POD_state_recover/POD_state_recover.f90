@@ -925,6 +925,9 @@ contains
   subroutine csv_file_shape(fname, n_lines, n_cols)
     character(len=*), intent(in) :: fname
     integer, intent(out) :: n_lines, n_cols
+    ! The column separator, a comma. It is given by its ASCII code, as the
+    ! linter takes a quoted comma for a missing space in an argument list.
+    character(len=1), parameter :: separator = achar(44)
     character(len=256) :: chunk
     character(len=NEKO_FNAME_LEN) :: msg
     integer :: ierr, file_unit, n_read, i
@@ -945,7 +948,7 @@ contains
        read(file_unit, '(A)', advance = 'no', size = n_read, &
             iostat = ierr) chunk
        do i = 1, n_read
-          if (chunk(i:i) .eq. ',') n_cols = n_cols + 1
+          if (chunk(i:i) .eq. separator) n_cols = n_cols + 1
        end do
        if (ierr .ne. 0) exit
     end do
