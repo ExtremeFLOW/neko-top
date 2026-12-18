@@ -245,7 +245,8 @@ contains
           ! initialize the coupling term
           call this%adjoint_convection_term%init_from_components( &
                this%fluid_adj%f_adj_x, this%fluid_adj%f_adj_y, &
-               this%fluid_adj%f_adj_z, this%case%scalars%scalar_fields(1)%scalar%s, &
+               this%fluid_adj%f_adj_z, &
+               this%case%scalars%scalar_fields(1)%scalar%s, &
                this%adjoint_scalars%adjoint_scalar_fields(1)%s_adj, &
                this%fluid_adj%c_Xh, this%fluid_adj%c_Xh_GL, &
                this%fluid_adj%GLL_to_GL, &
