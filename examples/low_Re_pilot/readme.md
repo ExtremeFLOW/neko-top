@@ -171,12 +171,13 @@ look at before a longer run is submitted.
 | Energy captured | printed for information | It depends on the flow, which is not developed here. |
 | Memory | Python peak of about 6 GB on one node by the [estimate](@ref pod_sizing); the run on LUMI-G peaked at 13 845 MiB for the Python ranks, 17 942 MiB for the Neko ranks and 39 795 MiB in use on the node, and 4090 MiB per GPU | Much more than the measured values means the layout differs; size the Python memory of the longer run from the measured value, not from the estimate. |
 
-**Step times.** Earlier POD runs of the `low_Re` mesh on one LUMI-G node, with
-another build, took 0.027 s per forward step with one pressure iteration per
-step and 0.036 s with two, and 0.027 s per adjoint step. The same case on two
-and on eight nodes, at the same load per GPU but with host-MPI gather-scatter,
-took 2 to 4 times as long per step. On more than one node the pilot shows
-whether GPU-aware MPI brings the step time back to the one-node value.
+**Step times.** The run on one LUMI-G node took 0.0181 s per forward step (1.06
+pressure iterations per step) and 0.0227 s per adjoint step (1.00 pressure
+iterations per step), over the 48 x 16 x 16 elements of order 5. Earlier POD
+runs of the `low_Re` case on two and on eight nodes, at the same load per GPU
+but with host-MPI gather-scatter, took 2 to 4 times as long per step as on one
+node. On more than one node the pilot shows whether GPU-aware MPI brings the
+step time back to the one-node value.
 
 ## More nodes
 

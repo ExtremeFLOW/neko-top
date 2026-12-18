@@ -191,8 +191,14 @@ problem before relying on POD.
 
 \note POD state recovery has been exercised on the CPU backend with Open MPI on
 one node, with the POD_rugby_ball case (no scalar) and with a case that has a
-scalar. It has not been exercised on a GPU backend, with Cray MPICH or on more
-than one node. What this page and
+scalar. It has also been exercised on one LUMI-G node: the pilot example
+[Low-Re POD, pilot](@ref low-re-pod-pilot) ran completely there, with the HIP
+backend (AMD MI250X), Cray MPICH, 8 Neko GPU ranks and 48 Python ranks launched
+together with `srun --multi-prog`, GPU-aware MPI gather-scatter, a case with a
+scalar and 4 modes. That run included a stop at the runtime limit, a requeue
+and a restart from the optimiser checkpoint. It has not been exercised on more
+than one node (the `low_Re_2nodes` layout), on another GPU backend (CUDA) or in
+runs larger than the pilot. What this page and
 [POD on LUMI-G](@ref lumi-pod) say about those cases describes what the code
 does as read, and the pages say "not verified" or "not measured" where that is
 all there is. The test of the control

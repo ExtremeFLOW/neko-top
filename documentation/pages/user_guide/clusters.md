@@ -175,10 +175,16 @@ Python POD driver on the CPU cores of the same nodes. Read
 [Installation](@ref installation-pod) for the reasons behind the order of the
 build.
 
-\warning **Nothing in this section has been confirmed on LUMI with this
-version.** The settings come from the configuration used for earlier POD runs on
-LUMI-G and from the job scripts of this repository. The table below says, for
-every setting, where it comes from and that it has not been confirmed. Several
+\warning **Only the pilot run has been confirmed on LUMI.** The example
+[Low-Re POD, pilot](@ref low-re-pod-pilot) ran completely on one LUMI-G node
+(HIP backend, Cray MPICH, 8 Neko GPU ranks and 48 Python ranks started with
+`srun --multi-prog`, GPU-aware MPI gather-scatter, a case with a scalar, 4
+modes), including a stop at the runtime limit, a requeue and a restart from the
+optimiser checkpoint. More than one node, the `low_Re_2nodes` layout, a
+different GPU backend and runs larger than the pilot have not been run. The
+settings come from the configuration used for earlier POD runs on LUMI-G and
+from the job scripts of this repository. The table below says, for every
+setting, where it comes from and whether the pilot run used it. Several
 settings look like the state of a debugging session; they are marked, and not
 claimed to be unnecessary either.
 
@@ -325,8 +331,9 @@ your own, needs a file in the same form.
 
 Origin "earlier LUMI-G run" means the setting comes from the configuration used
 for earlier POD runs on LUMI-G, "script" that a job script or example script of
-this repository sets it. The column "Confirmed" is **No** throughout: none of
-the settings has been confirmed on LUMI with this version.
+this repository sets it. The column "Confirmed" is **Pilot** for a setting that
+the job script of the pilot run set, which ran completely, and **No** for the
+others. **Pilot** says the run worked with the setting, not that it needs it.
 
 | Setting | Value | Origin | Confirmed | Remark |
 | ------- | ----- | ------ | ------------- | ------ |
@@ -336,13 +343,13 @@ the settings has been confirmed on LUMI with this version.
 | `NEKO_CFLAGS` | `-O3` | earlier LUMI-G run | No | |
 | `NEKO_CONFIG_FLAGS` | `--enable-device-mpi` | earlier LUMI-G run | No | |
 | HIP | `gfx90a` targets, `NEKO_HIPCC_FLAGS` | earlier LUMI-G run | No | |
-| `MPICH_GPU_SUPPORT_ENABLED` | 1 | earlier LUMI-G run and script | No | |
-| `MPICH_DMAPP_APP_IS_WORLD` | 1 | earlier LUMI-G run and script | No | The job script says it is required for `srun --multi-prog` MPMD launches on Cray MPICH. Whether it is still needed has not been checked. |
-| `NEKO_GS_COMM` | `MPI` | earlier LUMI-G run; script (default in `select_gpu` of `low_Re*/run.sh`) | No | **Re-examine.** This selects host-MPI gather-scatter on a GPU run. Without it Neko uses a device-aware variant on accelerator builds (Neko's manual, `NEKO_GS_COMM`). |
-| `NEKO_GS_STRTGY` | 3 | earlier LUMI-G run | No | The POD job scripts do not set it; the other LUMI-G job scripts do. |
+| `MPICH_GPU_SUPPORT_ENABLED` | 1 | earlier LUMI-G run and script | Pilot | |
+| `MPICH_DMAPP_APP_IS_WORLD` | 1 | earlier LUMI-G run and script | Pilot | The job script says it is required for `srun --multi-prog` MPMD launches on Cray MPICH. Whether it is still needed has not been checked. |
+| `NEKO_GS_COMM` | `MPI` | earlier LUMI-G run; script (default in `select_gpu` of `low_Re*/run.sh`) | No | **Re-examine.** This selects host-MPI gather-scatter on a GPU run. The pilot sets `MPIGPU` instead and ran with GPU-aware MPI gather-scatter. Without the variable Neko uses a device-aware variant on accelerator builds (Neko's manual, `NEKO_GS_COMM`). |
+| `NEKO_GS_STRTGY` | 3 | earlier LUMI-G run | Pilot | The job script of the pilot sets it, as do the other LUMI-G job scripts; the other POD job scripts do not. |
 | `NEKO_STARTUP_DELAY` | 20 s | script (`low_Re*/run.sh`, job scripts) | No | **Re-examine.** The Neko ranks sleep 20 s before they start, in `select_gpu`. Whether the delay is needed once the open time-out of the stream is set well is not known (see below). |
-| `SLURM_KILL_BAD_EXIT` | 1 | script | No | Slurm's `--kill-on-bad-exit` for `srun`: ends the job step when any rank exits with an error, so that one program failing does not leave the other waiting until the wall-clock limit. |
-| `PY_THREADS` | 1 | script | No | One thread per Python rank (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`), as 48 ranks share the node. |
+| `SLURM_KILL_BAD_EXIT` | 1 | script | Pilot | Slurm's `--kill-on-bad-exit` for `srun`: ends the job step when any rank exits with an error, so that one program failing does not leave the other waiting until the wall-clock limit. |
+| `PY_THREADS` | 1 | script | Pilot | One thread per Python rank (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`), as 48 ranks share the node. |
 | `NEKO_POD_OPEN_TIMEOUT` | commented out (`600`) | script | No | See [Sizing](@ref lumi-pod-sizing). |
 | `NEKO_LAUNCHER` | `srun` | earlier LUMI-G run | No | |
 | `NEKO_DISABLE_DEVICE_MPI` | 1 | earlier LUMI-G run | No | Not used: nothing in Neko-TOP or in Neko reads it. |
@@ -362,17 +369,22 @@ elements, and the memory of the Python side is of the order given in the
 [estimate](@ref pod_sizing), spread over the nodes. No run on more than one node
 is known to have completed.
 
-**Wall time.** No run time has been measured, so there is no number to give. The
-time of an optimisation iteration is that of a forward run, plus the POD update
-and the transfer of the modes, plus the adjoint run with the reconstruction of
-every state. To size `--time`, run a copy of the case with
-`optimization.solver.max_iterations` set to 2 on the `dev-g` partition (the
-`low_Re_2nodes` job script asks for 20 minutes there), subtract the start-up
-from the elapsed time that `sacct` reports, and scale. The example
+**Wall time.** One pilot run measured the following, on one LUMI-G node with a
+mesh of 48x16x16 elements of polynomial order 5: 0.0181 s per forward time step
+and 0.0227 s per adjoint time step, which makes about 45 s per design iteration
+of 1000 forward and 1000 adjoint steps, and about 2 minutes of preparation
+before each launch. These are the figures of that run, not a general
+performance figure; no run time has been measured for a larger case, so there
+is no number to give for one. The time of an optimisation iteration is that of
+a forward run, plus the POD update and the transfer of the modes, plus the
+adjoint run with the reconstruction of every state. To size `--time`, run a copy
+of the case with `optimization.solver.max_iterations` set to 2 on the `dev-g`
+partition (the `low_Re_2nodes` job script asks for 20 minutes there), subtract
+the start-up from the elapsed time that `sacct` reports, and scale. The example
 [Low-Re POD, pilot](@ref low-re-pod-pilot) is such a shortened `low_Re`, with a
-job script that records step times and memory. If the case sets the
-optimiser's `max_runtime`, keep `--time` at least as long; of the examples only
-the pilot sets it.
+job script that records step times and memory. If the case sets the optimiser's
+`max_runtime`, keep `--time` at least as long; of the examples only the pilot
+sets it.
 
 **`NEKO_POD_OPEN_TIMEOUT`.** The Python driver starts waiting for Neko-TOP as
 soon as it starts, while Neko-TOP opens its side only after it has initialised
@@ -403,8 +415,9 @@ is a starting point and not a measurement.
   the job is then requeued describes the generic mechanism, not a tested POD
   behaviour.
 - **Multi-node runs** are not known to have completed.
-- **The device path** has not been run: the copies of the modes and of the
-  snapshots between host and device are right by reading, and untested.
+- **The device path** has run on one LUMI-G node in the pilot (HIP backend). On
+  another GPU backend it has not been run: the copies of the modes and of the
+  snapshots between host and device are right by reading there, and untested.
 - **Failures** are ended by the abort of the Python side and by
   `SLURM_KILL_BAD_EXIT`; a rank killed by the system, for example for memory, is
   not caught by the driver.

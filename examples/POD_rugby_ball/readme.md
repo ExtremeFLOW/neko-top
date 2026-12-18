@@ -130,6 +130,9 @@ sensitivity to 1.3e-14 relative; see
 [Measured agreement](@ref pod_measured). The `POD energy capture` lines do not
 show the truncation error of a run (see [Judging a run](@ref pod_judging)).
 
-Not measured: the run time of the full case. POD state recovery has not been
-exercised on a GPU backend, with Cray MPICH, on more than one node or with a
-requeued job; see the note in [POD state recovery](@ref unsteady_pod).
+Not measured: the run time of the full case. POD state recovery has been
+exercised on one LUMI-G node with the pilot example
+[Low-Re POD, pilot](@ref low-re-pod-pilot) (HIP backend, Cray MPICH,
+`srun --multi-prog`, including a requeued job), not with this case; it has not
+been exercised on more than one node, on another GPU backend (CUDA) or in runs
+larger than the pilot. See the note in [POD state recovery](@ref unsteady_pod).

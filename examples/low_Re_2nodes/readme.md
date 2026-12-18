@@ -81,6 +81,9 @@ version of `low_Re` (see [Measured agreement](@ref pod_measured)); this case,
 with a larger mesh, was not run. The Python memory estimate for it is under
 [sizing](@ref pod_sizing).
 
-Not measured: the run time, local or on LUMI-G. POD state recovery has not been
-exercised on a GPU backend, with Cray MPICH, on more than one node or with a
-requeued job; see the note in [POD state recovery](@ref unsteady_pod).
+Not measured: the run time, local or on LUMI-G. POD state recovery has been
+exercised on one LUMI-G node with the pilot example
+[Low-Re POD, pilot](@ref low-re-pod-pilot) (HIP backend, Cray MPICH,
+`srun --multi-prog`, including a requeued job); it has not been exercised on
+more than one node, on another GPU backend (CUDA) or in runs larger than the
+pilot. See the note in [POD state recovery](@ref unsteady_pod).
