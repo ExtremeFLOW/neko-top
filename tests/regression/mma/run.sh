@@ -84,7 +84,8 @@ cases=$(find cases/ -type f -name "*.case")
 for case in ${cases[@]}; do
     case=${case#./}
     case_name=$(basename "$case" | cut -f1 -d'.')
-    export NEKO_LOG_FILE="neko_${case_name}.log"
+    export NEKO_LOG_FILE="${case_name}_neko.log"
+    export NEKO_TOP_LOG_FILE="${case_name}_neko-top.log"
     echo "Running ${case} with mpirun -n $NP"
     mpirun -n "$NP" "$REG_MMA_BIN" "${case}" || exit 1
     mv optimization_data.csv optimization_data_${case_name}.csv

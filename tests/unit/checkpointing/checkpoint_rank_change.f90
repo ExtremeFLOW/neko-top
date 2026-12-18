@@ -11,6 +11,7 @@ program checkpoint_rank_change
   use, intrinsic :: iso_fortran_env, only: output_unit
   use num_types, only: rp
   use neko, only: neko_init, neko_finalize
+  use nekotop_logger, only: nekotop_log
   use comm, only: pe_rank, pe_size
   use utils, only: neko_error, throw_error
   use device, only: HOST_TO_DEVICE
@@ -37,6 +38,7 @@ program checkpoint_rank_change
   call get_command_argument(3, layout)
 
   call neko_init()
+  call nekotop_log%init(env_prefix = "NEKO_TOP")
   throw_error => stop_on_every_rank
 
   n = n_global / pe_size
@@ -82,6 +84,7 @@ program checkpoint_rank_change
   call opt%free()
   call x%free()
   deallocate(xmin, xmax)
+  call nekotop_log%free()
   call neko_finalize()
 
 end program checkpoint_rank_change

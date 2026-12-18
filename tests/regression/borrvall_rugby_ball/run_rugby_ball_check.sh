@@ -49,7 +49,8 @@ fi
 # output of this run.
 rm -f optimization_data.csv steady_state_data.csv
 
-export NEKO_LOG_FILE="neko_${case_name%.*}.log"
+export NEKO_LOG_FILE="${case_name%.*}_neko.log"
+export NEKO_TOP_LOG_FILE="${case_name%.*}_neko-top.log"
 echo "Running ${case_name} on ${ranks} ranks, ${mesh_n}x${mesh_n} mesh"
 
 # A non-zero exit fails the test. That includes the optimizer's final

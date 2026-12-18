@@ -9,6 +9,7 @@ module functional_name
   use pfunit
   use num_types, only: rp
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use design, only: design_t
   use objective, only: objective_t
   use constraint, only: constraint_t
@@ -69,6 +70,7 @@ contains
     if (initialized) return
     initialized = .true.
     call neko_init()
+    call nekotop_log%init(env_prefix = "NEKO_TOP")
 
   end subroutine setUp
 

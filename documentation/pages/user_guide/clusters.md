@@ -51,9 +51,12 @@ it measures the time since it started and stops once the time elapsed plus the
 average iteration time would pass 99 % of `max_runtime`. Before stopping it
 writes a runtime checkpoint (`optimizer_rt_checkpoint`) and prints
 `Optimizer stopped due to runtime limit` on the error stream. When
-`scripts/functions.sh` finds that message in `error.log` under Slurm, it calls
-`scontrol requeue` on the job and exits with status 37 instead of reporting a
-failure. The requeued job restarts from the runtime checkpoint if no
+`scripts/functions.sh` finds that message in `error.log`, it exits with status
+37 instead of reporting a failure, and under Slurm it first calls
+`scontrol requeue` on the job. It recognises Slurm by `SCHEDULER=slurm`, which
+`run.sh --submit` exports and the job inherits; a job script submitted with
+`sbatch` directly must export `SCHEDULER=slurm` itself to be requeued. The
+requeued job restarts from the runtime checkpoint if no
 `restart_file` is given, see \ref configuration-checkpointing. The optimizer
 cannot know the `--time` of the job script, so `max_runtime` has to be set
 shorter than it for this stop to happen before Slurm ends the job.

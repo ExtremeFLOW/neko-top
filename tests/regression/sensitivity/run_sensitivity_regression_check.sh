@@ -79,7 +79,8 @@ else
 fi
 
 ranks="${NEKO_TOP_SENSITIVITY_RANKS:-2}"
-export NEKO_LOG_FILE="neko_${case_name%.*}.log"
+export NEKO_LOG_FILE="${case_name%.*}_neko.log"
+export NEKO_TOP_LOG_FILE="${case_name%.*}_neko-top.log"
 
 # The driver logs through Neko's `csv_file_t`, whose `overwrite` flag
 # defaults to false, so it opens the CSV with `position="append"`. A file

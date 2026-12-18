@@ -43,12 +43,12 @@ module optimizer
   use problem, only: problem_t
   use design, only: design_t
   use num_types, only: rp, dp
-  use logger, only: neko_log, LOG_SIZE
+  use nekotop_logger, only: nekotop_log, LOG_SIZE
   use profiler, only: profiler_start_region, profiler_end_region
   use mpi_f08, only: MPI_Wtime, MPI_Allreduce, MPI_MAX, MPI_Bcast, &
        MPI_LOGICAL, MPI_Barrier, MPI_INTEGER
   use utils, only: neko_error, filename_path, filename_suffix, read_duration, &
-       mkdir
+       mkdir, filename_suffix_pos
   use csv_file, only: csv_file_t
   use vector, only: vector_t
   use json_utils, only: json_get_or_default
@@ -56,6 +56,7 @@ module optimizer
   use continuation_scheduler, only: nekotop_continuation
   use math, only: Neko_EPS
   use, intrinsic :: iso_fortran_env, only : error_unit, output_unit
+  use, intrinsic :: iso_c_binding, only : c_char, c_int, c_null_char
 
   implicit none
   private
@@ -98,7 +99,7 @@ module optimizer
      real(kind=rp), private :: max_runtime = -1.0_rp
      real(kind=dp), private :: start_time = 0.0_dp
      real(kind=rp), private :: average_time = 0.0_rp
-     real(kind=rp), private :: step_count = 0.0_rp
+     integer, private :: step_count = 0
 
      ! Logging state
      logical, private :: log_initialized = .false.
@@ -227,6 +228,13 @@ module optimizer
      end subroutine optimizer_write
 
      !> Interface for saving optimizer-specific components to checkpoint
+     !! @param this The optimizer object.
+     !! @param filename The temporary file to write the components into. It
+     !! is new for every save and already holds the base optimizer state;
+     !! write into this file only, and derive no other file names from it.
+     !! Once every writer is done, the whole file replaces any existing
+     !! checkpoint of the final name.
+     !! @param overwrite Whether to overwrite existing components.
      subroutine optimizer_save_checkpoint_components(this, filename, overwrite)
        import optimizer_t
        class(optimizer_t), intent(inout) :: this
@@ -323,8 +331,26 @@ module optimizer
      end subroutine optimizer_load_checkpoint_hdf5
   end interface
 
+  ! -------------------------------------------------------------------------- !
+  ! C library routines
+
+  interface
+     !> ISO C `rename`, which on POSIX replaces `newpath` atomically.
+     !! @param oldpath The null-terminated name of the file to rename.
+     !! @param newpath The null-terminated new name.
+     !! @return Zero on success.
+     function c_rename(oldpath, newpath) bind(C, name = "rename") &
+          result(ierr)
+       import c_char, c_int
+       character(kind=c_char), intent(in) :: oldpath(*)
+       character(kind=c_char), intent(in) :: newpath(*)
+       integer(c_int) :: ierr
+     end function c_rename
+  end interface
+
   public :: optimizer_factory
   public :: optimizer_allocator, register_optimizer, optimizer_allocate
+  public :: checkpoint_partial_filename
 
 contains
 
@@ -391,21 +417,13 @@ contains
     if (this%max_runtime .gt. 0.0_rp) then
        write(msg, '(A,F0.0,A)') 'Optimizer will stop after: ', &
             this%max_runtime, ' seconds.'
-       call neko_log%message(msg)
-
-       ! Look up the runtime checkpoint file if no restart file is specified
-       if (len_trim(this%restart_file) .eq. 0) then
-          exists = .false.
-          file_name = checkpoint_filename(this, &
-               basename = "optimizer_rt_checkpoint")
-          if (pe_rank .eq. 0) inquire(file = file_name, exist = exists)
-          call MPI_Bcast(exists, 1, MPI_LOGICAL, 0, NEKO_COMM)
-          if (exists) this%restart_file = file_name
-       end if
+       call nekotop_log%message(msg)
     end if
 
     ! If no restart file have been specified, look for the latest checkpoint
-    ! file in the path. This helps us recover from a crash and automatic restart
+    ! file in the path. This helps us recover from a crash and automatic
+    ! restart. The checkpoint written on running out of time is named like
+    ! the interval checkpoints, so it is found here as well.
     if (len_trim(this%restart_file) .eq. 0) then
        i = -1
        if (pe_rank .eq. 0) then
@@ -448,7 +466,7 @@ contains
 
     this%start_time = 0.0_dp
     this%average_time = 0.0_dp
-    this%step_count = 0.0_dp
+    this%step_count = 0
     this%current_iteration = 0
     this%norm_design_change = 0.0_rp
     call this%log_data%free()
@@ -537,7 +555,9 @@ contains
   !!
   !! The optimization loop can be terminated based on a maximum runtime. In this
   !! case, a cumulative average is used to determine if the next iteration would
-  !! exceed the maximum runtime.
+  !! exceed the maximum runtime. A checkpoint of the last iteration is then
+  !! saved under the same name as an interval checkpoint, unless the interval
+  !! checkpoint of that iteration was just saved.
   !!
   !! When restarting from a checkpoint, the continuation parameters are set to
   !! their values at the checkpointed iteration before the problem is
@@ -557,11 +577,13 @@ contains
     type(simulation_t), optional, intent(inout) :: simulation
     real(kind=rp) :: iteration_time
     real(kind=dp) :: iteration_start
-    logical :: converged
+    character(len=LOG_SIZE) :: msg
+    character(len=10) :: clock
+    logical :: converged, checkpoint_saved
     integer :: stop_flag
 
     ! Initialize variables
-    stop_flag = 1
+    stop_flag = -1
     converged = .false.
 
     if (len_trim(this%restart_file) .gt. 0) then
@@ -600,13 +622,22 @@ contains
        call design%write(this%current_iteration)
     end if
 
-    call neko_log%section('Optimization Loop')
+    call nekotop_log%section('Optimization Loop')
 
     do while (this%current_iteration .lt. this%max_iterations)
        this%current_iteration = this%current_iteration + 1
-       if (pe_rank .eq. 0) then
-          write(*,*) 'Starting iteration ', this%current_iteration
-       end if
+       write(msg, '(A,I0,A,I0)') 'Iteration ', this%current_iteration, &
+            ' of ', this%max_iterations
+       call nekotop_log%section(msg)
+
+       ! A section header is only written with the first message in it. Log
+       ! the start time and flush, so that the iteration shows in the log
+       ! while it runs.
+       call date_and_time(time = clock)
+       write(msg, '(A,A,A,A,A,A)') 'Start time: ', clock(1:2), ':', &
+            clock(3:4), ':', clock(5:6)
+       call nekotop_log%message(msg)
+       call nekotop_log%flush()
 
        call profiler_start_region('Optimizer iteration')
        iteration_start = MPI_Wtime()
@@ -628,9 +659,13 @@ contains
        call design%write(this%current_iteration)
 
        ! Save checkpoint if enabled
-       if (this%checkpoint_interval .gt. 0 .and. &
-            mod(this%current_iteration, this%checkpoint_interval) == 0) then
-          call this%save_checkpoint(design)
+       ! The conditions are nested, since mod with an interval of 0 traps.
+       checkpoint_saved = .false.
+       if (this%checkpoint_interval .gt. 0) then
+          if (mod(this%current_iteration, this%checkpoint_interval) .eq. 0) then
+             call this%save_checkpoint(design)
+             checkpoint_saved = .true.
+          end if
        end if
 
        ! --------------------------------------------------------------------- !
@@ -638,30 +673,30 @@ contains
 
        if (converged) then
           stop_flag = 0
-          exit
        else if (this%current_iteration .ge. this%max_iterations) then
           stop_flag = 1
-          exit
        else if (this%max_design_change .lt. this%stop_design_change) then
           stop_flag = 2
-          exit
        else if (this%out_of_time(iteration_time)) then
-          block
-            character(len=:), allocatable :: filename
-            filename = checkpoint_filename(this, &
-                 basename = "optimizer_rt_checkpoint")
-            call this%save_checkpoint(design, .true., filename)
-          end block
+          ! The checkpoint is named like an interval checkpoint, so that a
+          ! restart finds it as the latest one. An interval checkpoint of
+          ! this iteration already holds the same state.
+          if (.not. checkpoint_saved) call this%save_checkpoint(design)
           stop_flag = 3
-          exit
        end if
+
+       call nekotop_log%end_section()
+       if (stop_flag .ne. -1) exit
     end do
+    call nekotop_log%end_section()
+
+    ! A loop that ran no iteration, as with max_iterations = 0 or a restart
+    ! at the iteration limit, stopped at max_iterations.
+    if (stop_flag .eq. -1) stop_flag = 1
 
     ! Check that the final design is valid
     call this%validate(problem, design)
     call this%print_status(stop_flag, this%current_iteration)
-
-    call neko_log%end_section()
 
   end subroutine optimizer_run
 
@@ -699,15 +734,15 @@ contains
     case (0)
        write(msg, '(A,I0,A)') 'Optimizer converged successfully after ', &
             iteration, ' iterations.'
-       call neko_log%message(msg)
+       call nekotop_log%message(msg)
     case (1)
        write(msg, '(A,I0,A)') 'Optimizer did not converge in ', &
             this%max_iterations, ' iterations.'
-       call neko_log%warning(msg)
+       call nekotop_log%warning(msg)
     case (2)
        write(msg, '(A,A,ES12.4,A)') 'Optimizer stopped, design change ', &
             'below threshold of: ', this%stop_design_change, '.'
-       call neko_log%warning(msg)
+       call nekotop_log%warning(msg)
     case (3)
        if (pe_rank .eq. 0) then
           write(error_unit, '(A)') &
@@ -740,11 +775,12 @@ contains
     call MPI_Allreduce(step_time, step, 1, MPI_REAL_PRECISION, MPI_MAX, &
          NEKO_COMM)
 
-    this%step_count = this%step_count + 1.0_rp
-    old_avg_weight = (this%step_count - 1.0_rp) / this%step_count
+    this%step_count = this%step_count + 1
+    old_avg_weight = real(this%step_count - 1, kind=rp) / &
+         real(this%step_count, kind=rp)
 
     ! Estimate Cumulative Average iteration step
-    this%average_time = step / this%step_count + &
+    this%average_time = step / real(this%step_count, kind=rp) + &
          this%average_time * old_avg_weight
 
     ! Determine if next iteration would exceed max runtime
@@ -956,11 +992,12 @@ contains
     character(len=*), intent(in), optional :: basename
     character(len=*), intent(in), optional :: format
     integer, intent(in), optional :: iteration
-    character(len=:), allocatable :: file_full, file_path
+    character(len=:), allocatable :: file_full, file_path, file_part
     character(len=12) :: suffix
+    character(len=LOG_SIZE) :: msg
     logical :: exists, overwrite_flag
 
-    call neko_log%section('Optimizer save checkpoint')
+    call nekotop_log%section('Optimizer save checkpoint')
     call profiler_start_region('Optimizer save checkpoint')
 
     ! Ensure support for external iterators.
@@ -1008,25 +1045,108 @@ contains
        call MPI_Barrier(NEKO_COMM)
     end if
 
-    call neko_log%message('Save general optimizer components')
     select case (trim(suffix))
     case ('h5', 'hdf5', 'hf5')
-       call optimizer_save_checkpoint_hdf5(this, file_full, overwrite_flag)
     case default
        call neko_error('optimizer: Unsupported checkpoint format: "' // &
             trim(suffix) // '"')
     end select
 
-    call neko_log%message('Saving components of ' // this%optimizer_type)
-    call this%save_checkpoint_components(file_full, overwrite_flag)
+    ! Everything is written to a partial file, which is renamed to the final
+    ! name once complete. A job killed during the save thus never leaves an
+    ! incomplete file under a name that a restart would pick, and with
+    ! overwrite an existing file stays intact until it is replaced as a
+    ! whole. The partial file is always new: one left by a killed job is
+    ! removed.
+    file_part = checkpoint_partial_filename(file_full)
+    call remove_partial_file(file_part)
 
-    call neko_log%message('Save design checkpoint')
-    call design%save_checkpoint(file_full, overwrite_flag)
+    call nekotop_log%message('Save general optimizer components')
+    call optimizer_save_checkpoint_hdf5(this, file_part, .false.)
+
+    write(msg, '(2A)') 'Saving components of ', trim(this%optimizer_type)
+    call nekotop_log%message(msg)
+    call this%save_checkpoint_components(file_part, .false.)
+
+    call nekotop_log%message('Save design checkpoint')
+    call design%save_checkpoint(file_part, .false.)
+
+    call commit_partial_file(file_part, file_full)
 
     call profiler_end_region('Optimizer save checkpoint')
-    call neko_log%end_section()
+    call nekotop_log%end_section()
 
   end subroutine optimizer_save_checkpoint
+
+  !> Name of the partial file that a checkpoint is written to before it is
+  !! renamed to its final name. `.partial` is inserted before the suffix, so
+  !! the file is in the same directory, keeps the suffix that selects the
+  !! format, and never has the `<base>_<iter>.<ext>` form that a restart
+  !! looks for.
+  !! @param file_full The final name of the checkpoint file.
+  !! @return The name of the partial file.
+  function checkpoint_partial_filename(file_full) result(file_part)
+    character(len=*), intent(in) :: file_full
+    character(len=:), allocatable :: file_part
+    integer :: pos
+
+    pos = filename_suffix_pos(file_full)
+    if (pos .gt. 0) then
+       file_part = file_full(1:pos - 1) // '.partial' // trim(file_full(pos:))
+    else
+       file_part = trim(file_full) // '.partial'
+    end if
+  end function checkpoint_partial_filename
+
+  !> Remove a partial checkpoint file, if there is one. Collective: rank 0
+  !! removes the file, and all ranks return only once it is gone.
+  !! @param file_part The name of the partial file.
+  subroutine remove_partial_file(file_part)
+    character(len=*), intent(in) :: file_part
+    logical :: exists
+    integer :: unit, ios
+
+    exists = .false.
+    if (pe_rank .eq. 0) then
+       inquire(file = file_part, exist = exists)
+       if (exists) then
+          open(newunit = unit, file = file_part, status = 'old', &
+               access = 'stream', iostat = ios)
+          if (ios .eq. 0) close(unit, status = 'delete', iostat = ios)
+          inquire(file = file_part, exist = exists)
+       end if
+    end if
+    call MPI_Bcast(exists, 1, MPI_LOGICAL, 0, NEKO_COMM)
+
+    if (exists) then
+       call neko_error('optimizer: Could not remove the partial ' // &
+            'checkpoint file "' // trim(file_part) // '".')
+    end if
+  end subroutine remove_partial_file
+
+  !> Rename a complete partial checkpoint file to its final name, replacing
+  !! any file of that name. Collective: every rank must have closed the
+  !! file, and all ranks return only once the rename is done.
+  !! @param file_part The name of the partial file.
+  !! @param file_full The final name of the checkpoint file.
+  subroutine commit_partial_file(file_part, file_full)
+    character(len=*), intent(in) :: file_part
+    character(len=*), intent(in) :: file_full
+    integer :: ierr
+
+    call MPI_Barrier(NEKO_COMM)
+    ierr = 0
+    if (pe_rank .eq. 0) then
+       ierr = int(c_rename(trim(file_part) // c_null_char, &
+            trim(file_full) // c_null_char))
+    end if
+    call MPI_Bcast(ierr, 1, MPI_INTEGER, 0, NEKO_COMM)
+
+    if (ierr .ne. 0) then
+       call neko_error('optimizer: Could not rename the checkpoint file "' &
+            // trim(file_part) // '" to "' // trim(file_full) // '".')
+    end if
+  end subroutine commit_partial_file
 
   !> Load the optimizer checkpoint from a file based on file suffix.
   !! If `filename` is not given, the file is located from `path`/`basename`/
@@ -1051,8 +1171,9 @@ contains
     integer, intent(in), optional :: iteration
     character(len=:), allocatable :: file_full
     character(len=12) :: suffix
+    character(len=LOG_SIZE) :: msg
 
-    call neko_log%section('Optimizer loading checkpoint')
+    call nekotop_log%section('Optimizer loading checkpoint')
     call profiler_start_region('Optimizer load checkpoint')
 
     ! Check that the provided inputs are a valid combination. file_full is
@@ -1094,14 +1215,15 @@ contains
     call design%load_checkpoint(trim(file_full))
 
     ! Set the current iteration to the loaded iteration
-    if (pe_rank .eq. 0) then
-       write(*,*) 'Restarted simulation from checkpoint.'
-       write(*,*) '    Checkpoint file: "', trim(file_full), '"'
-       write(*,*) '    Iteration      : ', this%current_iteration
-    end if
+    write(msg, '(A)') 'Restarted simulation from checkpoint.'
+    call nekotop_log%message(msg)
+    write(msg, '(A,A,A)') '    Checkpoint file: "', trim(file_full), '"'
+    call nekotop_log%message(msg)
+    write(msg, '(A,I0)') '    Iteration      : ', this%current_iteration
+    call nekotop_log%message(msg)
 
     call profiler_end_region('Optimizer load checkpoint')
-    call neko_log%end_section()
+    call nekotop_log%end_section()
 
   end subroutine optimizer_load_checkpoint
 

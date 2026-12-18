@@ -53,7 +53,7 @@ module problem
   use json_module, only: json_file
   use json_utils, only: json_extract_item, json_get, json_get_or_default
   use simulation_m, only: simulation_t
-  use logger, only: neko_log
+  use nekotop_logger, only: nekotop_log
   use math, only: copy
   use time_state, only: time_state_t
   use vector_math, only: vector_add2, vector_cfill
@@ -63,7 +63,7 @@ module problem
   use simulation, only: simulation_init, simulation_step, simulation_finalize
   use mpi_f08, only: MPI_WTIME
   use profiler, only: profiler_start_region, profiler_end_region
-  use utils, only: neko_error
+  use utils, only: neko_error, NEKO_FNAME_LEN
   implicit none
   private
   public :: time_after_steps
@@ -363,7 +363,7 @@ contains
     integer :: n_objectives, i
     logical :: dealias, dealias_fallback
 
-    call neko_log%section("Reading objectives")
+    call nekotop_log%section("Reading objectives")
 
     ! Get the number of objectives.
     path = "optimization.objectives"
@@ -374,7 +374,7 @@ contains
        do i = 1, n_objectives
           call json_extract_item(parameters, path, i, objective_json)
           call json_get(objective_json, "type", type)
-          call neko_log%message(type)
+          call nekotop_log%message(type)
 
           call objective_factory(objective, objective_json, design, simulation)
           call this%add_objective(objective)
@@ -397,7 +397,7 @@ contains
        call this%add_objective(objective)
     end if
 
-    call neko_log%end_section()
+    call nekotop_log%end_section()
 
   end subroutine problem_read_objectives
 
@@ -414,7 +414,7 @@ contains
     type(json_file) :: constraint_json
     integer :: n_constraints, i
 
-    call neko_log%section("Reading constraints")
+    call nekotop_log%section("Reading constraints")
 
     ! Get the number of constraints.
     path = "optimization.constraints"
@@ -426,7 +426,7 @@ contains
        do i = 1, n_constraints
           call json_extract_item(parameters, path, i, constraint_json)
           call json_get(constraint_json, "type", type)
-          call neko_log%message(type)
+          call nekotop_log%message(type)
 
           call constraint_factory(constraint, constraint_json, design, &
                simulation)
@@ -434,7 +434,7 @@ contains
        end do
     end if
 
-    call neko_log%end_section()
+    call nekotop_log%end_section()
 
   end subroutine problem_read_constraints
 
@@ -561,6 +561,7 @@ contains
 
     call simulation%reset()
     call simulation_init(simulation%neko_case, dt_controller)
+    call simulation%check_forward_density()
 
     ! Keep the velocity the first step starts from, for the adjoint run
     if (.not. allocated(this%u_initial%x)) then
@@ -589,6 +590,7 @@ contains
        simulation%n_timesteps = simulation%n_timesteps + 1
        ! step forward
        call simulation_step(simulation%neko_case, dt_controller, loop_start)
+       call simulation%check_forward_density()
        this%run_time = this%run_time + &
             real(simulation%neko_case%time%dt, kind=xp)
        ! accumulate objective value, at the time the adjoint run gives the
@@ -615,14 +617,16 @@ contains
   !! @param this The problem.
   subroutine problem_check_objective_windows(this)
     class(problem_t), intent(inout) :: this
+    character(len=NEKO_FNAME_LEN) :: log_buf
     integer :: i
 
     do i = 1, this%n_objectives
        if (this%objective_list(i)%objective%value_weight .gt. 0.0_xp) cycle
 
-       call neko_log%warning("Objective '" // &
+       log_buf = "Objective '" // &
             this%objective_list(i)%objective%get_name() // &
-            "' was never sampled; its time window misses the run.")
+            "' was never sampled; its time window misses the run."
+       call nekotop_log%warning(log_buf)
     end do
   end subroutine problem_check_objective_windows
 
@@ -1189,6 +1193,7 @@ contains
     class(base_functional_t), intent(in) :: functional
     integer, parameter :: min_width = 256
     integer, parameter :: suffix_len = 32
+    character(len=NEKO_FNAME_LEN) :: log_buf
     integer :: j, n, width
 
     n = functional%get_log_size()
@@ -1202,8 +1207,8 @@ contains
 
       do j = 1, n
          if (len_trim(headers(j)) .eq. width) then
-            call neko_log%warning("Log header may be truncated: " // &
-                 headers(j))
+            log_buf = "Log header may be truncated: " // headers(j)
+            call nekotop_log%warning(log_buf)
          end if
          buff = buff // ", " // trim(headers(j))
       end do

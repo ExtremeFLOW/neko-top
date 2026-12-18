@@ -18,7 +18,9 @@ add_pfunit_ctest(steepest_descent_kernels
 add_dependencies(Unit steepest_descent_kernels)
 set_tests_properties(steepest_descent_kernels PROPERTIES
     LABELS "unit;optimizer"
-    ENVIRONMENT "NEKO_LOG_FILE=steepest_descent_kernels.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=steepest_descent_kernels_neko.log;\
+NEKO_TOP_LOG_FILE=steepest_descent_kernels_neko-top.log"
     TIMEOUT 120
 )
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
@@ -65,7 +67,9 @@ add_pfunit_ctest(optimizer_registry
 add_dependencies(Unit optimizer_registry)
 set_tests_properties(optimizer_registry PROPERTIES
     LABELS "unit;optimizer"
-    ENVIRONMENT "NEKO_LOG_FILE=optimizer_registry.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=optimizer_registry_neko.log;\
+NEKO_TOP_LOG_FILE=optimizer_registry_neko-top.log"
     TIMEOUT 120
 )
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
@@ -93,7 +97,9 @@ add_pfunit_ctest(steepest_descent_convergence
 add_dependencies(Unit steepest_descent_convergence)
 set_tests_properties(steepest_descent_convergence PROPERTIES
     LABELS "unit;optimizer"
-    ENVIRONMENT "NEKO_LOG_FILE=steepest_descent_convergence.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=steepest_descent_convergence_neko.log;\
+NEKO_TOP_LOG_FILE=steepest_descent_convergence_neko-top.log"
     TIMEOUT 120
 )
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
@@ -119,7 +125,9 @@ add_pfunit_ctest(optimizer_reinit
 add_dependencies(Unit optimizer_reinit)
 set_tests_properties(optimizer_reinit PROPERTIES
     LABELS "unit;optimizer"
-    ENVIRONMENT "NEKO_LOG_FILE=optimizer_reinit.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=optimizer_reinit_neko.log;\
+NEKO_TOP_LOG_FILE=optimizer_reinit_neko-top.log"
     TIMEOUT 120
 )
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
@@ -196,7 +204,9 @@ add_dependencies(Unit optimizer_checkpoint)
 # Set test properties
 set_tests_properties(optimizer_checkpoint PROPERTIES
     LABELS "unit;optimizer;hdf5"
-    ENVIRONMENT "NEKO_LOG_FILE=optimizer_checkpoint.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=optimizer_checkpoint_neko.log;\
+NEKO_TOP_LOG_FILE=optimizer_checkpoint_neko-top.log"
     TIMEOUT 600
 )
 
@@ -217,7 +227,8 @@ add_dependencies(optimizer_checkpoint
 add_test(NAME optimizer_checkpoint_cleanup
     COMMAND ${CMAKE_COMMAND} -E rm -f
         ${CMAKE_CURRENT_BINARY_DIR}/optimizer_checkpoint.h5
-        ${CMAKE_CURRENT_BINARY_DIR}/optimizer_checkpoint.log
+        ${CMAKE_CURRENT_BINARY_DIR}/optimizer_checkpoint_neko.log
+        ${CMAKE_CURRENT_BINARY_DIR}/optimizer_checkpoint_neko-top.log
         ${CMAKE_CURRENT_BINARY_DIR}/optimization_data.csv
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
@@ -262,7 +273,9 @@ add_pfunit_ctest(steepest_descent_checkpoint
 add_dependencies(Unit steepest_descent_checkpoint)
 set_tests_properties(steepest_descent_checkpoint PROPERTIES
     LABELS "unit;optimizer;hdf5"
-    ENVIRONMENT "NEKO_LOG_FILE=steepest_descent_checkpoint.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=steepest_descent_checkpoint_neko.log;\
+NEKO_TOP_LOG_FILE=steepest_descent_checkpoint_neko-top.log"
     TIMEOUT 120
 )
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")

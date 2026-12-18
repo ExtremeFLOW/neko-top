@@ -113,7 +113,9 @@ foreach(case_file ${test_list})
     set_tests_properties(${case_name}_sensitivity
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=neko.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
             TIMEOUT ${sensitivity_case_timeout}
     )
 endforeach()
@@ -156,7 +158,9 @@ foreach(case_file ${variable_dt_unsteady_guards})
     set_tests_properties(${case_name}_sensitivity
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
             PASS_REGULAR_EXPRESSION
                 "case\\.time\\.variable_timestep is not supported for unsteady problems"
             TIMEOUT 300
@@ -191,7 +195,9 @@ add_test(NAME ${case_name}_sensitivity
 set_tests_properties(${case_name}_sensitivity
     PROPERTIES
         LABELS "sensitivity;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
         PASS_REGULAR_EXPRESSION
             "The steady simulation component is not supported for unsteady problems"
         TIMEOUT 300
@@ -224,7 +230,9 @@ add_test(NAME ${case_name}_rejected
 set_tests_properties(${case_name}_rejected
     PROPERTIES
         LABELS "sensitivity;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
         PASS_REGULAR_EXPRESSION "The computed sensitivity is identically zero"
         TIMEOUT 300
 )
@@ -269,7 +277,9 @@ function(fd_message_test test_name source env regex)
     set_tests_properties(${test_name}
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${test_name}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${test_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${test_name}_neko-top.log"
             PASS_REGULAR_EXPRESSION "${regex}"
             TIMEOUT 300
     )
@@ -425,7 +435,9 @@ foreach(case_name
     set_tests_properties(${case_name}
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
             TIMEOUT 300
     )
 endforeach()
@@ -484,10 +496,162 @@ foreach(variant ${freeze_reset_variants})
     set_tests_properties(${case_name}_${suffix}
         PROPERTIES
             LABELS "sensitivity;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${case_name}_${suffix}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_${suffix}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_${suffix}_neko-top.log"
             TIMEOUT 300
     )
 endforeach()
+
+# ============================================================================ #
+# The adjoint requires a density uniform in space. A user routine that makes
+# it vary must stop the run, at the setup, in the forward run or in the
+# adjoint run, wherever it starts to vary; each phase is caught only by the
+# check made there. A uniform density set by the same routine must not. The
+# driver reuses freeze_reset.case and unsteady_brinkman_dissipation.case,
+# which the sections above copy here, and sets the material properties
+# itself.
+add_executable(density_tester_bin EXCLUDE_FROM_ALL
+    ${CMAKE_CURRENT_SOURCE_DIR}/density_tester_user.f90
+    ${CMAKE_CURRENT_SOURCE_DIR}/density_tester.f90
+)
+target_link_libraries(density_tester_bin
+    PRIVATE Neko-TOP::neko-top
+)
+set_target_properties(density_tester_bin PROPERTIES
+    Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/density_modules
+)
+add_dependencies(Unit density_tester_bin)
+
+# Each variant is the test name suffix, the phase the density varies in, the
+# user routine that makes it vary, the run the driver takes (simulation_t or
+# the problem of the unsteady case, as the optimizer runs it), then the
+# message the run must stop with. PASS_REGULAR_EXPRESSION makes that message
+# the pass condition, so an unrelated crash is not mistaken for the check
+# firing. The driver prints a marker when it starts the forward and the
+# adjoint run, and FAIL_REGULAR_EXPRESSION fails a test that got past the
+# phase its density varies in: a later check stopping it does not count.
+set(fluid_msg "The density of the fluid must be uniform in space")
+set(adjoint_msg "The density of the adjoint fluid must be uniform in space")
+set(density_variants
+    "setup:setup:material_properties:simulation:${fluid_msg}"
+    "forward:forward:material_properties:simulation:${fluid_msg}"
+    "adjoint:adjoint:material_properties:simulation:${adjoint_msg}"
+    "forward_initialize:forward:initialize:simulation:${fluid_msg}"
+    "adjoint_initialize:adjoint:initialize:simulation:${fluid_msg}"
+    "forward_preprocess:forward:preprocess:simulation:${fluid_msg}"
+    "forward_problem:forward:material_properties:problem:${fluid_msg}"
+    "forward_initialize_problem:forward:initialize:problem:${fluid_msg}"
+    "adjoint_problem:adjoint:material_properties:problem:${adjoint_msg}"
+)
+foreach(variant ${density_variants})
+    string(REPLACE ":" ";" variant_args ${variant})
+    list(GET variant_args 0 test_suffix)
+    list(GET variant_args 1 varying_phase)
+    list(GET variant_args 2 varying_source)
+    list(GET variant_args 3 driver)
+    list(GET variant_args 4 expected_output)
+
+    if (driver STREQUAL "problem")
+        set(density_case unsteady_brinkman_dissipation.case)
+    else()
+        set(density_case freeze_reset.case)
+    endif()
+
+    add_test(NAME density_varying_${test_suffix}
+        COMMAND $<TARGET_FILE:density_tester_bin> ${density_case}
+            ${varying_phase} ${varying_source} ${driver}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_tests_properties(density_varying_${test_suffix}
+        PROPERTIES
+            LABELS "sensitivity;unit"
+            ENVIRONMENT "NEKO_LOG_FILE=density_varying_${test_suffix}.log"
+            PASS_REGULAR_EXPRESSION "${expected_output}"
+            TIMEOUT 300
+    )
+    if (varying_phase STREQUAL "setup")
+        set_tests_properties(density_varying_${test_suffix}
+            PROPERTIES FAIL_REGULAR_EXPRESSION "Density tester: forward run"
+        )
+    elseif (varying_phase STREQUAL "forward")
+        set_tests_properties(density_varying_${test_suffix}
+            PROPERTIES FAIL_REGULAR_EXPRESSION "Density tester: adjoint run"
+        )
+    endif()
+endforeach()
+
+# A uniform density set by the routine must complete, with exit status 0,
+# through either run, and so must a uniform density from the case file with
+# a user hook set.
+set(density_uniform_variants
+    "none:material_properties:simulation"
+    "none_preprocess:preprocess:simulation"
+    "none_problem:material_properties:problem"
+)
+foreach(variant ${density_uniform_variants})
+    string(REPLACE ":" ";" variant_args ${variant})
+    list(GET variant_args 0 test_suffix)
+    list(GET variant_args 1 varying_source)
+    list(GET variant_args 2 driver)
+
+    if (driver STREQUAL "problem")
+        set(density_case unsteady_brinkman_dissipation.case)
+    else()
+        set(density_case freeze_reset.case)
+    endif()
+
+    add_test(NAME density_varying_${test_suffix}
+        COMMAND $<TARGET_FILE:density_tester_bin> ${density_case} none
+            ${varying_source} ${driver}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_tests_properties(density_varying_${test_suffix}
+        PROPERTIES
+            LABELS "sensitivity;unit"
+            ENVIRONMENT "NEKO_LOG_FILE=density_varying_${test_suffix}.log"
+            TIMEOUT 300
+    )
+endforeach()
+
+# ============================================================================ #
+# (rho, mu) -> (s rho, s mu) invariance of the adjoint sensitivity on a
+# wall-bounded viscous-dissipation case with rho != 1. The finite-difference
+# checks above cannot be relied on to see a wrong rho factor on the adjoint
+# curl-curl load (at the single step the historical check asserted on, its
+# bias was cancelled by the truncation error); this identity does not depend
+# on the finite difference. Derivation and bounds are in
+# check_scaling_invariance.py. It runs the driver three times and compares
+# the analytic directional derivatives and the objective values of their
+# FD_check CSV files, so it needs no new executable.
+set(scaling_cases
+    unsteady_viscous_dissipation_walls_scale_ref
+    unsteady_viscous_dissipation_walls_scale_s
+    unsteady_viscous_dissipation_walls_scale_control
+)
+set(scaling_sources
+    ${CMAKE_CURRENT_SOURCE_DIR}/run_adjoint_scaling_invariance.sh
+    ${CMAKE_CURRENT_SOURCE_DIR}/check_scaling_invariance.py
+)
+foreach(case_name ${scaling_cases})
+    list(APPEND scaling_sources ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case)
+endforeach()
+add_custom_target(adjoint_scaling_invariance_files SOURCES ${scaling_sources})
+
+add_test(NAME adjoint_scaling_invariance_sensitivity
+    COMMAND ${CMAKE_COMMAND} -E env
+        PATH=${neko_PATH}
+        LD_LIBRARY_PATH=${neko_LD_LIBRARY_PATH}
+        bash ${CMAKE_CURRENT_SOURCE_DIR}/run_adjoint_scaling_invariance.sh
+        $<TARGET_FILE:problem_tester_sensitivity_bin>
+        ${CMAKE_CURRENT_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(adjoint_scaling_invariance_sensitivity PROPERTIES
+    LABELS "sensitivity;unit"
+    ENVIRONMENT "NEKO_LOG_FILE=adjoint_scaling_invariance.log"
+    TIMEOUT 300
+)
 
 # ============================================================================ #
 # Final dependencies
@@ -513,7 +677,9 @@ endif()
 
 set_tests_properties(unsteady_restart_sensitivity PROPERTIES
     LABELS "sensitivity;unit"
-    ENVIRONMENT "NEKO_LOG_FILE=unsteady_restart_sensitivity.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=unsteady_restart_sensitivity_neko.log;\
+NEKO_TOP_LOG_FILE=unsteady_restart_sensitivity_neko-top.log"
     TIMEOUT 300
 )
 add_dependencies(Unit unsteady_restart_sensitivity)

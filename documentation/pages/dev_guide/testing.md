@@ -53,6 +53,13 @@ wraps these: `unit` and `regression` run `ctest -L <name>`, while
 `sensitivity` and `mma` run `tests/regression/sensitivity/run.sh` and
 `tests/regression/mma/run.sh`.
 
+The tests run with one OpenMP thread per rank, which only matters if Neko was
+built with OpenMP: both `ctest` (through `tests/CTestCustom.cmake`, copied to
+the build tree) and `tests/test.sh` set `OMP_NUM_THREADS=1` when it is not set
+in the environment. Export another value to test threaded runs. Tests that set
+`OMP_NUM_THREADS` themselves, such as the valgrind and checkpointing tests,
+always run with one thread.
+
 The sensitivity regression tests compare the adjoint gradient with finite
 differences. The fast tier (the unsteady cases) always runs. The slow tier (the
 steady-state cases, about 50 minutes in total) is skipped unless `NEKO_TOP_RUN_SENSITIVITY_REGRESSION` is set to a non-empty
@@ -84,6 +91,17 @@ symbols kept) with the same warning set as `Debug`, so the test suite runs at
 a realistic speed while still surfacing compiler warnings. See the
 [setup script variables](@ref installation-setup) for the other build types
 and `CMAKE_BUILD_TYPE`.
+
+## Test logs {#testing-logs}
+
+Neko-TOP has its own log, `nekotop_log` from the `nekotop_logger` module, next
+to Neko's `neko_log`; see [Logs](@ref examples-logs) for what goes where. The
+tests that set log files in their CMake `ENVIRONMENT` name them
+`<test>_neko.log` (`NEKO_LOG_FILE`) and `<test>_neko-top.log`
+(`NEKO_TOP_LOG_FILE`) so that the logs of different tests do not overwrite
+each other. A test that reads its log, for instance to count warnings, needs
+`NEKO_TOP_LOG_FILE` set; otherwise the Neko-TOP log goes to the standard
+output.
 
 ## Runtime checks {#testing-runtime-checks}
 

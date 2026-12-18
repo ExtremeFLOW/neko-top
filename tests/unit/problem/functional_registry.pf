@@ -13,6 +13,7 @@ module functional_registry
   use pfunit
   use num_types, only: rp
   use neko, only: neko_init
+  use nekotop_logger, only: nekotop_log
   use json_module, only: json_file
   use json_utils, only: json_get_or_default
   use utils, only: throw_error, default_throw_error
@@ -82,6 +83,7 @@ contains
     if (.not. initialized) then
        initialized = .true.
        call neko_init()
+       call nekotop_log%init(env_prefix = "NEKO_TOP")
     end if
     call ensure_registered()
 
