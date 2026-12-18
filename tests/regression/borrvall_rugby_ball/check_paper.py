@@ -19,6 +19,8 @@ import argparse
 import csv
 import sys
 
+# The --stop-rtol default is copied as STOP_RTOL in the notebook of
+# examples/borrvall-petersson_validation: change both.
 # Options as (name, type, default). Those without a default are required.
 OPTIONS = (("--objective", float, None),
            ("--objective-rtol", float, 0.02),
@@ -27,6 +29,8 @@ OPTIONS = (("--objective", float, None),
            ("--stop-rtol", float, 1.0e-5))
 
 
+# Copied in the notebook of examples/borrvall-petersson_validation:
+# change both.
 def read_history(path):
     """Return the columns of a history file, keyed by their header."""
     with open(path, newline="") as handle:
@@ -69,6 +73,8 @@ def check_volume(vol):
                             f"{format(vol[-1], '.3e')} <= 0")
 
 
+# Copied in the notebook of examples/borrvall-petersson_validation:
+# change both.
 def first_stop(obj, qval, args):
     """Return the first iteration at which the paper would stop, or None.
 

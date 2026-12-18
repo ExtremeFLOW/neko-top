@@ -75,6 +75,9 @@ source "$MAIN_DIR/scripts/dependencies.sh"
 check_system_dependencies
 find_neko
 
+# Run with one OpenMP thread per rank unless the caller asks for another count.
+export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
+
 set +e # Continue execution even if individual tests fail
 # ============================================================================ #
 # Run the unit tests

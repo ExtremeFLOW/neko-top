@@ -18,8 +18,10 @@ top level of the case file:
 }
 ```
 
-The available implementation is `checkpoint`, which restarts the forward
-problem from stored checkpoints.
+The `state_recovery` block is required for unsteady problems. Its `type`
+defaults to `"checkpoint"`, the available implementation, which restarts the
+forward problem from stored checkpoints (`"simulation_checkpoint"` is accepted
+as an alias). Any other `type` stops with an error.
 
 Unsteady problems need a fixed timestep. The adjoint restores the forward
 states one step at a time and assumes every step had the same `dt`, so a case
@@ -67,9 +69,9 @@ with n scalars stores 2n extra fields per memory checkpoint.
 
 | Parameter          | Type           | Default        | Description                                                               |
 | ------------------ | -------------- | -------------- | ------------------------------------------------------------------------- |
-| `enabled`          | `bool`         | `false`        | Whether checkpointing is enabled.                                         |
 | `algorithm`        | `string`       | `"linear"`     | The checkpointing algorithm to use. Currently only "linear" is supported. |
 | `n_memory`         | `int`          | `10`           | The number of checkpoints to store in memory.                             |
+| `path`             | `string`       | `"checkpoints/"` | The directory of the checkpoint files, created if it does not exist.    |
 | `filename`         | `string`       | `"checkpoint"` | The base name for checkpoint files.                                       |
 | `format`           | `string`       | `"chkp"`       | The file format of the disk checkpoints, "chkp" or "hdf5".                |
 | `keep_checkpoints` | `bool`         | `false`        | Whether to keep checkpoint files after the simulation.                    |

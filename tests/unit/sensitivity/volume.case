@@ -82,6 +82,11 @@
         "fd_test_perturbations": [
             5.0e-1, 1.0e-1, 5.0e-2, 1.0e-2, 5.0e-3, 1.0e-3, 5.0e-4, 1.0e-4
         ],
+        // The global directions take the same steps: the strict criterion
+        // needs at least four, and the volume is linear in the design.
+        "fd_test_global_perturbations": [
+            5.0e-1, 1.0e-1, 5.0e-2, 1.0e-2, 5.0e-3, 1.0e-3, 5.0e-4, 1.0e-4
+        ],
         "design": {
             "type": "brinkman",
             "mapping": [

@@ -146,10 +146,10 @@ contains
   !! @details See the module description for the notation. The load is
   !! element-local (not gather-scattered), since it is added to the adjoint
   !! forcing, which the velocity residual gather-scatters. It is added to the
-  !! forcing before `makeabf`, which scales the forcing by \f$ \rho \f$ and
-  !! extrapolates it in time, so the velocity right-hand side receives
-  !! \f$ \mu D_c^T M^T D_c^T M^T G p^\dagger \f$, weighted over the lagged
-  !! adjoint pressures as the primal's extrapolation weights
+  !! forcing before the adjoint step multiplies the forcing by \f$ \rho \f$
+  !! and `makeabf` extrapolates it in time, so the velocity right-hand side
+  !! receives \f$ \mu D_c^T M^T D_c^T M^T G p^\dagger \f$, weighted over the
+  !! lagged adjoint pressures as the primal's extrapolation weights
   !! \f$ \mathbf{u}_e \f$. The material properties are taken as constant, as
   !! in the primal residual. The cyclic rotations and the symmetry-surface
   !! part of the primal term are not transposed, so the load is not valid for

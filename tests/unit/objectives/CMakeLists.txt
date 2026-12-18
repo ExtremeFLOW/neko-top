@@ -133,6 +133,52 @@ if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     )
 endif()
 
+# ============================================================================ #
+# Lifecycle of the objectives that add an adjoint forcing and continue their
+# weight. An objective initialised a second time must leave one forcing and
+# one registration of its weight, and a freed one must leave neither.
+add_custom_target(
+    objective_lifecycle_case_file
+    COMMENT "Copying case file objective_lifecycle.case to the test directory"
+    SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/objective_lifecycle.case
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/objective_lifecycle.case
+    COMMAND
+        ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/objective_lifecycle.case
+        ${CMAKE_CURRENT_BINARY_DIR}/objective_lifecycle.case
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+add_dependencies(objectives_test_prepare objective_lifecycle_case_file)
+
+foreach(lifecycle_test
+        objective_weight_continuation objective_forcing_lifecycle)
+    add_pfunit_ctest(${lifecycle_test}
+        TEST_SOURCES ${lifecycle_test}.pf
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        LINK_LIBRARIES objectives_user_obj Neko-TOP::neko-top
+        MAX_PES 1
+    )
+    target_include_directories(${lifecycle_test} PRIVATE ${LOCAL_MOD_DIR})
+    add_dependencies(Unit ${lifecycle_test})
+    add_dependencies(${lifecycle_test} objectives_test_prepare)
+
+    # Disable treating pFUnit's generated variables as unused.
+    if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(${lifecycle_test} PRIVATE
+            $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+        )
+    endif()
+
+    set_tests_properties(${lifecycle_test}
+        PROPERTIES
+            LABELS "objectives;unit"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${lifecycle_test}_neko.log;\
+NEKO_TOP_LOG_FILE=${lifecycle_test}_neko-top.log"
+            TIMEOUT 120
+    )
+endforeach()
+
 set(CMAKE_Fortran_MODULE_DIRECTORY ${CMAKE_BINARY_DIR}/modules CACHE PATH
     "Fortran module directory" FORCE)
 
@@ -166,7 +212,9 @@ foreach(case_file ${test_list} ${steady_test_list})
     set_tests_properties(${case_name}
         PROPERTIES
             LABELS "objectives;unit"
-            ENVIRONMENT "NEKO_LOG_FILE=${case_name}.log"
+            ENVIRONMENT
+                "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
             TIMEOUT 300
     )
 endforeach()
@@ -177,7 +225,7 @@ endforeach()
 function(add_steady_log_check case_name frozen at_end converged end_time)
     add_test(NAME ${case_name}_steady_log
         COMMAND ${CMAKE_COMMAND}
-            -DLOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/${case_name}.log
+            -DLOG_FILE=${CMAKE_CURRENT_BINARY_DIR}/${case_name}_neko.log
             -DFROZEN=${frozen} -DAT_END=${at_end} -DCONVERGED=${converged}
             -DEND_TIME=${end_time}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/check_steady_log.cmake
@@ -202,27 +250,63 @@ add_steady_log_check(steady_scalar_unconverged 1 1 0 1.50000E+00)
 add_steady_log_check(steady_scalar_unconverged_simtime 1 1 0 2.40000E+00)
 
 # ============================================================================ #
+# Output file check: two `steady` components that name their files write one
+# each, and one that names none writes the default `steady_state_data.csv`.
+# The case runs on the plain Neko-TOP driver, in a directory of its own, since
+# the other `steady` cases here write the default file too. It takes six steps.
+add_executable(plain_neko_bin EXCLUDE_FROM_ALL
+    ${Neko-TOP_SOURCE_DIR}/sources/drivers/neko.f90
+)
+target_link_libraries(plain_neko_bin PRIVATE Neko-TOP::neko-top)
+add_dependencies(Unit plain_neko_bin)
+
+set(STEADY_OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/steady_output_filename)
+file(MAKE_DIRECTORY ${STEADY_OUTPUT_DIR})
+
+add_test(NAME steady_output_filename
+    COMMAND ${CMAKE_COMMAND}
+        -DDRIVER=$<TARGET_FILE:plain_neko_bin>
+        -DCASE_FILE=${CMAKE_CURRENT_SOURCE_DIR}/steady_output_filename.case
+        -DSTEPS=6
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_steady_output_filename.cmake
+    WORKING_DIRECTORY ${STEADY_OUTPUT_DIR}
+)
+set_tests_properties(steady_output_filename PROPERTIES
+    LABELS "objectives;unit"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=steady_output_filename_neko.log;\
+NEKO_TOP_LOG_FILE=steady_output_filename_neko-top.log"
+    TIMEOUT 120
+)
+
+# ============================================================================ #
 # Run-length check: a run whose end_time lies on a step boundary must stop
 # there, on the steady and the unsteady path alike. The case file is copied
 # by the loop above.
 set_tests_properties(end_time_step_count
     PROPERTIES
         LABELS "objectives;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=end_time_step_count.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=end_time_step_count_neko.log;\
+NEKO_TOP_LOG_FILE=end_time_step_count_neko-top.log"
         TIMEOUT 300
 )
 
 set_tests_properties(adjoint_sample_steps
     PROPERTIES
         LABELS "objectives;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=adjoint_sample_steps.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=adjoint_sample_steps_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_sample_steps_neko-top.log"
         TIMEOUT 300
 )
 
 set_tests_properties(adjoint_step_time
     PROPERTIES
         LABELS "objectives;unit"
-        ENVIRONMENT "NEKO_LOG_FILE=adjoint_step_time.log"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=adjoint_step_time_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_step_time_neko-top.log"
         TIMEOUT 300
 )
 

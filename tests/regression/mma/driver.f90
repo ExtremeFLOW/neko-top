@@ -13,6 +13,8 @@ program usrneko
 
   use design_3dto1d , only: design_3dto1d_t
   use neko, only: neko_init, neko_finalize
+  use nekotop_logger, only: nekotop_log
+  use nekotop_header, only: nekotop_log_header
   use case, only: case_t
   use field, only: field_t
   use num_types, only: rp, dp
@@ -70,6 +72,8 @@ program usrneko
   ! -------------------------------------------------------------------------- !
   ! Initialization of the components
   call neko_init(neko_case)
+  call nekotop_log%init(env_prefix = "NEKO_TOP")
+  call nekotop_log_header()
   call neko_field%init(neko_case%msh, neko_case%fluid%Xh, "neko_field")
   nloc = neko_field%dof%size()
 
@@ -156,6 +160,8 @@ program usrneko
   call des%free()
 
   if (allocated(opt)) deallocate(opt)
+
+  call nekotop_log%free()
 
   ! Finalize the Neko environment last, since it also finalizes the device
   call neko_finalize(neko_case)

@@ -822,6 +822,11 @@ contains
 
     !free all the initiated variables in this subroutine
     call this%scratch%relinquish(ind)
+
+    nullify(y, lambda, s, mu, rey, relambda, remu, res, dely, dellambda, dy, &
+         dlambda, ds, dmu, yold, lambdaold, sold, muold, x, xsi, eta, rex, &
+         rexsi, reeta, delx, diagx, dx, dxsi, deta, xold, xsiold, etaold, bb, &
+         GG, AA)
   end subroutine mma_subsolve_pdip_device
 
   !> solve the subproblem defined by this%pij, this%qij, etc. using dual
@@ -1196,7 +1201,7 @@ contains
        write(log_buf, '(A,I0,A,ES10.2E3,A,ES12.4E3)') 'MMA dip: ', &
             n_unconverged, ' eps levels at max_iter, res ', last_residual, &
             ', max lambda ', last_lambda
-       call neko_log%warning(trim(log_buf))
+       call nekotop_log%warning(log_buf)
     end if
 
     ! Save the new designx
@@ -1211,6 +1216,9 @@ contains
     call device_copy(this%mu%x_d, mu%x_d, this%m)
 
     call this%scratch%relinquish(ind)
+
+    nullify(y, lambda, mu, relambda, remu, dlambda, dmu, gradlambda, &
+         dummy_m, x, pjlambda, qjlambda, Ljjxinv, hijx, Hess)
   end subroutine mma_subsolve_dip_device
 
 end submodule mma_device

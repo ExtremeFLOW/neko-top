@@ -12,12 +12,14 @@ function run {
         return 1
     elif [[ ${#casefile[@]} -eq 1 ]]; then
         casefile=${casefile[0]}
-        logfile=$(basename -- ${casefile%.*}).log
-    else
-        logfile=$(basename -- $(dirname $(realpath $0))).log
     fi
 
-    if [[ -f "$logfile" || -s error.log ]] || \
+    # Neko and Neko-TOP log to separate files. A log file set by the user in
+    # NEKO_LOG_FILE or NEKO_TOP_LOG_FILE takes precedence over the default.
+    logfile=${NEKO_LOG_FILE:-neko.log}
+    nekotop_logfile=${NEKO_TOP_LOG_FILE:-neko-top.log}
+
+    if [[ -f "$logfile" || -f "$nekotop_logfile" || -s error.log ]] || \
         [[ -s output.log && "$(head -n 1 output.log)" != "Ready" ]]; then
 
         # Move old log files to folder with counter padded to 2 digits
@@ -28,6 +30,11 @@ function run {
         find ./ -maxdepth 1 -not -empty -type f -name "*.log" \
             -not -name "output.log" -not -name "error.log" \
             -exec mv -ft ./$old_run {} \;
+
+        # A log file set by the user need not end in .log
+        for f in "$logfile" "$nekotop_logfile"; do
+            if [ -s "$f" ]; then mv -f "$f" ./$old_run/; fi
+        done
         cp -ft ./$old_run output.log
         [ -s error.log ] && cp -ft ./$old_run error.log
 
@@ -38,7 +45,13 @@ function run {
     # Run the example
     printf "Executing Neko.\n" > ./output.log
     printf "See $logfile for the status output.\n"
+    printf "See $nekotop_logfile for the Neko-TOP status output.\n"
     export NEKO_LOG_FILE=$logfile
+    export NEKO_TOP_LOG_FILE=$nekotop_logfile
+
+    # Run with one OpenMP thread per rank unless the environment, e.g. a job
+    # script, asks for another count. Only matters if Neko is built with OpenMP.
+    export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 
     # ------------------------------------------------------------------------ #
     # Set up the environment and find neko

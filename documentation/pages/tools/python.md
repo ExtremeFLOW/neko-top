@@ -1,6 +1,11 @@
 # Python tools for working with Neko-TOP {#python}
 \tableofcontents
 
+The Python scripts of Neko-TOP are kept in `scripts/python`. The VTKHDF tools
+are described first; the other scripts are listed under
+\ref python_other. The packages the scripts use are listed in
+`scripts/python/requirements.txt`.
+
 ## VTKHDF tools {#vtkhdf_tools}
 
 Neko and Neko-TOP can write field output in the VTKHDF format, which ParaView
@@ -177,3 +182,33 @@ rsync -a results/field.vtkhdf results/field.data HOST:DEST/
 - A failed or interrupted command leaves no half-written output behind.
 - Errors are printed as a single line and the command exits with a non-zero
   status, so the tool can be used in job scripts.
+
+## Other scripts {#python_other}
+
+Every script has a `--help` that lists its options. They are run from the
+Neko-TOP root directory.
+
+- `scripts/python/animate_state.py` loads a ParaView state on the data in a
+  directory and exports all frames as images. The state is either a `.pvsm`
+  file, such as those in `visualisation/`, or the name `design_evolution`,
+  which runs `scripts/paraview/mixer/design_evolution.py`. It has to be run with
+  `pvpython`, see \ref paraview. Usage:
+  `pvpython scripts/python/animate_state.py STATE DATA_DIR [options]`.
+  `STATE` and `DATA_DIR` must come before any option.
+- `scripts/python/gif_maker.py INPUT_FOLDER [OUTPUT_FOLDER]` assembles numbered
+  `png` or `jpg` frames in a folder, such as the output of `animate_state.py`,
+  into GIF files. `--fps`, `--quality`, `--colors`, `--pattern` and
+  `--resolution` control the result. It needs `Pillow`.
+- `scripts/python/status_export.py` executes the notebook
+  `scripts/notebooks/status.ipynb` and exports it as markdown, with the images
+  stored in a folder of their own. `--notebook`, `--output` and `--timeout` set
+  the notebook, the markdown file and the time allowed per cell.
+- `scripts/python/remove_attribute.py FILE ATTRIBUTE [--h5path PATH]` removes
+  an attribute from an HDF5 file, either at the given path or wherever it is
+  found in the file.
+- `scripts/python/scaling_plot.py` plots the results of a scaling example (see
+  `scripts/scaling.sh`) found under `results/lumi`. The example name and the
+  title of the plot are set at the top of the script.
+
+The Python package `nekotop` in `scripts/modules` provides the class `Probes`,
+which reads the probe output of a Neko simulation.

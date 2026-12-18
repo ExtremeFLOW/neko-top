@@ -11,7 +11,7 @@
 !! **Model.** Over a sweep of perturbation magnitudes \f$m_k\f$ the signed
 !! relative error behaves as
 !! \f[ e(m) = C + A m^p + B m^{p+1} + \mathrm{noise}/m, \f]
-!! with \f$p = 1\f$ for a one-sided and \f$p = 2\f$ for a central difference.
+!! with \f$p = 1\f$ for the one-sided difference the harness takes.
 !! The quantity under test is the bias \f$C\f$: the value the error converges
 !! to once truncation has vanished but before round-off takes over.
 !!
@@ -69,7 +69,8 @@
 !! be distinct (a repeated magnitude is one measurement counted twice, and
 !! adds plateau length at zero spread).
 module fd_criterion
-  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, &
+       ieee_quiet_nan
   use num_types, only: rp
   use math, only: NEKO_EPS
   use utils, only: neko_error
@@ -220,7 +221,7 @@ module fd_criterion
   end type fd_verdict_t
 
   public :: fd_evaluate, fd_verdict_print, fd_branch_name, fd_status_name, &
-       fd_c_hat_kind
+       fd_c_hat_kind, fd_extrapolate_two, fd_extrapolate_three
 
 contains
 
@@ -872,7 +873,7 @@ contains
   !! @param ok False if the two points are too close in magnitude to
   !!        extrapolate between.
   !! @param ratio The magnitude ratio of the two points.
-  subroutine fd_richardson(m, e, k, p, c_hat, ok, ratio)
+  pure subroutine fd_richardson(m, e, k, p, c_hat, ok, ratio)
     real(kind=rp), intent(in) :: m(:), e(:)
     integer, intent(in) :: k
     real(kind=rp), intent(in) :: p
@@ -888,6 +889,61 @@ contains
     c_hat = e(k + 1) - (e(k) - e(k + 1)) / (ratio**p - 1.0_rp)
 
   end subroutine fd_richardson
+
+  !> Two-point Richardson extrapolation of a first-order error to zero step.
+  !!
+  !! `fd_richardson` with the order fixed at 1: for
+  !! \f$e(h) = C + A h + B h^2\f$ it returns \f$C - r B h_2^2\f$, with
+  !! \f$r = h_1/h_2\f$, so the first-order truncation is removed exactly.
+  !! Two points closer in magnitude than `fd_min_richardson_ratio` are not
+  !! extrapolated between, and a NaN is returned, which fails every
+  !! assertion it reaches. `fd_check_ladder` refuses such a ladder with the
+  !! same test, so a checked ladder never gets here.
+  !!
+  !! @param h1 The larger step.
+  !! @param h2 The smaller step.
+  !! @param e1 The error at `h1`.
+  !! @param e2 The error at `h2`.
+  !! @return The extrapolated error.
+  pure function fd_extrapolate_two(h1, h2, e1, e2) result(c_hat)
+    real(kind=rp), intent(in) :: h1, h2, e1, e2
+    real(kind=rp) :: c_hat
+
+    real(kind=rp) :: ratio
+    logical :: ok
+
+    call fd_richardson([abs(h1), abs(h2)], [e1, e2], 1, 1.0_rp, c_hat, ok, &
+         ratio)
+    if (.not. ok) c_hat = ieee_value(c_hat, ieee_quiet_nan)
+
+  end function fd_extrapolate_two
+
+  !> Three-point extrapolation of an error to zero step.
+  !!
+  !! The value at zero of the quadratic through the three points, so that for
+  !! \f$e(h) = C + A h + B h^2\f$ it returns \f$C\f$ exactly and leaves
+  !! only the third-order remainder. The steps must be distinct.
+  !!
+  !! @param h The three steps.
+  !! @param e The errors at those steps.
+  !! @return The extrapolated error.
+  pure function fd_extrapolate_three(h, e) result(c_hat)
+    real(kind=rp), intent(in) :: h(3), e(3)
+    real(kind=rp) :: c_hat
+
+    real(kind=rp) :: weight
+    integer :: i, j
+
+    c_hat = 0.0_rp
+    do i = 1, 3
+       weight = 1.0_rp
+       do j = 1, 3
+          if (j .ne. i) weight = weight * h(j) / (h(j) - h(i))
+       end do
+       c_hat = c_hat + weight * e(i)
+    end do
+
+  end function fd_extrapolate_three
 
   !> Three-term least-squares fit \f$e = C + A m^p + B m^{p+1}\f$.
   !!

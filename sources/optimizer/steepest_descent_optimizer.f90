@@ -60,7 +60,7 @@ module steepest_descent_optimizer
   use num_types, only: rp
   use utils, only: neko_error
   use json_utils, only: json_get, json_get_or_default
-  use logger, only: neko_log
+  use nekotop_logger, only: nekotop_log
   use profiler, only: profiler_start_region, profiler_end_region
   use scratch_registry, only: neko_scratch_registry
   use steepest_descent_math, only: sd_direction, sd_update_move_limits, &
@@ -173,7 +173,7 @@ contains
 
     call this%free()
 
-    call neko_log%section('Optimizer Initialization')
+    call nekotop_log%section('Optimizer Initialization')
 
     call json_get(parameters, 'optimization.solver', solver_parameters)
     call this%read_base_settings(solver_parameters)
@@ -259,7 +259,7 @@ contains
     call this%init_base('steepest_descent', max_iterations)
 
     call solver_parameters%destroy()
-    call neko_log%end_section()
+    call nekotop_log%end_section()
 
   end subroutine sd_optimizer_init_from_json
 

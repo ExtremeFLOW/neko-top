@@ -22,6 +22,10 @@
 # exact transpose of the primal's Karniadakis-Israeli-Orszag curl-curl
 # pressure-residual contribution, built independently from Neko's own
 # pnpn_prs_res_cpu, for random continuous fields at P = 2 and P = 5.
+#
+# adjoint_density_uniform: the density check of the adjoint passes a uniform
+# density and stops, on every rank, for one that differs at a single point by
+# a single unit in the last place, also when that point is on another rank.
 
 set(CMAKE_FOLDER "Tests/Unit/Adjoint")
 
@@ -107,31 +111,41 @@ add_dependencies(Unit
 # Set test properties
 set_tests_properties(adv_adjoint_no_dealias_transpose PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adv_adjoint_no_dealias_transpose.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adv_adjoint_no_dealias_transpose_neko.log;\
+NEKO_TOP_LOG_FILE=adv_adjoint_no_dealias_transpose_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(adjoint_source_term_json PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adjoint_source_term_json.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adjoint_source_term_json_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_source_term_json_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(adjoint_case_init PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adjoint_case_init.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adjoint_case_init_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_case_init_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(adjoint_case_output_layout PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adjoint_case_output_layout.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adjoint_case_output_layout_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_case_output_layout_neko-top.log"
     TIMEOUT 120
 )
 
 set_tests_properties(adjoint_curl_curl_transpose PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adjoint_curl_curl_transpose.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adjoint_curl_curl_transpose_neko.log;\
+NEKO_TOP_LOG_FILE=adjoint_curl_curl_transpose_neko-top.log"
     TIMEOUT 120
 )
 
@@ -170,12 +184,40 @@ add_dependencies(Unit
 
 set_tests_properties(adv_adjoint_dealias_free PROPERTIES
     LABELS "unit;adjoint"
-    ENVIRONMENT "NEKO_LOG_FILE=adv_adjoint_dealias_free.log"
+    ENVIRONMENT
+        "NEKO_LOG_FILE=adv_adjoint_dealias_free_neko.log;\
+NEKO_TOP_LOG_FILE=adv_adjoint_dealias_free_neko-top.log"
     TIMEOUT 120
 )
 
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     target_compile_options(adv_adjoint_dealias_free PRIVATE
+        $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
+    )
+endif()
+
+# ============================================================================ #
+# adjoint_density_uniform
+
+add_pfunit_ctest(adjoint_density_uniform
+    TEST_SOURCES adjoint_density_uniform.pf
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    LINK_LIBRARIES Neko-TOP::neko-top
+    MAX_PES 2
+)
+
+add_dependencies(Unit
+    adjoint_density_uniform
+)
+
+set_tests_properties(adjoint_density_uniform PROPERTIES
+    LABELS "unit;adjoint"
+    ENVIRONMENT "NEKO_LOG_FILE=adjoint_density_uniform.log"
+    TIMEOUT 120
+)
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(adjoint_density_uniform PRIVATE
         $<$<COMPILE_LANGUAGE:Fortran>:-Wno-unused-variable>
     )
 endif()
