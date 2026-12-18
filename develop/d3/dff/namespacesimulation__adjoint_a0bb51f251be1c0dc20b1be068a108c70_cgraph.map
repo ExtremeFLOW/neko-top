@@ -1,0 +1,5 @@
+<map id="simulation_adjoint::simulation_adjoint_init" name="simulation_adjoint::simulation_adjoint_init">
+<area shape="rect" id="Node000001" title="Initialise a simulation_adjoint of a case." alt="" coords="5,5,184,50"/>
+<area shape="rect" id="Node000002" href="$db/de4/namespaceadjoint__density.html#ab04aab1128e1a2409d6ab7bcaff48619" title="Stop with an error if a density field is not uniform in space." alt="" coords="232,5,405,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="184,25,219,27,213,28,184,30"/>
+</map>

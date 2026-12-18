@@ -1,0 +1,25 @@
+var searchData=
+[
+  ['wall_20time_20and_20the_20open_20time_20out_0',['Sizing: nodes, wall time and the open time-out',['../d6/d96/clusters.html#lumi-pod-sizing',1,'']]],
+  ['weights_1',['Weights',['../d2/d86/objectives_and_constraints.html#objectives_weight',1,'']]],
+  ['what_20is_20rebuilt_20and_20what_20it_20means_20for_20accuracy_2',['What is rebuilt and what it means for accuracy',['../d1/dcc/unsteady_simulation.html#pod_accuracy',1,'']]],
+  ['what_20is_20recorded_3',['What is recorded',['../d9/d65/low-re-pod-pilot.html#autotoc_md131',1,'']]],
+  ['what_20it_20is_20and_20when_20to_20use_20it_4',['What it is and when to use it',['../d1/dcc/unsteady_simulation.html#pod_overview',1,'']]],
+  ['what_20it_20means_20for_20accuracy_5',['What is rebuilt and what it means for accuracy',['../d1/dcc/unsteady_simulation.html#pod_accuracy',1,'']]],
+  ['what_20setup_20sh_20does_20for_20adios2_6',['What &lt;span class=&quot;tt&quot;&gt;setup.sh&lt;/span&gt; does for ADIOS2',['../d5/dfc/installation.html#installation-adios2',1,'']]],
+  ['what_20the_20job_20does_7',['What the job does',['../d9/d65/low-re-pod-pilot.html#autotoc_md128',1,'']]],
+  ['when_20to_20use_20it_8',['What it is and when to use it',['../d1/dcc/unsteady_simulation.html#pod_overview',1,'']]],
+  ['where_20the_20settings_20come_20from_9',['Where the settings come from',['../d6/d96/clusters.html#lumi-pod-settings',1,'']]],
+  ['which_20log_20to_20read_10',['Which log to read',['../d1/dcc/unsteady_simulation.html#pod_logs',1,'']]],
+  ['with_20an_20installed_20neko_20top_11',['A project of its own, with an installed Neko-TOP',['../d3/d0d/borrvall-petersson-validation.html#autotoc_md111',1,'']]],
+  ['with_20and_20without_20bisection_12',['With and without bisection',['../d3/d0d/borrvall-petersson-validation.html#autotoc_md108',1,'']]],
+  ['with_20constraints_13',['Parameters that only apply with constraints',['../de/dbe/configuration.html#autotoc_md73',1,'']]],
+  ['with_20move_20limits_14',['with move limits',['../d0/d04/optimizer.html#optimizer-concrete-steepest-descent',1,'Steepest descent with move limits'],['../de/dbe/configuration.html#configuration-solver-steepest-descent',1,'Steepest descent with move limits']]],
+  ['with_20neko_20top_15',['with Neko TOP',['../db/d06/paraview.html',1,'Paraview for working with Neko-TOP'],['../d5/ddd/python.html',1,'Python tools for working with Neko-TOP']]],
+  ['with_20runtime_20checks_20enabled_16',['Known failing tests with runtime checks enabled',['../d5/d75/testing.html#autotoc_md21',1,'']]],
+  ['with_20the_20checkpoint_20recovery_17',['Measured agreement with the checkpoint recovery',['../d1/dcc/unsteady_simulation.html#pod_measured',1,'']]],
+  ['without_20bisection_18',['With and without bisection',['../d3/d0d/borrvall-petersson-validation.html#autotoc_md108',1,'']]],
+  ['working_20with_20neko_20top_19',['working with Neko TOP',['../db/d06/paraview.html',1,'Paraview for working with Neko-TOP'],['../d5/ddd/python.html',1,'Python tools for working with Neko-TOP']]],
+  ['writing_20the_20type_20',['Writing the type',['../de/dbe/configuration.html#autotoc_md78',1,'Writing the type'],['../d2/df0/design_types.html#design_types-custom-type',1,'Writing the type'],['../d2/d86/objectives_and_constraints.html#autotoc_md87',1,'Writing the type']]],
+  ['wsl_21',['Notes on linking against CUDA on WSL.',['../d5/dfc/installation.html#autotoc_md86',1,'']]]
+];

@@ -1,0 +1,14 @@
+<map id="adjoint_density::adjoint_density_check" name="adjoint_density::adjoint_density_check">
+<area shape="rect" id="Node000001" title="Stop with an error if a density field is not uniform in space." alt="" coords="469,126,642,170"/>
+<area shape="rect" id="Node000002" href="$db/dcd/namespaceadjoint__fluid__scheme__incompressible.html#aaabe764c5fe6d3712f7d4d13ab07ddae" title="Initialise an adjoint scheme." alt="" coords="241,5,421,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="495,118,420,81,398,70,398,65,422,76,501,118"/>
+<area shape="rect" id="Node000003" href="$d1/d66/adjoint__case_8f90.html#a2d6bb22058f9db7591e5eaf6740e904e" title="Constructor from JSON." alt="" coords="253,91,409,136"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="451,133,410,128,409,123,456,132"/>
+<area shape="rect" id="Node000004" href="$d3/dff/namespacesimulation__adjoint.html#a0bb51f251be1c0dc20b1be068a108c70" title="Initialise a simulation_adjoint of a case." alt="" coords="242,160,420,205"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="451,164,421,172,420,166,456,163"/>
+<area shape="rect" id="Node000006" href="$d7/df7/namespacesimulation__m.html#a8804b3f3a081d32a2944b5b69adc3b34" title="Initialize the simulation." alt="" coords="5,220,193,265"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="509,178,467,203,422,220,364,233,304,242,193,248,193,243,303,236,363,228,420,215,465,198,504,180"/>
+<area shape="rect" id="Node000005" href="$df/da9/namespaceproblem.html#ab647c4b584f2f6c954cb11b03b4e4d91" title="The constructor for the base problem." alt="" coords="16,169,182,197"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="224,184,182,185,182,180,229,182"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="230,209,189,222,187,217,225,210"/>
+</map>
