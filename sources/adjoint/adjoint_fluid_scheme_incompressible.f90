@@ -39,6 +39,7 @@ module adjoint_fluid_scheme_incompressible
   use neko_config, only: NEKO_BCKND_DEVICE
   use num_types, only: rp, dp, i8
   use adjoint_source_term, only: adjoint_source_term_t
+  use adjoint_density, only: adjoint_density_check, adjoint_density_can_vary
   use field, only: field_t
   use space, only: space_t, GLL, operator(.ne.)
   use dofmap, only: dofmap_t
@@ -632,6 +633,10 @@ contains
 
   !> Call user material properties routine and update the values of `mu`
   !! if necessary.
+  !! @details A user routine may change the density, which has to stay
+  !! uniform in space (see `adjoint_density`), so it is checked after every
+  !! call of one. Without a user routine the density keeps the value checked
+  !! at setup, and the check is skipped.
   !! @param this The fluid scheme.
   !! @param time The time state.
   subroutine adjoint_fluid_scheme_update_material_properties(this, time)
@@ -641,6 +646,10 @@ contains
 
     call this%user_material_properties(this%name, &
          this%material_properties, time)
+
+    if (adjoint_density_can_vary(this%user_material_properties)) then
+       call adjoint_density_check(this%rho, "adjoint fluid")
+    end if
 
     if (len(trim(this%nut_field_name)) > 0) then
        nut => neko_registry%get_field(this%nut_field_name)
@@ -653,9 +662,9 @@ contains
     ! values are also filled
     if (NEKO_BCKND_DEVICE .eq. 1) then
        call device_memcpy(this%rho%x, this%rho%x_d, this%rho%size(), &
-            DEVICE_TO_HOST, sync=.false.)
+            DEVICE_TO_HOST, sync = .false.)
        call device_memcpy(this%mu%x, this%mu%x_d, this%mu%size(), &
-            DEVICE_TO_HOST, sync=.false.)
+            DEVICE_TO_HOST, sync = .false.)
     end if
 
     nullify(nut)
@@ -750,9 +759,9 @@ contains
     ! values are also filled
     if (NEKO_BCKND_DEVICE .eq. 1) then
        call device_memcpy(this%rho%x, this%rho%x_d, this%rho%size(), &
-            DEVICE_TO_HOST, sync=.false.)
+            DEVICE_TO_HOST, sync = .false.)
        call device_memcpy(this%mu%x, this%mu%x_d, this%mu%size(), &
-            DEVICE_TO_HOST, sync=.false.)
+            DEVICE_TO_HOST, sync = .false.)
     end if
 
     nullify(dummy_mp_ptr)

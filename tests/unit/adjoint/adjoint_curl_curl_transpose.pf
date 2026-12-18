@@ -28,7 +28,8 @@
 ! (it matches r_cc's own (mu/rho) scaling exactly), so this test asserts
 ! the identity at that level -- against the module's own return value L,
 ! not against the further net load that reaches the velocity right-hand
-! side once the call site's makeabf applies its own rho multiplication.
+! side once the call site multiplies the forcing by rho (field_opcolv)
+! before the extrapolation.
 ! That extra rho-cancellation is a property of the call site, not of this
 ! module, and is out of scope for a unit test of the module in isolation.
 !

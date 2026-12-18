@@ -44,6 +44,7 @@ module simulation_adjoint
   use time_state, only : time_state_t
   use time_step_controller, only: time_step_controller_t
   use adjoint_case, only: adjoint_case_t
+  use adjoint_density, only: adjoint_density_check
   use neko_ext, only: set_time_scheme_coeffs
   use scratch_registry, only: neko_scratch_registry
   use device_math, only: device_glsc3
@@ -82,6 +83,9 @@ contains
     call simulation_adjoint_norm_output(C, C%time)
 
     call C%case%user%initialize(C%time)
+    ! The user routine may have changed the forward density, which the
+    ! adjoint scalars read point by point
+    call adjoint_density_check(C%case%fluid%rho, "fluid")
     call neko_log%end_section()
     call neko_log%newline()
 
