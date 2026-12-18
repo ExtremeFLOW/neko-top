@@ -211,7 +211,7 @@ contains
     type(state_recover_checkpoint_t) :: chkp
     class(design_t), allocatable :: des
     type(problem_t) :: prob
-    type(json_file) :: design_parameters
+    type(json_file) :: design_parameters, dt_params
     type(time_step_controller_t) :: dt_controller
     type(field_array_t) :: p_fields, u_fields, v_fields, w_fields
     type(field_t), pointer :: p, u, v, w
@@ -240,7 +240,8 @@ contains
          fmt = 'chkp', &
          keep_checkpoints = .false.)
 
-    call dt_controller%init(sim%neko_case%params)
+    call json_get(sim%neko_case%params, 'case.time', dt_params)
+    call dt_controller%init(dt_params)
     call simulation_init(sim%neko_case, dt_controller)
 
     do i = 1, n_forward_steps

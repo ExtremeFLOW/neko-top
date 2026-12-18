@@ -83,6 +83,9 @@
                 "type": "uniform",
                 "value": 0.3
             }
+        },
+        "solver": {
+            "type": "mma"
         }
     }
 }

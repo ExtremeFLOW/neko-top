@@ -200,8 +200,9 @@ high level case structure reads
 
 ```.json
 {
-    "version": 1.0
+    "version": 1.0,
     "case": {
+        "time": {},
         "numerics": {},
         "fluid": {},
         "scalar": {},
@@ -221,6 +222,11 @@ high level case structure reads
     }
 }
 ```
+
+The optimization domain is part of the design, `optimization.design.domain`,
+and not a key of `optimization` itself. The keys of each section are listed in
+the user guide, see \ref configuration and \ref adjoint_case_keys, and can be
+checked with the validator described in \ref validating_case_files.
 
 ### Case
 The top level of the case file allows the user to prescribe details on the
@@ -257,7 +263,7 @@ Here we have prescribed:
 - the use of overintegration when evaluating the convective terms (`"dealias": true`)
 
 \attention Despite intending to solve the steady Navier-Stokes equation,
-Currently an `end_time` must be prescribed in `neko`. More details regarding
+currently an `end_time` (under `case.time`) must be prescribed in `neko`. More details regarding
 steady state solutions can be found in [Simulation components](@ref simulation_components)  but there are
 intentions to include steady state functionality directly within `neko`,
 streamlining this process.
@@ -278,7 +284,9 @@ state simulation component
 
 \attention Currently certain features of `neko` are not supported by `neko-top`
 due to a lack of adjoint support. Relevant to this section, it should be noted
-that variable time-stepping is not supported.
+that variable time-stepping (`case.time.variable_timestep`) and
+`case.time.exact_output_time` are rejected for unsteady problems, see
+\ref unsteady_simulation.
 
 ### Fluid
 The fluid section of the case file allows the user to prescribe fluid properties,
@@ -328,7 +336,8 @@ solvers, boundary conditions and initial conditions.
 ```
 
 The key details which are prescribed are:
-- a significantly low Reynolds number (`"Re": 2`)
+- a significantly low Reynolds number (`"Re": 2.0`, a JSON real: the integer
+  `2` would abort, since the adjoint reads `Re` as a real)
 - an initial \f$ \mathbf{u}|_{t=0} = \mathbf{0}\f$
 
 ```.json
@@ -365,8 +374,12 @@ however the interested reader can find more information
 
 \attention
 It should be noted that some features in `neko` are not supported in `neko-top`
-due to a lack of adjoint support. Relevant to this section, it should be noted
-that the use of projections or gradient jump penalty are not supported.
+due to a lack of adjoint support. Relevant to this section, the adjoint reads
+the projection settings of the fluid solvers (`projection_space_size` and
+`projection_hold_steps`) and this tutorial sets the sizes to `0`, i.e. no
+projection. A gradient jump penalty has no adjoint counterpart: nothing rejects
+it in the case file, but the sensitivities would not account for it. See
+\ref adjoint_case_keys for the adjoint's own keys.
 
 To prescribe user defined conditions, such as the condition on
 \f$\Gamma_\text{in}\f$ users can provide additional fortran code. In this
@@ -469,12 +482,12 @@ found in [Adjoint sensitivity analysis](@ref adjoint).
     "boundary_conditions": [
         {
             "type": "dirichlet",
-            "value": 0,
+            "value": 0.0,
             "zone_indices": [1]
         },
         {
             "type": "neumann",
-            "flux": 0,
+            "flux": 0.0,
             "zone_indices": [2, 3, 4, 5, 6]
         }
     ],
@@ -501,17 +514,24 @@ found in [Adjoint sensitivity analysis](@ref adjoint).
 }
 ```
 \note An important feature to be aware of in the `neko-top` adjoint system is that
-unless a parameter is specified, the adjoint will adopt the same parameters
-as their primal counterparts. For instance, by not specifying a solver type
-for the adjoint fluid, `neko-top` will use the same solver types used in the
-fluid.
+the adjoint *solvers* adopt the settings of their primal counterparts unless
+they are specified: by not specifying a solver type for the adjoint fluid,
+`neko-top` will use the solver type of the fluid. This holds for the solver
+settings only. The boundary conditions and the initial conditions of the
+adjoint are never taken from the primal, so `boundary_conditions` and
+`initial_condition` of `adjoint_fluid` and `adjoint_scalar` must be written
+(the initial condition is read at every design iteration, with no fallback).
+The adjoint pressure solver cannot be configured at all: it always uses
+`case.fluid.pressure_solver`. The material properties and source terms of the
+adjoint scalar come from `case.scalar` as well. All of this is detailed in
+\ref adjoint_case_keys.
 
 The key details which are prescribed are:
 - \f$ \phi^\dagger = 0\f$ on \f$ \Gamma_\text{in} \f$
 
 ```.json
 "type": "dirichlet",
-"value": 0,
+"value": 0.0,
 "zone_indices": [1]
 ```
 
@@ -520,7 +540,7 @@ The key details which are prescribed are:
 
 ```.json
 "type": "neumann",
-"flux": 0,
+"flux": 0.0,
 "zone_indices": [2, 3, 4, 5, 6]
 ```
 
@@ -581,6 +601,10 @@ the `optimization.design` section of the case file
     }
 }
 ```
+
+\attention The domain belongs to the design, `optimization.design.domain`. A
+`domain` written directly under `optimization` is never read, and the design
+then silently covers the full domain.
 
 ### Objectives and constraint {#mixer_objectives}
 Various objectives and constraints can be provided as lists in the `objectives`
@@ -680,8 +704,9 @@ the chain rule backward, i.e.
 ### Optimization parameters {#mixer_MMA}
 The optimization algorithm used to solve optimization problem is prescribed
 in the `"solver"` section of the case file.
-The MMA algorithm is used in this tutorial, and more details can be found
-in [The Method of Moving Asymptotes (MMA)](@ref MMA).
+Two optimizers are available, `"mma"` and `"steepest_descent"`, see
+\ref configuration-solver. Here we use the MMA algorithm, of which more details
+can be found in [The Method of Moving Asymptotes (MMA)](@ref MMA).
 
 In this tutorial we we select the MMA algorithm by prescribing
 
@@ -829,6 +854,9 @@ The format and precision of the design and sensitivity files are set with
 `output_format` and `output_precision` in `optimization.design`, see
 [Design types](@ref design_types), and the fields of the intermediate mapping
 stages are written as well with `verbose_design` and `verbose_sensitivity`.
+With the `fld` format each of these is a `.nek5000` metadata file, for example
+`design0.nek5000`, of a series of `.fld` data files, which is what ParaView
+opens.
 
 Included in this example is a folder `passive_scalar/post_processing`
 containing:

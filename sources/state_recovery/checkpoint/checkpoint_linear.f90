@@ -102,6 +102,7 @@ contains
     class(state_recover_checkpoint_t), intent(inout) :: this
     integer, intent(in) :: tstep
     type(time_step_controller_t) :: dt_controller
+    type(json_file) :: dt_params
     integer :: k, previous_save, next_save, local_idx, counter
 
     ! Determine the nearest save states on both sides
@@ -133,8 +134,9 @@ contains
        this%neko_case%time%tstep = previous_save
        call simulation_restart(this%neko_case, this%neko_case%chkp)
 
-       ! Initialize the time step controller
-       call dt_controller%init(this%neko_case%params)
+       ! Initialize the time step controller from case.time
+       call json_get(this%neko_case%params, 'case.time', dt_params)
+       call dt_controller%init(dt_params)
        this%loaded_checkpoint = this%neko_case%time%tstep
 
        call profiler_start_region("Checkpoint recompute")

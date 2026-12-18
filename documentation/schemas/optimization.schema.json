@@ -1,0 +1,575 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:optimization",
+  "$defs": {
+    "optimization": {
+      "description": "The `optimization` object of the topology optimisation drivers.",
+      "$comment": "sources/drivers/topopt.f90:88 (design), sources/optimizer/optimizer_factory.f90:93 (solver), sources/problem/problem.f90:369-392,420.",
+      "type": "object",
+      "required": [
+        "design",
+        "solver"
+      ],
+      "properties": {
+        "design": {
+          "$ref": "urn:neko-top:schema:design#/$defs/design"
+        },
+        "solver": {
+          "$ref": "urn:neko-top:schema:optimizer#/$defs/solver"
+        },
+        "objectives": {
+          "description": "Objective functions.",
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:objectives#/$defs/objective"
+          }
+        },
+        "constraints": {
+          "description": "Constraints.",
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:constraints#/$defs/constraint"
+          }
+        },
+        "augmented_lagrangian": {
+          "description": "Augmented Lagrangian settings.",
+          "type": "object",
+          "properties": {
+            "dealias_sensitivity": {
+              "description": "Dealias the sensitivity. Default `case.numerics.dealias`.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "fd_test_tolerance": {
+          "description": "Read only by the sensitivity test drivers (unit: tests/unit/sensitivity/problem_tester.f90:82-86, required there; regression: tests/regression/sensitivity/problem_tester.f90:82-83, default 1.0e-3). Bound on the finite-difference error of every direction, and of `local` too unless `fd_test_local_tolerance` is set. Above 0: tests/shared/sensitivity.f90:186-188 aborts otherwise.",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_local_tolerance": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:190-195): the bound for the `local` direction. Default `fd_test_tolerance`. Above 0: :192-195 aborts otherwise.",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_continuation_iteration": {
+          "description": "Read only by the unit sensitivity test driver (tests/unit/sensitivity/problem_tester.f90:89-91): continuation iteration to test at. Default 0.",
+          "type": "integer"
+        },
+        "fd_test_strict": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:481-482): apply the strict finite-difference criterion to every direction. Default false.",
+          "type": "boolean"
+        },
+        "fd_test_order": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:483-484): the truncation order the strict criterion expects. Default 1 (tests/shared/fd_criterion.f90:160). Above 0 (:496-498 aborts otherwise), and larger than `fd_test_order_tolerance` (:515-521).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_order_tolerance": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:485-487): half-width of the accepted band around `fd_test_order`. Default 0.10. Above 0 (:499-502 aborts otherwise), and smaller than `fd_test_order` (:515-521).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_plateau_fraction": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:488-490): how flat, as a fraction of the tolerance, a window must be to bound the bias. Default 0.25. Above 0 (:503-506 aborts otherwise).",
+          "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+        },
+        "fd_test_perturbations": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:199-207,288-361), unless NEKO_TOP_FD_PERTURBATIONS is set: the steps of the `local` direction, sorted into descending order. Default 1e-1 to 1e-4, or nine steps from 1e-1 to 1e-5 with `fd_test_strict`. When `local` runs (:214-217) the list needs at least two steps (:378-381), each above 0 (:382-385) and at most 0.5 (:386-389), and four or more with `fd_test_strict` (:398-403).",
+          "$comment": ":392-397 also aborts for two consecutive steps closer than a ratio of 1.3, which the whitelisted keywords cannot express. The schema bounds the entries even where `local` does not run, and the code does not check them; the length rules are applied in this object's allOf only where `local` runs.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+              },
+              {
+                "maximum": 0.5
+              }
+            ]
+          }
+        },
+        "fd_test_global_perturbations": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:208-210,288-361), unless NEKO_TOP_FD_GLOBAL_PERTURBATIONS is set: the steps of the `void`, `solid` and `gradient` directions, sorted into descending order. Default 1e-2, 1e-3, 1e-4. When one of those directions runs (:218-222) the list needs at least two steps (:378-381), each above 0 (:382-385) and at most 0.5 (:386-389), and four or more with `fd_test_strict` (:398-403), so a strict check of a global direction must set this key: the default has three.",
+          "$comment": ":392-397 also aborts for two consecutive steps closer than a ratio of 1.3, which the whitelisted keywords cannot express. The length rules are applied in this object's allOf only where a global direction runs.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "urn:neko:schema:common#/$defs/positiveRealNumber"
+              },
+              {
+                "maximum": 0.5
+              }
+            ]
+          }
+        },
+        "fd_test_directions": {
+          "description": "Read only by the sensitivity test drivers (tests/shared/sensitivity.f90:407-455): the directions the finite-difference check perturbs along, any of `void`, `solid`, `gradient` and `local`, compared without regard to case. Default all four. Not empty (:431); an unknown name aborts (:447-451).",
+          "$comment": ":439-442 also aborts for a direction listed twice, which the whitelisted keywords cannot express (no uniqueItems).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^ *([Vv][Oo][Ii][Dd]|[Ss][Oo][Ll][Ii][Dd]|[Gg][Rr][Aa][Dd][Ii][Ee][Nn][Tt]|[Ll][Oo][Cc][Aa][Ll]) *$"
+          }
+        },
+        "fd_test_targets": {
+          "description": "Read only by the sensitivity test drivers (tests/unit/sensitivity/problem_tester.f90:111 and the regression driver, through tests/shared/sensitivity.f90:554-690): the functionals whose sensitivity is checked. Default the objective total without constraints, else constraint 1. Not empty when given.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "description": "`objective`, the weighted total of every objective, or `constraint`, which needs exactly one of `index` and `name`. Compared without regard to case.",
+                "type": "string"
+              },
+              "index": {
+                "description": "1-based index of the constraint, in case-file order.",
+                "$ref": "urn:neko:schema:common#/$defs/positiveInteger"
+              },
+              "name": {
+                "description": "Name of the constraint.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "pattern": "^[Oo][Bb][Jj][Ee][Cc][Tt][Ii][Vv][Ee]$"
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "index"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "name"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "pattern": "^[Cc][Oo][Nn][Ss][Tt][Rr][Aa][Ii][Nn][Tt]$"
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "index"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "name"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "time_window_test": {
+          "description": "Read only by the time-window test driver (tests/unit/objectives/time_window_tester.f90:96-136).",
+          "type": "object",
+          "properties": {
+            "tolerance": {
+              "description": "Default 1.0e-12. Not negative: a difference is accepted only if `difference <= tolerance` (time_window_tester.f90:179,198), so a negative value fails every comparison and aborts at :207. 0 asks for a bit-for-bit match.",
+              "$ref": "urn:neko:schema:common#/$defs/nonNegativeRealNumber"
+            },
+            "pairwise": {
+              "description": "Default false.",
+              "type": "boolean"
+            },
+            "compare_steady": {
+              "description": "Default false.",
+              "type": "boolean"
+            },
+            "require_steady_state": {
+              "description": "Default false. Needs `case.fluid.freeze_flow: true`, because nothing else freezes the fluid in an unsteady run.",
+              "type": "boolean"
+            },
+            "end_times": {
+              "description": "End times of the unsteady runs the tester compares; each entry overrides case.time.end_time for one run (time_window_tester.f90:130-136,146,134-135). The objective windows are set by `objectives[].start_time` and `end_time`. Default `[case.time.end_time]`.",
+              "$ref": "urn:neko:schema:common#/$defs/numberArray"
+            }
+          },
+          "additionalProperties": false
+        },
+        "zero_fields": {
+          "description": "Read only by the user module of examples/wiggles (examples/wiggles/user.f90:58). Default false.",
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "steepest_descent_optimizer.f90:183 aborts when the problem has any constraint.",
+          "if": {
+            "required": [
+              "solver"
+            ],
+            "properties": {
+              "solver": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "steepest_descent"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "constraints": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "$comment": "mma.f90:558-560 aborts `mma.bisection` for more than one constraint; an unconstrained problem gets one dummy constraint (mma_optimizer.f90:171-184).",
+          "if": {
+            "required": [
+              "solver"
+            ],
+            "properties": {
+              "solver": {
+                "required": [
+                  "type",
+                  "mma"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "mma"
+                  },
+                  "mma": {
+                    "required": [
+                      "bisection"
+                    ],
+                    "properties": {
+                      "bisection": {
+                        "const": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "constraints": {
+                "maxItems": 1
+              }
+            }
+          }
+        },
+        {
+          "$comment": "design_hdf5_io.f90:258,313-315,357-360: the design name is stored in the HDF5 design checkpoint and read back into character(len=64); a longer name does not fit and the resumed run aborts with 'design: mismatch in name during HDF5 read'. An all-blank max_runtime reads as no limit (neko src/common/utils.f90:499), like the empty string, so it does not count as set. Only runs that write or read a design checkpoint are affected: restart_file, a max_runtime, or checkpoint.interval >= 1 (the automatic lookup of earlier checkpoint files also reads one). A blank name is not rejected: design_hdf5_io.f90:162-166 ignores the status of h5tset_size_f, so no abort is proven.",
+          "if": {
+            "required": [
+              "solver"
+            ],
+            "properties": {
+              "solver": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "restart_file"
+                    ],
+                    "properties": {
+                      "restart_file": {
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "max_runtime"
+                    ],
+                    "properties": {
+                      "max_runtime": {
+                        "pattern": "[^ ]"
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "checkpoint"
+                    ],
+                    "properties": {
+                      "checkpoint": {
+                        "required": [
+                          "interval"
+                        ],
+                        "properties": {
+                          "interval": {
+                            "minimum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "design": {
+                "properties": {
+                  "name": {
+                    "allOf": [
+                      {
+                        "maxLength": 64
+                      },
+                      {
+                        "$comment": "The name is held as bytes (json-fortran returns the UTF-8 bytes; design_hdf5_io.f90:162 sizes the attribute with len_trim), so maxLength, which counts code points, bounds the bytes only for ASCII.",
+                        "pattern": "^[\\x00-\\x7F]*$"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "$comment": "brinkman_dissipation_objective.f90:210-219 aborts unless the design is a brinkman_design_t, which only the `brinkman` type allocates (design_factory.f90:117-118); `type is` matches no extension of it, so a registered design type cannot carry the objective. Not foreseen: a registered allocator that allocates brinkman_design_t itself under another name.",
+          "if": {
+            "required": [
+              "design"
+            ],
+            "properties": {
+              "design": {
+                "required": [
+                  "type"
+                ],
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "brinkman"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "objectives": {
+                "items": {
+                  "not": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "brinkman_dissipation"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "$comment": "tests/shared/sensitivity.f90:214-217,378-381 abort when `local` runs with fewer than two steps of fd_test_perturbations.",
+          "if": {
+            "anyOf": [
+              {
+                "not": {
+                  "required": [
+                    "fd_test_directions"
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "fd_test_directions": {
+                    "not": {
+                      "items": {
+                        "not": {
+                          "pattern": "^ *[Ll][Oo][Cc][Aa][Ll] *$"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "fd_test_perturbations": {
+                "minItems": 2
+              }
+            }
+          }
+        },
+        {
+          "$comment": "tests/shared/sensitivity.f90:214-217,398-403 abort when `local` runs under fd_test_strict with fewer than four steps; the strict default has nine.",
+          "if": {
+            "allOf": [
+              {
+                "required": [
+                  "fd_test_strict"
+                ],
+                "properties": {
+                  "fd_test_strict": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "fd_test_directions"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "fd_test_directions": {
+                        "not": {
+                          "items": {
+                            "not": {
+                              "pattern": "^ *[Ll][Oo][Cc][Aa][Ll] *$"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "fd_test_perturbations": {
+                "minItems": 4
+              }
+            }
+          }
+        },
+        {
+          "$comment": "tests/shared/sensitivity.f90:218-222,378-381 abort when a global direction runs with fewer than two steps of fd_test_global_perturbations.",
+          "if": {
+            "anyOf": [
+              {
+                "not": {
+                  "required": [
+                    "fd_test_directions"
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "fd_test_directions": {
+                    "not": {
+                      "items": {
+                        "pattern": "^ *[Ll][Oo][Cc][Aa][Ll] *$"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "fd_test_global_perturbations": {
+                "minItems": 2
+              }
+            }
+          }
+        },
+        {
+          "$comment": "tests/shared/sensitivity.f90:218-222,398-403 abort when a global direction runs under fd_test_strict with fewer than four steps, and the default (:144-145) has three, so the key is required.",
+          "if": {
+            "allOf": [
+              {
+                "required": [
+                  "fd_test_strict"
+                ],
+                "properties": {
+                  "fd_test_strict": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "fd_test_directions"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "fd_test_directions": {
+                        "not": {
+                          "items": {
+                            "pattern": "^ *[Ll][Oo][Cc][Aa][Ll] *$"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "fd_test_global_perturbations"
+            ],
+            "properties": {
+              "fd_test_global_perturbations": {
+                "minItems": 4
+              }
+            }
+          }
+        },
+        {
+          "$comment": "tests/shared/sensitivity.f90:245-273 abort for the removed single-point options fd_test_mode and fd_test_central_difference; additionalProperties false rejects them as well, this rule names them.",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "fd_test_mode"
+                ]
+              },
+              {
+                "required": [
+                  "fd_test_central_difference"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -87,10 +87,6 @@
     "optimization": {
         "fd_test_tolerance": 1.0e-2,
         "fd_test_continuation_iteration": 2,
-        "domain": {
-            "type": "point_zone",
-            "zone_name": "optimization_domain"
-        },
         "design": {
             "type": "brinkman",
             "mapping": [

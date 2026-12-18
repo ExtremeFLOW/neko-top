@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:constraints",
+  "$defs": {
+    "volumeConstraint": {
+      "description": "Volume constraint on the design field.",
+      "$comment": "sources/problem/constraints/volume_constraint.f90:134-143; the constraint needs a Brinkman design (:312).",
+      "type": "object",
+      "required": [
+        "type",
+        "limit"
+      ],
+      "properties": {
+        "type": {
+          "const": "volume"
+        },
+        "limit": {
+          "description": "Limit on the design's volume fraction of the `mask_name` zone (of the whole domain when `mask_name` is empty), not an absolute volume: the constraint value is limit - volume / volume_domain (volume_constraint.f90:186-204,249-252). A minimum unless `is_max`. Required, a JSON real.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "is_max": {
+          "description": "Treat `limit` as a maximum. Default false.",
+          "type": "boolean"
+        },
+        "mask_name": {
+          "description": "Point zone the volume is measured on; empty for the whole domain. The zone also sets the volume the fraction is normalised by (volume_constraint.f90:186-204). Default empty.",
+          "$ref": "urn:neko-top:schema:common#/$defs/pointZoneName"
+        },
+        "name": {
+          "description": "Display name. Default `Volume constraint`.",
+          "type": "string"
+        },
+        "mapping": {
+          "description": "Mapping cascade applied to the design before the volume is measured.",
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:mapping#/$defs/mapping"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "registeredConstraint": {
+      "description": "A constraint type registered with `register_constraint` in user code, which reads its own keys; only `type` is checked here. See the user guide, Custom objectives and constraints.",
+      "$comment": "sources/problem/constraints/constraint_factory.f90:119-137: a `type` that is not a built-in name is looked up among the registered types, and aborts if none matches. The allocator compares trim(type) with the built-in names case-sensitively, so the built-in names (`volume`), with or without trailing blanks, select the built-in type and are excluded here; register_constraint refuses exactly those names (:152-157). Any other string, including a built-in name in another case, with other separators or with leading blanks, is a legal registered name. A registered name is stored in character(len=NEKO_TYPENAME_LEN) (:56, 64 in neko src/common/utils.f90:44) and compared after trim, so the pattern bounds the name without its trailing blanks to 1 to 64 characters: a longer one is truncated on registration and never matches.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "pattern": "^.{0,63}[^ ] *$",
+          "not": {
+            "pattern": "^(volume) *$"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "constraint": {
+      "description": "One entry of `optimization.constraints`, discriminated by `type`.",
+      "$comment": "Factory: sources/problem/constraints/constraint_factory.f90:77-99, allocator :104-139. The built-in type is the `case` label at :116; any other `type` is a type registered with register_constraint (:146-178), or aborts (:137).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/volumeConstraint"
+        },
+        {
+          "$ref": "#/$defs/registeredConstraint"
+        }
+      ]
+    }
+  }
+}

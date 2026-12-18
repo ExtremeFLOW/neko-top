@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:design",
+  "$defs": {
+    "initialDistribution": {
+      "description": "Initial design field, discriminated by `type`.",
+      "$comment": "sources/design/bcknd/set_optimization_ic.f90:101-125. The `field` type is not accepted: set_optimization_ic.f90:269 aborts without a `.fNNNNN` suffix, and with one :274 passes `trim(file_name)` as the output argument of filename_chsuffix (an expression, never written back), so the suffix reaches `f%init` at :277 and neko src/io/file.f90:133 aborts with an unknown file format.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "uniform"
+            },
+            "value": {
+              "description": "Uniform design value.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "base_value",
+            "zone_name",
+            "zone_value"
+          ],
+          "properties": {
+            "type": {
+              "const": "point_zone"
+            },
+            "base_value": {
+              "description": "Value outside the zone.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            },
+            "zone_name": {
+              "description": "Name of the point zone.",
+              "$ref": "urn:neko:schema:common#/$defs/nonEmptyString"
+            },
+            "zone_value": {
+              "description": "Value inside the zone.",
+              "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "brinkmanDesign": {
+      "description": "Brinkman penalisation design.",
+      "$comment": "sources/design/design_types/design_brinkman.f90:274-320",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "brinkman"
+        },
+        "name": {
+          "description": "Identifier of the design checkpoint; it is not displayed and not part of any output file name. It is written to the HDF5 design checkpoint (design_hdf5_io.f90:162-166) and compared on every load (:357-360), so a resumed run aborts unless it equals the name stored in the checkpoint. Default `Brinkman Design`. At most 64 bytes (ASCII characters only) when a design checkpoint is written or read (see the rule in `optimization`).",
+          "type": "string"
+        },
+        "domain": {
+          "description": "Region of the mesh that is optimised.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "description": "`full` or `point_zone`. Default `full`.",
+              "enum": [
+                "full",
+                "point_zone"
+              ]
+            },
+            "zone_name": {
+              "description": "Point zone; read only with `type: point_zone`.",
+              "$ref": "urn:neko:schema:common#/$defs/nonEmptyString"
+            }
+          },
+          "allOf": [
+            {
+              "$comment": "design_brinkman.f90:312 reads zone_name only for the point_zone domain; it is required there and unread otherwise.",
+              "if": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "point_zone"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "zone_name"
+                ]
+              },
+              "else": {
+                "properties": {
+                  "zone_name": false
+                }
+              }
+            }
+          ],
+          "additionalProperties": false
+        },
+        "dealias": {
+          "description": "Over-integrate the forward and adjoint Brinkman source terms (and build the adjoint Gauss stack for them). The design field itself is not dealiased. Default `case.numerics.dealias`.",
+          "type": "boolean"
+        },
+        "verbose_design": {
+          "description": "Write every forward cascade stage of the design. When false, only the first unmapped stage and the mapped Brinkman amplitude are written (the design is written every iteration either way, mapping_handler.f90:165-176,184-196 configure the writers; optimizer.f90:659-660 write every iteration). Default false.",
+          "type": "boolean"
+        },
+        "verbose_sensitivity": {
+          "description": "Write every backward chain-rule stage of the sensitivity as well as the final sensitivity. When false, only the final sensitivity is written (the sensitivity is written every iteration either way, mapping_handler.f90:198-221 configure the writers; optimizer.f90:659-660 write every iteration). Default false.",
+          "type": "boolean"
+        },
+        "output_precision": {
+          "description": "Output precision. Default `sp`.",
+          "$comment": "design_brinkman.f90:294",
+          "enum": [
+            "sp",
+            "SP",
+            "single",
+            "dp",
+            "DP",
+            "double"
+          ]
+        },
+        "output_format": {
+          "description": "Output format. Default `fld`. `bp` and `adios2` both write `.bp` and need an ADIOS2-enabled Neko.",
+          "$comment": "design_brinkman.f90:334 passes the string to field_output_t%init (mapping_handler.f90:180,205,216), which builds the suffix `.<format>` (neko src/io/field_output.f90:83-86). Other file_t suffixes (csv, vtk, chkp, nmsh, stl) abort on the first write (vtk_file.f90:141, csv_file.f90:96, chkp_file.f90:293, nmsh_file.f90:93), because the design is always written (optimizer.f90:659-660); `rea` silently writes nothing (neko src/io/rea_file.f90:452-456), `re2` and `map` abort (re2_file.f90:243, map_file.f90:93), and any other value aborts at file_t init (file.f90:133).",
+          "enum": [
+            "fld",
+            "nek5000",
+            "vtkhdf",
+            "adios2",
+            "bp",
+            "hdf5",
+            "h5"
+          ]
+        },
+        "mapping": {
+          "description": "Mapping cascade from the design to the Brinkman amplitude. Without it the cascade is empty: the amplitude is the design made continuous (design_brinkman.f90:329-331).",
+          "type": "array",
+          "items": {
+            "$ref": "urn:neko-top:schema:mapping#/$defs/mapping"
+          }
+        },
+        "initial_distribution": {
+          "description": "Initial design field. Default: zero everywhere. With a `point_zone` domain the values outside the domain are reset to 0 by the first forward mapping.",
+          "$ref": "urn:neko-top:schema:design#/$defs/initialDistribution"
+        }
+      },
+      "additionalProperties": false
+    },
+    "registeredDesign": {
+      "description": "A design type registered with `register_design` in user code, which reads its own keys; only `type` is checked here. See the user guide, Custom designs.",
+      "$comment": "sources/design/design_factory.f90:122-140: a `type` that is not a built-in name is looked up among the registered types, and aborts if none matches. The allocator compares trim(type) with the built-in names case-sensitively, so the built-in names (`brinkman`, `simple`), with or without trailing blanks, select the built-in type and are excluded here; register_design refuses exactly those names (:155-160). Any other string, including a built-in name in another case, with other separators or with leading blanks, is a legal registered name. A registered name is stored in character(len=NEKO_TYPENAME_LEN) (:58, 64 in neko src/common/utils.f90:44) and compared after trim, so the pattern bounds the name without its trailing blanks to 1 to 64 characters: a longer one is truncated on registration and never matches.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "pattern": "^.{0,63}[^ ] *$",
+          "not": {
+            "pattern": "^(brinkman|simple) *$"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "design": {
+      "description": "`optimization.design`, discriminated by `type`.",
+      "$comment": "Factory: sources/design/design_factory.f90:79-100, allocator :105-142. The built-in types are the `case` labels at :116-121; any other `type` is a type registered with register_design (:149-181), or aborts (:140). The label `simple` is a built-in case, but the shipped drivers always abort on it (they pass a simulation, :95-96, and simple_design_t lacks init_from_json_sim, design.f90:301-308), so it is not accepted, and it cannot be registered either.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/brinkmanDesign"
+        },
+        {
+          "$ref": "#/$defs/registeredDesign"
+        }
+      ]
+    }
+  }
+}

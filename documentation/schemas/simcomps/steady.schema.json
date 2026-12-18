@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:neko-top:schema:simcomps:steady",
+  "$defs": {
+    "keys": {
+      "description": "Keys of the `steady` simulation component.",
+      "$comment": "sources/simulation_components/steady_simcomp.f90:139 reads `name` with the default `steady` (its schema is Neko's simcompBase), so two `steady` components without distinct names collide on Neko's name-uniqueness check (neko src/simulation_components/simcomp_executor.f90:273-283); distinct names across the entries cannot be written with the whitelisted keywords (no contains).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "steady"
+        },
+        "tol": {
+          "description": "Convergence tolerance: the maximum over u, v, w, p (and the scalar) of ||f_new - f_old||_L2 / (dt * domain volume) must not exceed it. Default 1.0e-6.",
+          "$ref": "urn:neko:schema:common#/$defs/numberOrRef"
+        },
+        "log_frequency": {
+          "description": "Steps between log lines; any integer but 0 (a negative value logs like its absolute value). Default 50.",
+          "$comment": "steady_simcomp.f90:143 reads it with json_get_or_lookup_or_default and :305, :364 only use mod(tstep, log_frequency) == 0, so 0 divides by zero and nothing else aborts.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "not": {
+                "const": 0
+              }
+            },
+            {
+              "$ref": "urn:neko:schema:common#/$defs/constRef"
+            }
+          ]
+        },
+        "scalar_coupled": {
+          "description": "Include the scalar in the convergence test. Default false.",
+          "type": "boolean"
+        },
+        "output_filename": {
+          "description": "File the convergence data are written to, relative to the working directory (case.output_directory is not applied); rows are appended if it exists. Default `steady_state_data.csv`.",
+          "$comment": "steady_simcomp.f90:146-147 reads it with json_get_or_default and :183-187 passes it to csv_file_t%init as is.",
+          "type": "string"
+        }
+      }
+    },
+    "simulationComponent": {
+      "allOf": [
+        {
+          "$ref": "urn:neko:schema:simulation-components#/$defs/simcompBase"
+        },
+        {
+          "$ref": "#/$defs/keys"
+        }
+      ]
+    }
+  }
+}

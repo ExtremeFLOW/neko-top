@@ -87,7 +87,6 @@
     "unsteady": true,
     "state_recovery": {
         "type": "checkpoint",
-        "enabled": true,
         "n_memory": 20,
         "path": "checkpoints_window_after_run/"
     },

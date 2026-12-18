@@ -38,7 +38,7 @@ module steady_simcomp
   use num_types, only: rp, dp
   use field, only: field_t
   use json_module, only: json_file
-  use json_utils, only: json_get_or_default
+  use json_utils, only: json_get_or_default, json_get_or_lookup_or_default
   use case, only: case_t
   use field_math, only: field_sub2, field_copy
   use math, only: glsc3
@@ -138,9 +138,9 @@ contains
     ! Read the name, which must be unique among the simulation components
     call json_get_or_default(json, "name", this%name, "steady")
     ! Read the tolerance
-    call json_get_or_default(json, "tol", tol, 1.0e-6_rp)
+    call json_get_or_lookup_or_default(json, "tol", tol, 1.0e-6_rp)
     ! Read the log frequency
-    call json_get_or_default(json, "log_frequency", log_frequency, 50)
+    call json_get_or_lookup_or_default(json, "log_frequency", log_frequency, 50)
     call json_get_or_default(json, "scalar_coupled", this%scalar_coupled, .false.)
     ! Read the file the convergence data are written to
     call json_get_or_default(json, "output_filename", output_filename, &

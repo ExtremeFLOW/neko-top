@@ -30,6 +30,9 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/unit)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/regression)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/install)
 
+# The case-file schema tests are pytest tests that need neither pFUnit nor MPI.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/schema)
+
 # ============================================================================ #
 # Lint the registered tests: every DEPENDS entry must name an existing test.
 # CTest silently ignores any other entry, e.g. a build target. The lint is
