@@ -47,7 +47,7 @@ module adjoint_scalar_scheme
   use coefs, only : coef_t
   use bc, only : bc_t
   use bc_list, only : bc_list_t
-  use precon, only : pc_t, precon_factory
+  use precon, only : pc_t
   use field_dirichlet, only: field_dirichlet_t, field_dirichlet_update
   use mesh, only : mesh_t, NEKO_MSH_MAX_ZLBLS, NEKO_MSH_MAX_ZLBL_LEN
   use facet_zone, only : facet_zone_t
@@ -623,21 +623,6 @@ contains
          abstol, monitor = monitor)
 
   end subroutine adjoint_scalar_scheme_solver_factory
-
-  !> Initialize a Krylov preconditioner
-  subroutine adjoint_scalar_scheme_precon_factory(pc, ksp, coef, &
-       bclst, pctype, json)
-    class(pc_t), allocatable, target, intent(inout) :: pc
-    class(ksp_t), target, intent(inout) :: ksp
-    type(coef_t), target, intent(in) :: coef
-    type(bc_list_t), target, intent(inout) :: bclst
-    character(len=*) :: pctype
-    type(json_file), intent(inout) :: json
-
-    call precon_factory(pc, pctype, coef, bclst, json)
-    call ksp%set_pc(pc)
-
-  end subroutine adjoint_scalar_scheme_precon_factory
 
   !> Call user material properties routine and update the values of `lambda`
   !! if necessary.
