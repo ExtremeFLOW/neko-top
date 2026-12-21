@@ -338,14 +338,16 @@ contains
 
     ! Retrieve the current design and the gradient of the objective
     call design%get_values(x)
+    ! A Brinkman design holds the objective sensitivity mapped back through
+    ! its mapping cascade
     select type (des => design)
     type is (brinkman_design_t)
        call des%get_sensitivity(s)
-       ! Convert gradient to directional derivative
-       call des%project_sensitivity(s)
     class default
        call problem%get_objective_sensitivities(s)
     end select
+    ! Convert gradient to directional derivative
+    call design%project_sensitivity(s)
 
     ! Bound-projected steepest-descent direction
     call sd_direction(s, x, this%xmin, this%xmax)

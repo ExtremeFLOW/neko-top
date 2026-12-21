@@ -1,0 +1,69 @@
+# Python runtime of the POD state-recovery driver
+# (scripts/python/pod_state_recover.py), which runs next to Neko-TOP in one
+# MPI launch. Check an environment with
+#
+#     python scripts/python/validate_mpmd_runtime.py
+#
+# The pinned versions are those the driver was last run with (Python 3.14,
+# Open MPI 5.0.10, ADIOS2 2.10.1).
+#
+# Python version: this pinned set needs Python >= 3.12, because numpy 2.5.5
+# does; pip refuses the numpy line on an older interpreter. The driver and
+# pySEMTools themselves need Python >= 3.10. On Python 3.10 or 3.11, replace
+# the numpy line below by
+#
+#     numpy>=2,<3
+#
+# which pip resolves to the newest numpy 2 release for that interpreter.
+# The driver has not been run with those.
+#
+# The order of the build matters, because three pieces must agree on one MPI
+# library and one Python interpreter:
+#
+#   1. Load or select the MPI library that will launch Neko (the same
+#      compiler wrappers Neko is built with), and create and activate the
+#      Python environment the launch will use. The run scripts take the
+#      interpreter PYTHON_BIN names, else the first python3 (then python)
+#      in PATH.
+#   2. Install this file into that environment:
+#
+#          MPICC=<MPI C wrapper> python -m pip install --no-cache-dir \
+#              -r scripts/python/requirements-pod.txt
+#
+#      mpi4py is built from source here (--no-binary below): a binary wheel
+#      brings or assumes its own MPI library, and a driver linked with
+#      another MPI than Neko cannot share MPI_COMM_WORLD with it. MPICC
+#      names the wrapper to build with, e.g. mpicc, or cc on a Cray. The
+#      build needs the Python headers (python3-dev or the like).
+#   3. Build ADIOS2 with this interpreter and this MPI:
+#      -DADIOS2_USE_MPI=ON -DADIOS2_USE_SST=ON -DADIOS2_USE_Python=ON
+#      -DPython_EXECUTABLE=<python of the environment>. With MPI, this
+#      configure stops with an error when that interpreter has no mpi4py,
+#      and the bindings import numpy, hence step 2 first. The adios2
+#      module comes from this build, never from pip. Export ADIOS2_DIR as
+#      the ADIOS2 prefix: the check above and the run scripts take the
+#      bindings from <ADIOS2_DIR>/lib/python<X.Y>/site-packages (or lib64)
+#      and the libraries from <ADIOS2_DIR>/lib (or lib64).
+#   4. Build Neko with ADIOS2 (configure --with-adios2=<ADIOS2 prefix>),
+#      then Neko-TOP against that Neko.
+
+--no-binary mpi4py
+
+numpy==2.5.5
+mpi4py==4.1.2
+
+# pySEMTools: POD, mesh and mass matrix, and the ADIOS2 stream wrapper. The
+# commit is pinned because the stream-open timeout (NEKO_POD_OPEN_TIMEOUT)
+# needs a version newer than the 1.3.0 release. It pulls in scipy, pymech
+# and tqdm (that run used scipy 1.18.1, pymech 2.0.1, tqdm 4.70.2).
+extremeflow-pysemtools @ git+https://github.com/ExtremeFLOW/pySEMTools.git@325747ec0b4dbd3fa9feabeb5f496a1d86a4387d
+
+# Optional, only for "write_modes": true in the state_recovery block of the
+# case file (that run used h5py 3.16.0, a serial build). Writing
+# "vtkhdf" modes from more than one Python rank needs an h5py built with
+# MPI against a parallel HDF5:
+#
+#     CC=<MPI C wrapper> HDF5_MPI=ON python -m pip install \
+#         --no-binary=h5py h5py
+#
+# h5py

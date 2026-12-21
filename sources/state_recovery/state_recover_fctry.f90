@@ -36,6 +36,9 @@
 submodule (state_recover) state_recover_fctry
   use json_utils, only: json_get_or_default
   use state_recover_checkpoint, only: state_recover_checkpoint_t
+#if HAVE_ADIOS2
+  use simulation_POD_state_recover, only: POD_state_recover_t
+#endif
   implicit none
 
 contains
@@ -61,6 +64,9 @@ contains
   subroutine state_recover_allocator(recover, recover_type)
     class(state_recover_t), allocatable, intent(inout) :: recover
     character(len=*), intent(in) :: recover_type
+#if !HAVE_ADIOS2
+    character(len=80) :: msg
+#endif
 
     if (allocated(recover)) then
        call recover%free()
@@ -70,6 +76,14 @@ contains
     select case (trim(recover_type))
     case ("checkpoint", "simulation_checkpoint")
        allocate(state_recover_checkpoint_t :: recover)
+    case ("pod")
+#if HAVE_ADIOS2
+       allocate(POD_state_recover_t :: recover)
+#else
+       msg = "POD state recovery requires ADIOS2. Rebuild with ADIOS2 " // &
+            "enabled."
+       call neko_error(msg)
+#endif
     case default
        call neko_error("Unknown state recover type: " // trim(recover_type))
     end select

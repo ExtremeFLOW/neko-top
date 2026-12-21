@@ -126,11 +126,11 @@
             "max_iterations": 50,
             "tolerance": 1.0e-12,
             "mma": {
-                "scale": 0.1,
+                "asyinit": 0.5,
+                "asyincr": 1.2,
+                "asydecr": 0.7,
                 "xmin": 0.0,
-                "xmax": 1.0,
-                "c": 1000.0,
-                "d": 10.0
+                "xmax": 1.0
             }
         },
         "objectives": [

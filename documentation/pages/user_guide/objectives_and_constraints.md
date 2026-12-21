@@ -277,6 +277,29 @@ denotes the volume of the optimization domain.
 The constraint can be used to enforce either a minimum or maximum volume, i.e.
 \f$ \mathcal{C} > \mathcal{C}_\text{min} \f$ or \f$ \mathcal{C} < \mathcal{C}_\text{max} \f$.
 
+The volume constraint works with any design, built-in or
+[custom](@ref design_types-custom). For a design with a mass matrix, such as
+the `brinkman` design, which has the mass matrix of the fluid mesh, the
+integral above is the sum of the design values weighted with the mass matrix.
+A design without a mass matrix, which is the default for a custom design (see
+[declaring a mass matrix](@ref design_types-custom-mass)), gives every value
+weight 1: for a design of \f$N\f$ values over all ranks,
+
+\f[
+\mathcal{C} = \frac{1}{N}\sum_{i=1}^{N} \rho_i.
+\f]
+
+The sensitivity of the constraint is the gradient in the inner product
+weighted with the mass matrix of the design. The optimizers turn it into
+partial derivatives through the design's `project_sensitivity`, so a custom
+design that declares a mass matrix overrides that too (see
+[declaring a mass matrix](@ref design_types-custom-mass)).
+
+A mask (`mask_name`) or a `mapping` needs a design with a mass matrix and one
+value per node of the fluid mesh, since both act on the nodes of the fluid
+mesh; with any other design, either stops with an error when the constraint is
+set up.
+
 \note Currently the volume constraint can only be applied to the unfiltered
 material indicator function, but in the future we aim to allow it to be prescribed
 to intermediate stages of the mapping cascade.

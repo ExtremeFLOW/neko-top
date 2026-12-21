@@ -1,0 +1,181 @@
+!> The log of the MMA optimizer, optimization_data.csv, has the columns of
+!! the KKT residuals, and the column of the scaling factor of the constraints
+!! only when there are any. Without constraints the factor scales nothing, so
+!! that the column is not written. The optimizer is initialised from JSON on
+!! a stub design, without objectives or constraints, writes the row of
+!! iteration 0, and the header and the row are read back.
+module mma_optimizer_log
+  use pfunit
+  use num_types, only: rp
+  use json_module, only: json_file
+  use vector, only: vector_t
+  use design, only: design_t
+  use problem, only: problem_t
+  use mma_optimizer, only: mma_optimizer_t
+  use neko, only: neko_init
+  use device, only: HOST_TO_DEVICE
+
+  implicit none
+
+  logical :: initialized_lock = .false.
+
+  !> A stub design that only stores its values.
+  type, extends(design_t) :: stub_design_t
+     type(vector_t) :: values
+   contains
+     procedure, pass(this) :: init => stub_design_init
+     procedure, pass(this) :: free => stub_design_free
+     procedure, pass(this) :: get_values => stub_design_get_values
+     procedure, pass(this) :: update_design => stub_design_update_design
+     procedure, pass(this) :: map_forward => stub_design_map_forward
+     procedure, pass(this) :: map_backward => stub_design_map_backward
+     procedure, pass(this) :: write => stub_design_write
+  end type stub_design_t
+
+  @TestCase
+  type, extends(MPITestCase) :: test_mma_optimizer_log
+     type(stub_design_t) :: des
+     type(problem_t) :: prob
+     type(mma_optimizer_t) :: opt
+   contains
+     procedure :: setUp
+     procedure :: tearDown
+  end type test_mma_optimizer_log
+
+contains
+
+  subroutine setUp(this)
+    class(test_mma_optimizer_log), intent(inout) :: this
+
+    if (initialized_lock) return
+    initialized_lock = .true.
+    call neko_init()
+  end subroutine setUp
+
+  !> Free whatever the test built, also if an assertion returned early.
+  subroutine tearDown(this)
+    class(test_mma_optimizer_log), intent(inout) :: this
+
+    call this%opt%free()
+    call this%prob%free()
+    call this%des%free()
+  end subroutine tearDown
+
+  ! ========================================================================== !
+  ! Tests
+
+  !> Without constraints the log has the columns of the KKT residuals but
+  !! not the one of the scaling factor, and the row as many entries as the
+  !! header.
+  @test(npes=[1])
+  subroutine no_scaling_factor_without_constraints(this)
+    class(test_mma_optimizer_log), intent(inout) :: this
+    type(json_file) :: parameters
+    character(len=1024) :: header, row
+    character(len=:), allocatable :: msg
+    integer :: unit, ios
+
+    call this%des%init([0.25_rp, 0.5_rp, 0.75_rp])
+
+    call parameters%initialize()
+    call parameters%load_from_string('{"optimization": {"solver": ' // &
+         '{"type": "mma", "enable_output": true}}}')
+    call this%prob%init(parameters, this%des)
+    call this%opt%init(parameters, this%prob, this%des)
+    call parameters%destroy()
+    call this%opt%write(0, this%prob)
+
+    header = ''
+    row = ''
+    open(newunit = unit, file = 'optimization_data.csv', status = 'old', &
+         action = 'read', iostat = ios)
+    @assertEqual(0, ios, message = "log file not readable")
+    read(unit, '(A)', iostat = ios) header
+    read(unit, '(A)', iostat = ios) row
+    close(unit)
+
+    @assertTrue(index(header, 'KKTmax') .gt. 0, message = trim(header))
+    @assertTrue(index(header, 'KKTnorm2') .gt. 0, message = trim(header))
+    @assertEqual(0, index(header, 'scaling factor'), message = trim(header))
+    msg = "fields of the header and the row"
+    @assertEqual(count_fields(header), count_fields(row), message = msg)
+  end subroutine no_scaling_factor_without_constraints
+
+  !> The number of comma-separated fields of a line.
+  !! @param line The line.
+  !! @return One more than the number of commas.
+  pure function count_fields(line) result(n)
+    character(len=*), intent(in) :: line
+    integer :: n, i
+
+    n = 1
+    do i = 1, len_trim(line)
+       if (line(i:i) .eq. ',') n = n + 1
+    end do
+  end function count_fields
+
+  ! ========================================================================== !
+  ! stub_design_t
+
+  !> Initialise the stub design with its values.
+  !! @param this The stub design.
+  !! @param x0 The values of the design.
+  subroutine stub_design_init(this, x0)
+    class(stub_design_t), intent(inout) :: this
+    real(kind=rp), intent(in) :: x0(:)
+
+    call this%init_base('stub_design', size(x0))
+    this%values = x0
+  end subroutine stub_design_init
+
+  !> Free the stub design.
+  !! @param this The stub design.
+  subroutine stub_design_free(this)
+    class(stub_design_t), intent(inout) :: this
+
+    call this%values%free()
+    call this%free_base()
+  end subroutine stub_design_free
+
+  !> Copy the values of the stub design.
+  !! @param this The stub design.
+  !! @param values The vector to copy the values to, of the design's size.
+  subroutine stub_design_get_values(this, values)
+    class(stub_design_t), intent(in) :: this
+    type(vector_t), intent(inout) :: values
+
+    if (this%size() .gt. 0) values%x(1:this%size()) = this%values%x(:)
+    call values%copy_from(HOST_TO_DEVICE, .true.)
+  end subroutine stub_design_get_values
+
+  !> Keep the values of the stub design, which the test does not update.
+  !! @param this The stub design.
+  !! @param values The new values, ignored.
+  subroutine stub_design_update_design(this, values)
+    class(stub_design_t), intent(inout) :: this
+    type(vector_t), intent(inout) :: values
+  end subroutine stub_design_update_design
+
+  !> The stub design has no mapping, so that this does nothing.
+  !! @param this The stub design.
+  subroutine stub_design_map_forward(this)
+    class(stub_design_t), intent(inout) :: this
+  end subroutine stub_design_map_forward
+
+  !> The stub design has no mapping, so that this does nothing.
+  !! @param this The stub design.
+  !! @param sensitivity The sensitivity, ignored.
+  subroutine stub_design_map_backward(this, sensitivity)
+    class(stub_design_t), intent(inout) :: this
+    type(vector_t), intent(in) :: sensitivity
+  end subroutine stub_design_map_backward
+
+  !> The stub design writes no output.
+  !! @param this The stub design.
+  !! @param idx The index of the output, ignored.
+  subroutine stub_design_write(this, idx)
+    class(stub_design_t), intent(inout) :: this
+    integer, intent(in) :: idx
+  end subroutine stub_design_write
+
+end module mma_optimizer_log

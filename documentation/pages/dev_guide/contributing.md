@@ -5,6 +5,9 @@ a topology optimization code based on the Neko library. As such, the guidelines
 for contributing to Neko-TOP are the same as those for contributing to Neko.
 Please refer to the documentation of [Neko](https://neko.cfd) for more details.
 
+AI coding agents find their guidance in `AGENTS.md` at the root of the
+repository and in the task skills under `.agents/skills/`.
+
 ## Checks for the Pull Request
 
 When a pull request is submitted, a series of continuous integration tests will
@@ -34,11 +37,12 @@ passes the test suite.
   the build locally; rely on CI in that case.
 - The pull request should adhere to the code style guidelines.  
   The flint tool (the `flinter` Python package) can be used to check the code
-  style. CI runs `flint score -r flinter_rc.yml <path>` for a score and
-  `flint lint -r flinter_rc.yml <file>` for the report on changed files
-  (`.github/workflows/check_linting.yml`), and the score must not fall below
-  that of the base branch. Please note that the flint tool is not included in
-  the repository. CI installs the pinned versions with
+  style. CI runs `flint score <directory> -d 10 -r flinter_rc.yml` for each of
+  `sources/`, `examples/` and `tests/` in the root directory of the repository
+  for a score, and `flint lint -r flinter_rc.yml <file>` for the report on
+  changed files (`.github/workflows/check_linting.yml`); the score must not
+  fall below that of the base branch. Please note that the flint tool is not
+  included in the repository. CI installs the pinned versions with
   `pip install -r .github/actions/flint/requirements-flint.txt` and puts
   `.github/actions/flint/compat` on `PYTHONPATH`, which provides the
   `pkg_resources` module that flinter needs (see the comment in

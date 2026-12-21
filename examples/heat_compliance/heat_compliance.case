@@ -76,6 +76,14 @@
                 "d": 1.0
             }
         },
+        "constraints": [
+            {
+                "type": "thermal_volume",
+                "name": "Volume constraint",
+                "is_max": true,
+                "limit": 0.15
+            }
+        ]
     },
     "mapping": [
                 {
