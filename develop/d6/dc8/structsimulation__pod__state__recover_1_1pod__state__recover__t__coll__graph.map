@@ -1,0 +1,7 @@
+<map id="simulation_pod_state_recover::pod_state_recover_t" name="simulation_pod_state_recover::pod_state_recover_t">
+<area shape="rect" id="Node000001" title="POD state recovery implementation for forward/adjoint runs." alt="" coords="58,123,275,168"/>
+<area shape="rect" id="Node000002" href="$df/d1b/structstate__recover_1_1state__recover__t.html" title="Abstract base type for state recovery implementations." alt="" coords="5,5,157,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="107,60,153,122,148,123,105,65"/>
+<area shape="rect" id="Node000003" href="$d3/d61/structneko__ctrl__mod_1_1ctrl__stream__t.html" title="Lightweight control channel for coordinating POD streaming phases." alt="" coords="180,5,326,50"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="230,62,184,124,181,120,225,64"/>
+</map>
