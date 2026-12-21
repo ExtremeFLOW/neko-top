@@ -41,6 +41,8 @@ module simulation_m
   use adjoint_density, only: adjoint_density_check
   use fluid_scheme_incompressible, only: fluid_scheme_incompressible_t
   use adjoint_fluid_scheme, only: adjoint_fluid_scheme_t
+  use adjoint_fluid_scheme_incompressible, only: &
+       adjoint_fluid_scheme_incompressible_t
   use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
   use adjoint_scalars, only: adjoint_scalars_t
   use scalars, only: scalars_t
@@ -63,6 +65,7 @@ module simulation_m
   use runtime_stats, only: neko_rt_stats
   use comm, only: is_mpmd
   use utils, only: neko_error
+  use comm, only: is_mpmd
   implicit none
   private
 
@@ -100,6 +103,10 @@ module simulation_m
      integer :: current_design_iteration = 0
      !> Whether the simulation is steady or unsteady
      logical :: unsteady = .false.
+     !> Whether the unsteady adjoint is the exact discrete transpose of the
+     !! time scheme of the forward run. Set before the objectives are
+     !! created, which add their adjoint forcing accordingly.
+     logical :: exact_adjoint = .false.
 
      logical :: have_scalar = .false.
      integer :: n_timesteps = 0
@@ -131,6 +138,9 @@ module simulation_m
           simulation_check_forward_density
      !> Reset the simulation
      procedure, pass(this) :: reset => simulation_reset
+     !> Initialise a time-step controller from the case's time settings.
+     procedure, pass(this) :: init_dt_controller => &
+          simulation_init_dt_controller
      !> Set simulation output counters.
      procedure, pass(this) :: set_output_counter => &
           simulation_set_output_counter
@@ -156,7 +166,7 @@ contains
     integer :: i, n_scalars
     character(len=:), allocatable :: output_directory, precision_s, file_format
     integer :: precision
-    logical :: unsteady, subdivide, variable_dt, found
+    logical :: unsteady, subdivide
 
     if (is_mpmd()) then
        call neko_error("Neko-TOP optimisation and sensitivity problems " // &
@@ -283,16 +293,8 @@ contains
 
     ! State recovery is only needed for unsteady runs.
     if (this%unsteady) then
-       ! The unsteady adjoint restores the forward states one step at a
-       ! time and assumes every step had the same dt. The flag is read
-       ! directly: a time-step controller would first reject a missing
-       ! `timestep`, which is beside the point here.
-       variable_dt = .false.
-       call parameters%get('case.time.variable_timestep', variable_dt, found)
-       if (found .and. variable_dt) then
-          call neko_error("case.time.variable_timestep is not supported " // &
-               "for unsteady problems")
-       end if
+       call simulation_init_unsteady_time(this)
+       call simulation_init_time_transpose(this)
 
        ! The `steady` component drives a steady problem to convergence and
        ! freezes the fluid there, which an unsteady problem must not do.
@@ -362,6 +364,7 @@ contains
 
     ! Reset flags and counters
     this%unsteady = .false.
+    this%exact_adjoint = .false.
     this%have_scalar = .false.
     this%n_timesteps = 0
     this%forward_init_dt = 0.0_dp
@@ -379,15 +382,156 @@ contains
 
   end subroutine simulation_free
 
+  !> Check the time settings of an unsteady problem.
+  !! @details With a variable time step, every run has to end exactly at the
+  !! end time, so that the objective is a smooth function of the design, and
+  !! needs `timestep` or `max_timestep` for its first step. The Krylov
+  !! projection spaces are cleared when the controller flags a change of the
+  !! time step, which neither a replay of a recorded grid, nor the recompute
+  !! of the state recovery, nor the adjoint, replaying the forward steps,
+  !! does, so they are not supported with a variable time step, in the
+  !! forward or in the adjoint. Nor is an MPMD run: there the controller
+  !! takes an `MPI_Allreduce` over the coupled simulations in `init`,
+  !! `set_dt` and `land`, and the prediction of the first step, a replay
+  !! and the adjoint, keeping the step they are given, call these where the
+  !! coupled simulations do not, or skip them where they do. The unmatched
+  !! collectives would deadlock the coupled simulations.
+  !! @param this The simulation object.
+  subroutine simulation_init_unsteady_time(this)
+    class(simulation_t), intent(inout) :: this
+    type(time_step_controller_t) :: dt_controller
+    logical :: projection
+    integer :: i
+
+    call this%init_dt_controller(dt_controller)
+    if (.not. dt_controller%is_variable_dt) return
+
+    if (.not. dt_controller%exact_output_time) then
+       call neko_error("case.time.variable_timestep needs " // &
+            "case.time.exact_output_time in an unsteady problem, so that " // &
+            "every run ends exactly at the end time")
+    end if
+    if (dt_controller%init_dt .ge. huge(0.0_dp) .and. &
+         dt_controller%max_dt .ge. huge(0.0_dp)) then
+       call neko_error("case.time.variable_timestep needs " // &
+            "case.time.timestep or case.time.max_timestep in an unsteady " // &
+            "problem, for the first time step of its runs")
+    end if
+
+    projection = .false.
+    select type (fluid => this%neko_case%fluid)
+    class is (fluid_scheme_incompressible_t)
+       projection = fluid%vel_projection_dim .gt. 0 .or. &
+            fluid%pr_projection_dim .gt. 0
+    end select
+    if (allocated(this%neko_case%scalars)) then
+       do i = 1, size(this%neko_case%scalars%scalar_fields)
+          projection = projection .or. &
+               this%neko_case%scalars%scalar_fields(i)%scalar%projection_dim &
+               .gt. 0
+       end do
+    end if
+    ! The adjoint has projection spaces of its own, sized by the adjoint
+    ! keys or by the primal ones, and replays the forward steps with the
+    ! default controller, so it never clears them either.
+    select type (fluid_adj => this%adjoint_case%fluid_adj)
+    class is (adjoint_fluid_scheme_incompressible_t)
+       projection = projection .or. fluid_adj%vel_projection_dim .gt. 0 &
+            .or. fluid_adj%pr_projection_dim .gt. 0
+    end select
+    if (allocated(this%adjoint_case%adjoint_scalars)) then
+       do i = 1, &
+            size(this%adjoint_case%adjoint_scalars%adjoint_scalar_fields)
+          projection = projection .or. this%adjoint_case%adjoint_scalars% &
+               adjoint_scalar_fields(i)%projection_dim .gt. 0
+       end do
+    end if
+    if (projection) then
+       call neko_error("case.time.variable_timestep does not support " // &
+            "projection_space_size, of the fluid, the scalars or their " // &
+            "adjoints, in an unsteady problem")
+    end if
+
+    if (is_mpmd()) then
+       call neko_error("case.time.variable_timestep in an unsteady " // &
+            "problem is not supported in an MPMD run")
+    end if
+
+  end subroutine simulation_init_unsteady_time
+
+  !> Select the time transpose of the unsteady adjoint,
+  !! `case.adjoint_fluid.time_transpose`.
+  !! @details With `"exact"`, the default, the adjoint fluid is the exact
+  !! discrete transpose of the variable-step BDF/EXT scheme of the forward
+  !! run, built from the coefficients the state recovery records. With
+  !! `"reverse"` the adjoint replays the forward steps in reverse with the
+  !! coefficients of its own time-step history, which is exact at a fixed
+  !! time step only, so it is rejected with a variable time step: there its
+  !! error in the gradient does not converge as the time step is refined.
+  !! The key covers the adjoint scalars as well, which the adjoint couples to
+  !! the fluid. The exact transpose does not support a frozen adjoint fluid,
+  !! which the reset of every run sets from `case.adjoint_fluid.freeze_flow`.
+  !! @param this The simulation object.
+  subroutine simulation_init_time_transpose(this)
+    class(simulation_t), intent(inout) :: this
+    character(len=:), allocatable :: time_transpose
+    logical :: freeze, variable_dt
+
+    call json_get_or_default(this%neko_case%params, &
+         'case.adjoint_fluid.time_transpose', time_transpose, 'exact')
+
+    select case (trim(time_transpose))
+    case ('exact')
+       this%exact_adjoint = .true.
+    case ('reverse')
+       this%exact_adjoint = .false.
+       call json_get_or_default(this%neko_case%params, &
+            'case.time.variable_timestep', variable_dt, .false.)
+       if (variable_dt) then
+          call neko_error("case.adjoint_fluid.time_transpose ""reverse"" " // &
+               "requires a fixed time step (case.time.variable_timestep " // &
+               "false); use ""exact"" with a variable time step")
+       end if
+    case default
+       call neko_error("case.adjoint_fluid.time_transpose must be " // &
+            "'exact' or 'reverse', not '" // trim(time_transpose) // "'")
+    end select
+
+    if (this%exact_adjoint) then
+       call json_get_or_default(this%neko_case%params, &
+            'case.adjoint_fluid.freeze_flow', freeze, .false.)
+       if (freeze) then
+          call neko_error("The exact time transpose of the unsteady " // &
+               "adjoint does not support a frozen adjoint fluid, " // &
+               "case.adjoint_fluid.freeze_flow")
+       end if
+       call this%adjoint_case%init_exact_transpose()
+    end if
+
+  end subroutine simulation_init_time_transpose
+
+  !> Initialise a time-step controller from the time settings of the case,
+  !! `case.time`.
+  !! @param this The simulation object.
+  !! @param dt_controller The time-step controller to initialise.
+  subroutine simulation_init_dt_controller(this, dt_controller)
+    class(simulation_t), intent(inout) :: this
+    type(time_step_controller_t), intent(inout) :: dt_controller
+    type(json_file) :: dt_params
+
+    call json_get(this%neko_case%params, 'case.time', dt_params)
+    call dt_controller%init(dt_params)
+    call dt_params%destroy()
+
+  end subroutine simulation_init_dt_controller
+
   !> Run the simulation
   subroutine simulation_run_forward(this)
     class(simulation_t), intent(inout) :: this
     type(time_step_controller_t) :: dt_controller
     real(kind=dp) :: loop_start
-    type(json_file) :: dt_params
 
-    call json_get(this%neko_case%params, 'case.time', dt_params)
-    call dt_controller%init(dt_params)
+    call this%init_dt_controller(dt_controller)
 
     call this%neko_case%time%reset()
     call simulation_init(this%neko_case, dt_controller)
@@ -430,13 +574,11 @@ contains
   subroutine simulation_run_backward(this)
     class(simulation_t), intent(inout) :: this
     type(time_step_controller_t) :: dt_controller
-    type(json_file) :: dt_params
     real(kind=dp) :: loop_start
     real(kind=dp) :: cfl
     integer :: i
 
-    call json_get(this%neko_case%params, 'case.time', dt_params)
-    call dt_controller%init(dt_params)
+    call this%init_dt_controller(dt_controller)
 
     call simulation_adjoint_init(this%adjoint_case, dt_controller)
 

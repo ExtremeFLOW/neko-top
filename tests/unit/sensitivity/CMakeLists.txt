@@ -19,9 +19,19 @@ set(test_list
     "unsteady_brinkman_dissipation_masked.case"
     "unsteady_brinkman_dissipation_window.case"
     "unsteady_brinkman_dissipation_window_end.case"
+    "unsteady_brinkman_dissipation_moving_start.case"
+    "unsteady_brinkman_dissipation_moving_start_reverse.case"
+    "unsteady_variable_timestep.case"
+    "unsteady_variable_timestep_cfl_limited.case"
+    "unsteady_variable_timestep_window.case"
+    "unsteady_brinkman_dissipation_window_reverse.case"
+    "unsteady_variable_timestep_convection.case"
     "unsteady_scalar_mixing_no_dealias.case"
     "unsteady_scalar_mixing_no_dealias_order3.case"
     "unsteady_scalar_mixing_levels.case"
+    "unsteady_variable_timestep_scalar.case"
+    "unsteady_variable_timestep_scalar_window.case"
+    "unsteady_scalar_mixing_single_step.case"
 )
 
 # Path to the common driver source
@@ -121,53 +131,6 @@ NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
 endforeach()
 
 # ============================================================================ #
-# Guards against case.time.variable_timestep on an unsteady problem: the
-# unsteady adjoint's checkpoint-based state recovery replays the forward
-# states one step at a time and assumes every step had the same dt (see
-# simulation.f90), which a variable timestep breaks. Two case files exercise
-# this, with and without an explicit "timestep" (the latter confirms the
-# check fires on `case.time.variable_timestep` alone, before anything about
-# a missing "timestep" could matter). Both are expected to fail the run with
-# a specific error; PASS_REGULAR_EXPRESSION makes that the test's actual
-# pass condition instead of the process exit code, so an unrelated crash is
-# not mistaken for the guard firing.
-set(variable_dt_unsteady_guards
-    "unsteady_variable_timestep.case"
-    "unsteady_variable_timestep_without_timestep.case"
-)
-foreach(case_file ${variable_dt_unsteady_guards})
-    get_filename_component(case_name ${case_file} NAME_WE)
-
-    add_custom_target(
-        ${case_name}_case_file
-        COMMENT "Copying case file ${case_file} to the test directory"
-        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${case_file}
-        BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/${case_file}
-        COMMAND
-            ${CMAKE_COMMAND} -E copy_if_different
-            ${CMAKE_CURRENT_SOURCE_DIR}/${case_file}
-            ${CMAKE_CURRENT_BINARY_DIR}/${case_file}
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    )
-    add_dependencies(sensitivity_test_prepare ${case_name}_case_file)
-
-    add_test(NAME ${case_name}_sensitivity
-        COMMAND $<TARGET_FILE:problem_tester_sensitivity_bin> ${case_file}
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    )
-    set_tests_properties(${case_name}_sensitivity
-        PROPERTIES
-            LABELS "sensitivity;unit"
-            ENVIRONMENT
-                "NEKO_LOG_FILE=${case_name}_neko.log;\
-NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
-            PASS_REGULAR_EXPRESSION
-                "case\\.time\\.variable_timestep is not supported for unsteady problems"
-            TIMEOUT 300
-    )
-endforeach()
-
-# ============================================================================ #
 # Guard against the `steady` simulation component on an unsteady problem. The
 # component drives a steady problem to convergence and freezes the fluid
 # there, which is the opposite of an unsteady problem, so the run must stop
@@ -200,6 +163,42 @@ set_tests_properties(${case_name}_sensitivity
 NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
         PASS_REGULAR_EXPRESSION
             "The steady simulation component is not supported for unsteady problems"
+        TIMEOUT 300
+)
+
+# ============================================================================ #
+# Guard against a variable time step with neither `timestep` nor
+# `max_timestep` on an unsteady problem: the runs need one of them for their
+# first time step, so the run must stop at setup with a specific error.
+# PASS_REGULAR_EXPRESSION makes that error the test's pass condition instead
+# of the process exit code, so an unrelated crash is not mistaken for the
+# guard firing.
+set(case_name "unsteady_variable_timestep_without_timestep")
+add_custom_target(
+    ${case_name}_case_file
+    COMMENT "Copying case file ${case_name}.case to the test directory"
+    SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/${case_name}.case
+    COMMAND
+        ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/${case_name}.case
+        ${CMAKE_CURRENT_BINARY_DIR}/${case_name}.case
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+add_dependencies(sensitivity_test_prepare ${case_name}_case_file)
+
+add_test(NAME ${case_name}_sensitivity
+    COMMAND $<TARGET_FILE:problem_tester_sensitivity_bin> ${case_name}.case
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(${case_name}_sensitivity
+    PROPERTIES
+        LABELS "sensitivity;unit"
+        ENVIRONMENT
+            "NEKO_LOG_FILE=${case_name}_neko.log;\
+NEKO_TOP_LOG_FILE=${case_name}_neko-top.log"
+        PASS_REGULAR_EXPRESSION
+            "case\\.time\\.variable_timestep needs case\\.time\\.timestep or case\\.time\\.max_timestep"
         TIMEOUT 300
 )
 
@@ -395,6 +394,22 @@ fd_message_test(fd_empty_support_rejected volume ""
 fd_message_test(fd_unknown_injection_rejected volume
     "NEKO_TOP_FD_INJECT=sideways"
     "NEKO_TOP_FD_INJECT = \"sideways\" is not a known injection")
+
+# ============================================================================ #
+# The reverse time transpose is exact at a fixed time step only; with a
+# variable time step its error in the gradient does not converge as the step
+# is refined. The variable timestep case with time_transpose set to "reverse"
+# must therefore stop while the simulation is set up, before the forward run.
+# The `.` stands for the message's semicolon, which CMake would read as a
+# list separator, splitting the expression into two that pass on their own.
+string(CONCAT reverse_rejected_regex
+    "case\\.adjoint_fluid\\.time_transpose \"reverse\" requires a fixed "
+    "time step \\(case\\.time\\.variable_timestep false\\). "
+    "use \"exact\" with a variable time step")
+fd_message_test(unsteady_variable_timestep_reverse_rejected
+    unsteady_variable_timestep "" "${reverse_rejected_regex}"
+    "\"adjoint_fluid\": {"
+    "\"adjoint_fluid\": {\n            \"time_transpose\": \"reverse\",")
 
 # ============================================================================ #
 # The strict_convergence key of the adjoint scalar. Each case caps the adjoint

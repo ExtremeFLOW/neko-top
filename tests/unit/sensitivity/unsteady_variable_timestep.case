@@ -6,32 +6,21 @@
         "output_at_end": false,
         "output_boundary": true,
         "time": {
-            "end_time": 0.1,
+            "end_time": 0.04,
             "variable_timestep": true,
+            "exact_output_time": true,
             "target_cfl": 0.5,
-            "timestep": 1.0e-3,
-            "max_timestep": 4.0e-3
+            "timestep": 1e-3,
+            "max_timestep": 4e-3
         },
         "numerics": {
             "time_order": 3,
             "polynomial_order": 3,
-            "dealias": false
-        },
-        "adjoint_fluid": {
-            "initial_condition": {
-                "type": "uniform",
-                "value": [ 0.0, 0.0, 0.0 ]
-            },
-            "boundary_conditions": [
-                {
-                    "type": "no_slip",
-                    "zone_indices": [ 1, 2 ]
-                }
-            ]
+            "dealias": true
         },
         "fluid": {
             "scheme": "pnpn",
-            "Re": 0.1,
+            "Re": 100.0,
             "strict_convergence": true,
             "initial_condition": {
                 "type": "uniform",
@@ -42,7 +31,7 @@
                 "preconditioner": {
                     "type": "jacobi"
                 },
-                "absolute_tolerance": 1e-9,
+                "absolute_tolerance": 1e-16,
                 "max_iterations": 800
             },
             "pressure_solver": {
@@ -50,17 +39,37 @@
                 "preconditioner": {
                     "type": "hsmg"
                 },
-                "absolute_tolerance": 1e-8,
+                "absolute_tolerance": 1e-12,
                 "max_iterations": 800
             },
             "boundary_conditions": [
                 {
                     "type": "velocity_value",
                     "value": [ 1.0, 0.0, 0.0 ],
-                    "zone_indices": [ 1, 2 ]
+                    "zone_indices": [ 1 ]
+                },
+                {
+                    "type": "outflow",
+                    "zone_indices": [ 2 ]
                 }
             ],
             "output_control": "never"
+        },
+        "adjoint_fluid": {
+            "initial_condition": {
+                "type": "uniform",
+                "value": [ 0.0, 0.0, 0.0 ]
+            },
+            "boundary_conditions": [
+                {
+                    "type": "no_slip",
+                    "zone_indices": [ 1 ]
+                },
+                {
+                    "type": "outflow",
+                    "zone_indices": [ 2 ]
+                }
+            ]
         },
         "point_zones": [
             {
@@ -83,14 +92,19 @@
     "state_recovery": {
         "type": "checkpoint",
         "enabled": true,
-        "format": "chkp",
-        "n_memory": 64
+        "n_memory": 4,
+        "path": "checkpoints_variable_timestep/"
     },
     "optimization": {
-        "fd_test_tolerance": 1.0e-2,
+        "fd_test_tolerance": 1.0e-4,
         "design": {
             "type": "brinkman",
             "mapping": [
+                {
+                    "type": "PDE_filter",
+                    "r": 0.05,
+                    "tol": 1.0e-25
+                },
                 {
                     "type": "RAMP",
                     "f_max": 100.0
@@ -109,8 +123,8 @@
         },
         "solver": {
             "type": "mma",
-            "max_iterations": 0,
-            "tolerance": 1.0e-3,
+            "max_iterations": 50,
+            "tolerance": 1.0e-12,
             "mma": {
                 "asyinit": 0.5,
                 "asyincr": 1.2,
@@ -121,7 +135,7 @@
         },
         "objectives": [
             {
-                "type": "viscous_dissipation",
+                "type": "brinkman_dissipation",
                 "weight": 1.0
             }
         ]

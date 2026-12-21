@@ -31,10 +31,93 @@ error:
   asks for from the POD modes. It needs ADIOS2 and a coupled Neko-TOP and Python
   launch. See [POD state recovery](@ref unsteady_pod).
 
-Unsteady problems need a fixed timestep. The adjoint restores the forward
-states one step at a time and assumes every step had the same `dt`, so a case
-that sets `case.time.variable_timestep` together with `"unsteady": true` stops
-with an error.
+## Variable time step
+
+An unsteady problem may vary its time step, `case.time.variable_timestep`.
+The state recovery records the time grid of the forward run, the time and the
+time step of every state and the coefficients of the time scheme of the step
+that produced it, and the adjoint replays it in reverse: it steps back over
+each forward step with that step's time step, and every sample of the
+sensitivity takes its time and its weight from the record. A state that is
+recomputed from a checkpoint on disc is stepped with the recorded time steps
+too.
+The adjoint forcing of an objective with a time window is switched on at the
+recorded time of every forward state it consumes, the same test the value
+used, and scaled by the length of the run over the length of the window, both
+summed from the recorded steps.
+
+With `"unsteady": true`, a variable time step needs
+
+- `case.time.exact_output_time` set to `true`, so that every run ends exactly
+  at the end time, and
+- `case.time.timestep` or `case.time.max_timestep`, which caps the first step
+  of every run.
+
+A case without them stops with an error. Krylov projection spaces,
+`projection_space_size`, are not supported with a variable time step in an
+unsteady problem, neither for the fluid and the scalars nor for their
+adjoints, which take the primal setting unless `case.adjoint_fluid` or the
+adjoint scalar sets its own: they are cleared when the time-step controller
+changes the step, which a replayed step, and every adjoint step, does not do.
+Nor is an MPMD run, in which the controller agrees every step with the
+coupled simulations.
+
+The adjoint is the exact discrete transpose of the time scheme of the forward
+run, at a fixed and at a variable time step alike, and for an objective with a
+time window too: it combines the coefficients the forward steps used, as the
+state recovery recorded them, and forces each adjoint level at the sample the
+objective took there; see [the adjoint under a variable time
+step](@ref adjoint-variable-time-step). The time transpose is selected in
+`case.adjoint_fluid`:
+
+| Parameter        | Type     | Default   | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------- | -------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `time_transpose` | `string` | `"exact"` | How the unsteady adjoint transposes the time scheme of the forward run. `"exact"` is its exact discrete transpose. `"reverse"` replays the forward steps in reverse with the coefficients of the adjoint's own history of steps, which is exact at a fixed time step. It is for a fixed time step only, and a case that sets it with `case.time.variable_timestep` stops with an error: under a variable time step its error in the gradient does not converge as the time step is refined. |
+
+The exact transpose needs a zero `case.adjoint_fluid.initial_condition` and an
+adjoint fluid that is not frozen, and stops with an error otherwise. It covers
+the adjoint scalar too, which needs a zero
+`case.adjoint_scalar.initial_condition` in the same way. At a fixed time
+step, `"reverse"` and `"exact"` are both the discrete adjoint of the
+forward run, for the fluid and the scalar alike, and their sensitivities
+differ only through the tolerances of the adjoint solves. The adjoint
+shares those with the forward run: the adjoint pressure solve stops at
+`case.fluid.pressure_solver.absolute_tolerance`. As the two modes carry the
+adjoint at different scales, an absolute tolerance truncates them
+differently: on an adjoint scalar case of 80 steps at time order 3 they
+differ by `3.5e-9` relative with a pressure tolerance of `1e-12`, and by
+`6.5e-12` with `1e-15`; for the fluid at time order 3 the difference
+measured was `6.6e-13`, with a pressure tolerance of `1e-12`. A case that
+compares the two, or whose gradient is small, may need a tighter pressure
+tolerance than its forward run alone would. With a variable time step only
+`"exact"` is allowed.
+
+The source terms of the adjoint fluid in the case file,
+`case.adjoint_fluid.source_term`, including those that call the user file, are
+always extrapolated in time. The exact transpose therefore treats them as
+explicit operators on the adjoint velocity, combined over the next levels with
+the EXT column like the Brinkman term. That is right for a term that acts
+linearly on the adjoint velocity through an operator that depends on neither
+the forward state nor the time, such as a Brinkman term. A term that uses the
+restored primal needs `"reverse"`, so with a variable time step, where
+`"reverse"` is rejected, no supported option remains for it. It is wrong
+for a forcing, a term that does
+not depend on the adjoint velocity, such as the derivative of an objective: the
+exact transpose adds the forcing of each sample at its own level, while an
+extrapolated forcing is combined from the next levels instead. Over the last
+levels of the run, where the column is truncated, that combination is not even
+consistent, and the last level gets no forcing at all.
+An objective whose adjoint forcing is such a source term needs `"reverse"`,
+and so has no supported option with a variable time step either.
+
+The sensitivity is the gradient on the time grid of the forward run: how the
+grid itself depends on the design is not part of it. With `exact_output_time`
+the time steps depend on the design only through the number of steps fitted
+to the time left, so wherever that number does not change, the gradient on the
+recorded grid is the gradient of the objective. A finite-difference check of
+the sensitivity therefore freezes the time grid of its baseline run with
+`freeze_time_grid` of the state recovery, and every perturbed run replays it.
+The sensitivity test drivers do so for every unsteady case.
 
 Unsteady problems cannot use the `steady` simulation component. It drives a
 steady problem to convergence and then freezes the fluid, which is the
@@ -75,15 +158,15 @@ with n scalars stores 2n extra fields per memory checkpoint.
 
 ### Parameters
 
-| Parameter          | Type           | Default        | Description                                                               |
-| ------------------ | -------------- | -------------- | ------------------------------------------------------------------------- |
-| `algorithm`        | `string`       | `"linear"`     | The checkpointing algorithm to use. Currently only "linear" is supported. |
-| `n_memory`         | `int`          | `10`           | The number of checkpoints to store in memory.                             |
-| `path`             | `string`       | `"checkpoints/"` | The directory of the checkpoint files, created if it does not exist.    |
-| `filename`         | `string`       | `"checkpoint"` | The base name for checkpoint files.                                       |
-| `format`           | `string`       | `"chkp"`       | The file format of the disk checkpoints, "chkp" or "hdf5".                |
-| `keep_checkpoints` | `bool`         | `false`        | Whether to keep checkpoint files after the simulation.                    |
-| `extra_fields`     | `string array` | `[]`           | A list of extra fields to include in the checkpoint.                      |
+| Parameter          | Type           | Default          | Description                                                               |
+| ------------------ | -------------- | ---------------- | ------------------------------------------------------------------------- |
+| `algorithm`        | `string`       | `"linear"`       | The checkpointing algorithm to use. Currently only "linear" is supported. |
+| `n_memory`         | `int`          | `10`             | The number of checkpoints to store in memory.                             |
+| `path`             | `string`       | `"checkpoints/"` | The directory of the checkpoint files, created if it does not exist.      |
+| `filename`         | `string`       | `"checkpoint"`   | The base name for checkpoint files.                                       |
+| `format`           | `string`       | `"chkp"`         | The file format of the disk checkpoints, "chkp" or "hdf5".                |
+| `keep_checkpoints` | `bool`         | `false`          | Whether to keep checkpoint files after the simulation.                    |
+| `extra_fields`     | `string array` | `[]`             | A list of extra fields to include in the checkpoint.                      |
 
 ### Linear algorithm
 
@@ -142,11 +225,9 @@ Neko-TOP adds the following restrictions of its own:
   time steps restored from a disk checkpoint, they hold what the restart
   leaves in them.
 
-The time-step controllers of the forward, the adjoint and the recomputed
-simulations of an unsteady problem are initialised from the root of the case
-file rather than from `case.time`, so they never vary the time step. This
-makes no difference as long as unsteady problems need a fixed time step, but
-has to change if a variable time step is to be supported.
+The recomputed simulation and the adjoint do not choose time steps of their
+own: they replay the time steps the forward run recorded, with the default
+time-step controller, which keeps the time step it is given.
 
 ## POD state recovery {#unsteady_pod}
 
@@ -266,17 +347,17 @@ fields. Two runs of the checkpoint recovery agree bitwise.
   errors of that size.
 - **Fewer modes**, `i_stream` 1:
 
-  | `n_modes` | 5 | 10 | 21 | 50 | 401 |
-  | --------- | - | -- | -- | -- | --- |
-  | error | 5.3e-3 | 3.1e-4 | 3.2e-7 | 6.0e-11 | 4.4e-14 |
+  | `n_modes` | 5      | 10     | 21     | 50      | 401     |
+  | --------- | ------ | ------ | ------ | ------- | ------- |
+  | error     | 5.3e-3 | 3.1e-4 | 3.2e-7 | 6.0e-11 | 4.4e-14 |
 
 - **Fewer snapshots**, with every snapshot kept as a mode, so that only the
   interpolation in time contributes:
 
-  | `i_stream` | snapshot spacing | `n_modes` | error |
-  | ---------- | ---------------- | --------- | ----- |
-  | 10 | 0.026 | 41 | 7.9e-4 |
-  | 20 | 0.052 | 21 | 1.8e-3 |
+  | `i_stream` | snapshot spacing | `n_modes` | error  |
+  | ---------- | ---------------- | --------- | ------ |
+  | 10         | 0.026            | 41        | 7.9e-4 |
+  | 20         | 0.052            | 21        | 1.8e-3 |
 
   Doubling the spacing multiplied the error by about 2.6. The interpolation in
   time dominated the truncation here: 21 modes at `i_stream` 1 gave 3e-7, while
@@ -311,11 +392,11 @@ a larger one (at most the number of snapshots).
 In the measured case the error of the sensitivity was of the order of
 `sqrt(E)`:
 
-| `n_modes` | E | sqrt(E) | error of the sensitivity |
-| --------- | - | ------- | ------------------------ |
-| 5 | 2.1e-5 | 4.6e-3 | 5.3e-3 |
-| 10 | 2.6e-7 | 5.1e-4 | 3.1e-4 |
-| 21 | 1.1e-12 | 1.0e-6 | 3.2e-7 |
+| `n_modes` | E       | sqrt(E) | error of the sensitivity |
+| --------- | ------- | ------- | ------------------------ |
+| 5         | 2.1e-5  | 4.6e-3  | 5.3e-3                   |
+| 10        | 2.6e-7  | 5.1e-4  | 3.1e-4                   |
+| 21        | 1.1e-12 | 1.0e-6  | 3.2e-7                   |
 
 This is an observation on one case and not a bound. Nothing in a run reports
 the error of the interpolation in time. The way to measure it is a checkpoint
@@ -346,22 +427,22 @@ the POD streams, only for unsteady problems. The values of `dtype`,
 `output_precision` and `output_format` are compared in lower case; `type` must
 be written exactly `"pod"`.
 
-| Parameter | Type | Required / default | Read by | Description |
-| --------- | ---- | ------------------ | ------- | ----------- |
-| `type` | string | `"checkpoint"` | Neko-TOP, Python | `"pod"` selects POD recovery. The driver refuses a case whose type is not `"pod"`. |
-| `n_modes` | integer | required, at least 1 | both | Number of POD modes kept and sent back to Neko-TOP. |
-| `i_stream` | integer | required, at least 1 | both | A snapshot is streamed every `i_stream` time steps. |
-| `batch_size` | integer | required, at least 1 | both; Neko-TOP only checks it | Snapshots collected before the Python side updates the POD. |
-| `dtype` | string | `"double"` | both | Must be `"double"`, and Neko-TOP must be a double-precision build. `"single"` is rejected on both sides: the driver always streams the modes back in double precision. |
-| `write_modes` | boolean | `false` | Python; Neko-TOP stops on a value of the wrong type | Write the modes to disk after every forward run, and keep older `pod_time_coeffs.csv` files (see [Files](@ref pod_files)). |
-| `output_precision` | string | `"sp"` | both | Precision of the mode files (Python), and the default precision of the reconstruction output (Neko-TOP). `"sp"`, `"dp"`, `"single"` or `"double"`. Checked even when `write_modes` is off. |
-| `output_format` | string | `"fld"` | both | Format of the mode files (Python): `"fld"`, `"nek5000"` or `"vtkhdf"`; checked only when `write_modes` is on. Also the default format of the reconstruction output (Neko-TOP). |
-| `output_file_name` | string | `"POD_modes"` | Python; Neko-TOP stops on a value of the wrong type | Base name of the mode files. |
-| `output_reconstruction` | boolean | `false` | Neko-TOP | Write the rebuilt state during the adjoint run, at the times given by the fluid output control (below). |
-| `reconstruction_output_precision` | string | see text | Neko-TOP | Precision of the reconstruction output. If absent, `output_precision` when it is given, else `case.output_precision`, else single. |
-| `reconstruction_output_format` | string | `output_format` | Neko-TOP | Format of the reconstruction output. |
-| `reconstruction_output_file_name` | string | `"pod_reconstruction"` | Neko-TOP | Base name of the reconstruction output. |
-| `debug` | boolean | `false` | both | Print debug lines: Neko-TOP its control messages (`[neko_ctrl ...]`), the driver its steps, with the rank. |
+| Parameter                         | Type    | Required / default     | Read by                                             | Description                                                                                                                                                                                |
+| --------------------------------- | ------- | ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `type`                            | string  | `"checkpoint"`         | Neko-TOP, Python                                    | `"pod"` selects POD recovery. The driver refuses a case whose type is not `"pod"`.                                                                                                         |
+| `n_modes`                         | integer | required, at least 1   | both                                                | Number of POD modes kept and sent back to Neko-TOP.                                                                                                                                        |
+| `i_stream`                        | integer | required, at least 1   | both                                                | A snapshot is streamed every `i_stream` time steps.                                                                                                                                        |
+| `batch_size`                      | integer | required, at least 1   | both; Neko-TOP only checks it                       | Snapshots collected before the Python side updates the POD.                                                                                                                                |
+| `dtype`                           | string  | `"double"`             | both                                                | Must be `"double"`, and Neko-TOP must be a double-precision build. `"single"` is rejected on both sides: the driver always streams the modes back in double precision.                     |
+| `write_modes`                     | boolean | `false`                | Python; Neko-TOP stops on a value of the wrong type | Write the modes to disk after every forward run, and keep older `pod_time_coeffs.csv` files (see [Files](@ref pod_files)).                                                                 |
+| `output_precision`                | string  | `"sp"`                 | both                                                | Precision of the mode files (Python), and the default precision of the reconstruction output (Neko-TOP). `"sp"`, `"dp"`, `"single"` or `"double"`. Checked even when `write_modes` is off. |
+| `output_format`                   | string  | `"fld"`                | both                                                | Format of the mode files (Python): `"fld"`, `"nek5000"` or `"vtkhdf"`; checked only when `write_modes` is on. Also the default format of the reconstruction output (Neko-TOP).             |
+| `output_file_name`                | string  | `"POD_modes"`          | Python; Neko-TOP stops on a value of the wrong type | Base name of the mode files.                                                                                                                                                               |
+| `output_reconstruction`           | boolean | `false`                | Neko-TOP                                            | Write the rebuilt state during the adjoint run, at the times given by the fluid output control (below).                                                                                    |
+| `reconstruction_output_precision` | string  | see text               | Neko-TOP                                            | Precision of the reconstruction output. If absent, `output_precision` when it is given, else `case.output_precision`, else single.                                                         |
+| `reconstruction_output_format`    | string  | `output_format`        | Neko-TOP                                            | Format of the reconstruction output.                                                                                                                                                       |
+| `reconstruction_output_file_name` | string  | `"pod_reconstruction"` | Neko-TOP                                            | Base name of the reconstruction output.                                                                                                                                                    |
+| `debug`                           | boolean | `false`                | both                                                | Print debug lines: Neko-TOP its control messages (`[neko_ctrl ...]`), the driver its steps, with the rank.                                                                                 |
 
 The three reconstruction keys are read only when `output_reconstruction` is
 true. Its output cadence is taken from `case.fluid.output_control` and
@@ -443,12 +524,12 @@ linear algebra are assumed. Measured on the 12 x 4 x 4, order 5 case of
 the sum of the resident memory of the Python ranks sampled every 5 s), the peaks
 were:
 
-| Modes | Estimate | Measured |
-| ----- | -------- | -------- |
-| 5 | 0.20 GB | 0.33 GB |
-| 21 | 0.28 GB | 0.61 GB |
-| 50 | 0.44 GB | 0.76 GB |
-| 401 | 2.3 GB | 2.7 to 3.1 GB |
+| Modes | Estimate | Measured      |
+| ----- | -------- | ------------- |
+| 5     | 0.20 GB  | 0.33 GB       |
+| 21    | 0.28 GB  | 0.61 GB       |
+| 50    | 0.44 GB  | 0.76 GB       |
+| 401   | 2.3 GB   | 2.7 to 3.1 GB |
 
 The estimate was below the measurement every time, by 0.1 to 0.8 GB: the
 interpreter and the libraries of each Python rank come on top, so add a margin.
@@ -459,11 +540,11 @@ hold on the same nodes.
 
 Worked numbers, all with `F = 4` (a scalar) and `b = 10`:
 
-| Mesh | Points per field | One snapshot | Modes | Estimated peak |
-| ---- | ---------------- | ------------ | ----- | -------------- |
-| 12 288 elements, order 5 (`low_Re`) | 2.65e6 | 0.085 GB | 21 | about 12 GB |
-| 24 000 elements, order 5 (`low_Re_2nodes`) | 5.18e6 | 0.17 GB | 21 | about 23 GB |
-| 256 x 64 x 64 elements, order 3 | 6.7e7 | 2.1 GB | 32 | about 390 GB |
+| Mesh                                       | Points per field | One snapshot | Modes | Estimated peak |
+| ------------------------------------------ | ---------------- | ------------ | ----- | -------------- |
+| 12 288 elements, order 5 (`low_Re`)        | 2.65e6           | 0.085 GB     | 21    | about 12 GB    |
+| 24 000 elements, order 5 (`low_Re_2nodes`) | 5.18e6           | 0.17 GB      | 21    | about 23 GB    |
+| 256 x 64 x 64 elements, order 3            | 6.7e7            | 2.1 GB       | 32    | about 390 GB   |
 
 The shipped `low_Re` mesh has not been run to completion. In a container
 limited to 8 GiB and shared with other jobs the run was killed during the
@@ -488,12 +569,12 @@ off `MPI_COMM_WORLD` at start-up; the driver splits its ranks off with the
 colour in `NEKO_COMM_ID`. The two programs talk over three channels and a
 file:
 
-| Channel | Carrier | Direction | Content |
-| ------- | ------- | --------- | ------- |
-| control | `MPI_Send` and `MPI_Recv` on `MPI_COMM_WORLD`, between rank 0 of Neko-TOP and rank 0 of the driver | both | the stage of the run, the time step and the time |
-| snapshots | ADIOS2 SST stream `globalArray_f2py` | Neko-TOP to driver | the mesh coordinates, the initial state, then a state every `i_stream` steps |
-| modes | ADIOS2 SST stream `globalArray_py2f` | driver to Neko-TOP | `n_modes` times u, v, w (and the scalar), always in double precision |
-| file | `pod_time_coeffs.csv` in the working directory | driver to Neko-TOP | one row per snapshot |
+| Channel   | Carrier                                                                                            | Direction          | Content                                                                      |
+| --------- | -------------------------------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------- |
+| control   | `MPI_Send` and `MPI_Recv` on `MPI_COMM_WORLD`, between rank 0 of Neko-TOP and rank 0 of the driver | both               | the stage of the run, the time step and the time                             |
+| snapshots | ADIOS2 SST stream `globalArray_f2py`                                                               | Neko-TOP to driver | the mesh coordinates, the initial state, then a state every `i_stream` steps |
+| modes     | ADIOS2 SST stream `globalArray_py2f`                                                               | driver to Neko-TOP | `n_modes` times u, v, w (and the scalar), always in double precision         |
+| file      | `pod_time_coeffs.csv` in the working directory                                                     | driver to Neko-TOP | one row per snapshot                                                         |
 
 The streams are Neko's own data streamer. Both programs must run in the same
 working directory, and the driver needs write access to it.
@@ -536,17 +617,17 @@ more nodes needs to keep its file below that size.
 
 #### Files in the run directory {#pod_files}
 
-| File | Written by | Content |
-| ---- | ---------- | ------- |
-| `neko.log` | Neko's logger, rank 0, when `NEKO_LOG_FILE` is set | Neko's log, which holds the lines of the simulation and of POD state recovery, such as `POD: streaming snapshot at step <n>`. The top-level `run.sh` and the LUMI-G job scripts set `NEKO_LOG_FILE` through `scripts/functions.sh`, to `neko.log` unless it is already set; Neko's logger then writes rank 0's log there and not to standard output. |
-| `neko-top.log` | Neko-TOP's logger, rank 0, when `NEKO_TOP_LOG_FILE` is set | Neko-TOP's own log, separate from Neko's: its banner and build information, and what the other Neko-TOP components write (optimiser, problem, design, mappings, MMA, objectives and constraints, checkpointing; the full list is in [Logs](@ref examples-logs)). `scripts/functions.sh` sets `NEKO_TOP_LOG_FILE` to `neko-top.log` unless it is already set. See [Logs](@ref examples-logs). |
-| `mpmd.log`, or `mpmd_<case>.log` for the rugby ball | the launch script | the standard output and standard error of the launch; `LOG_FILE` renames it. It holds the output of the Python driver and the standard error of both programs, and, for each of `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE` that is not set, the log of Neko or of Neko-TOP rank 0. |
-| `output.log`, `error.log` | `run.sh`, the job | `output.log` is what the example's run script prints (the Python, launcher and search paths in use, the launch line); `error.log` is its standard error, which includes the error lines of Neko-TOP and a failed launch. |
-| `pod_time_coeffs.csv` | driver, every forward run | header `t,a1,...,a<n_modes>`; one row per snapshot, the first at `t = 0` (the initial condition), then the time of each streamed state, measured as time steps times `dt` from the start of the forward run. With `write_modes`, the previous file is kept as `pod_time_coeffs_001.csv`, `_002`, and so on; otherwise it is overwritten. |
-| `pod_singular_values.csv` | driver, every forward run | header `iteration,total_energy,sigma1,...`; one row per forward run, `total_energy` being the sum of the squares of the kept singular values. The first forward run of a process keeps an existing file under a numbered name; later runs append. |
-| mode files | driver, if `write_modes` | `fld` and `nek5000`: `<name>0.f00000`, `<name>0.f00001`, ... one per forward run, and the index `<name>0.nek5000`; `vtkhdf`: `<name>_00000.vtkhdf`, ... . The modes are stored in stream order, mode 1 (u, v, w, scalar), mode 2, ..., and in an fld file under the standard field names (`p`, `u`, ...), whatever they hold. The numbering starts at 0 in every job, so a second job overwrites the files of the first. |
-| reconstruction files | Neko-TOP, if `output_reconstruction` | named by `reconstruction_output_file_name`, in the case's output directory. |
-| `globalArray_f2py.sst`, `globalArray_py2f.sst` | the SST streams | contact files that exist while the streams are open; an abnormal end can leave them behind. The launch scripts remove stale ones before they start. |
+| File                                                | Written by                                                 | Content                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `neko.log`                                          | Neko's logger, rank 0, when `NEKO_LOG_FILE` is set         | Neko's log, which holds the lines of the simulation and of POD state recovery, such as `POD: streaming snapshot at step <n>`. The top-level `run.sh` and the LUMI-G job scripts set `NEKO_LOG_FILE` through `scripts/functions.sh`, to `neko.log` unless it is already set; Neko's logger then writes rank 0's log there and not to standard output.                                                                     |
+| `neko-top.log`                                      | Neko-TOP's logger, rank 0, when `NEKO_TOP_LOG_FILE` is set | Neko-TOP's own log, separate from Neko's: its banner and build information, and what the other Neko-TOP components write (optimiser, problem, design, mappings, MMA, objectives and constraints, checkpointing; the full list is in [Logs](@ref examples-logs)). `scripts/functions.sh` sets `NEKO_TOP_LOG_FILE` to `neko-top.log` unless it is already set. See [Logs](@ref examples-logs).                             |
+| `mpmd.log`, or `mpmd_<case>.log` for the rugby ball | the launch script                                          | the standard output and standard error of the launch; `LOG_FILE` renames it. It holds the output of the Python driver and the standard error of both programs, and, for each of `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE` that is not set, the log of Neko or of Neko-TOP rank 0.                                                                                                                                          |
+| `output.log`, `error.log`                           | `run.sh`, the job                                          | `output.log` is what the example's run script prints (the Python, launcher and search paths in use, the launch line); `error.log` is its standard error, which includes the error lines of Neko-TOP and a failed launch.                                                                                                                                                                                                 |
+| `pod_time_coeffs.csv`                               | driver, every forward run                                  | header `t,a1,...,a<n_modes>`; one row per snapshot, the first at `t = 0` (the initial condition), then the time of each streamed state, measured as time steps times `dt` from the start of the forward run. With `write_modes`, the previous file is kept as `pod_time_coeffs_001.csv`, `_002`, and so on; otherwise it is overwritten.                                                                                 |
+| `pod_singular_values.csv`                           | driver, every forward run                                  | header `iteration,total_energy,sigma1,...`; one row per forward run, `total_energy` being the sum of the squares of the kept singular values. The first forward run of a process keeps an existing file under a numbered name; later runs append.                                                                                                                                                                        |
+| mode files                                          | driver, if `write_modes`                                   | `fld` and `nek5000`: `<name>0.f00000`, `<name>0.f00001`, ... one per forward run, and the index `<name>0.nek5000`; `vtkhdf`: `<name>_00000.vtkhdf`, ... . The modes are stored in stream order, mode 1 (u, v, w, scalar), mode 2, ..., and in an fld file under the standard field names (`p`, `u`, ...), whatever they hold. The numbering starts at 0 in every job, so a second job overwrites the files of the first. |
+| reconstruction files                                | Neko-TOP, if `output_reconstruction`                       | named by `reconstruction_output_file_name`, in the case's output directory.                                                                                                                                                                                                                                                                                                                                              |
+| `globalArray_f2py.sst`, `globalArray_py2f.sst`      | the SST streams                                            | contact files that exist while the streams are open; an abnormal end can leave them behind. The launch scripts remove stale ones before they start.                                                                                                                                                                                                                                                                      |
 
 #### Which log to read {#pod_logs}
 
@@ -719,34 +800,34 @@ All variables are optional unless stated. The first group is read by the launch
 script `scripts/mpmd_run_helpers.sh`, which the rugby example, the test and the
 `mpirun` path of the low-Re examples use.
 
-| Variable | Default | Meaning |
-| -------- | ------- | ------- |
-| `NEKO_LAUNCHER` | `auto` | `mpirun`, `srun` or `auto`. `auto` takes `srun` inside a Slurm job, else `mpirun`, else `srun`. |
-| `NEKO_LAUNCHER_FLAGS` | empty | Extra flags placed directly after `mpirun` or `srun`, for example `--oversubscribe` for Open MPI on a workstation with fewer cores than ranks, or `--kill-on-bad-exit=1` for `srun`. |
-| `NEKO_STARTUP_DELAY` | 0 in the helper, 20 in the low-Re scripts | Seconds the Neko ranks wait before they start. |
-| `NEKO_POD_OPEN_TIMEOUT` | unset | Seconds the Python driver waits for Neko-TOP when it opens the snapshot stream: a positive integer. Unset means the default of pySEMTools, 300 s for the pinned version. Passed explicitly to the Python ranks in every launch path. Setting it needs a pySEMTools that supports it (the pinned one does; 1.3.0 does not, and the driver then refuses to start). |
-| `PY_THREADS` | 1 | `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS` of every Python rank. |
-| `PYTHON_BIN` | `python3`, else `python` | The interpreter that runs the driver; also the one the ADIOS2 build uses. |
-| `ADIOS2_DIR` | `external/adios2` of the repository, if it exists | ADIOS2 prefix. Its `bin`, `lib`, `lib64`, `pkgconfig` and the Python bindings under `lib/python<X.Y>/site-packages` are put on the paths of the run. |
-| `NEKO_DIR` | `external/neko` of the repository, if it exists | Neko prefix; the helper checks that its `libneko.a` was built with ADIOS2. |
+| Variable                | Default                                           | Meaning                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEKO_LAUNCHER`         | `auto`                                            | `mpirun`, `srun` or `auto`. `auto` takes `srun` inside a Slurm job, else `mpirun`, else `srun`.                                                                                                                                                                                                                                                                  |
+| `NEKO_LAUNCHER_FLAGS`   | empty                                             | Extra flags placed directly after `mpirun` or `srun`, for example `--oversubscribe` for Open MPI on a workstation with fewer cores than ranks, or `--kill-on-bad-exit=1` for `srun`.                                                                                                                                                                             |
+| `NEKO_STARTUP_DELAY`    | 0 in the helper, 20 in the low-Re scripts         | Seconds the Neko ranks wait before they start.                                                                                                                                                                                                                                                                                                                   |
+| `NEKO_POD_OPEN_TIMEOUT` | unset                                             | Seconds the Python driver waits for Neko-TOP when it opens the snapshot stream: a positive integer. Unset means the default of pySEMTools, 300 s for the pinned version. Passed explicitly to the Python ranks in every launch path. Setting it needs a pySEMTools that supports it (the pinned one does; 1.3.0 does not, and the driver then refuses to start). |
+| `PY_THREADS`            | 1                                                 | `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS` of every Python rank.                                                                                                                                                                                                                                                                                               |
+| `PYTHON_BIN`            | `python3`, else `python`                          | The interpreter that runs the driver; also the one the ADIOS2 build uses.                                                                                                                                                                                                                                                                                        |
+| `ADIOS2_DIR`            | `external/adios2` of the repository, if it exists | ADIOS2 prefix. Its `bin`, `lib`, `lib64`, `pkgconfig` and the Python bindings under `lib/python<X.Y>/site-packages` are put on the paths of the run.                                                                                                                                                                                                             |
+| `NEKO_DIR`              | `external/neko` of the repository, if it exists   | Neko prefix; the helper checks that its `libneko.a` was built with ADIOS2.                                                                                                                                                                                                                                                                                       |
 
 The example run scripts read, in addition:
 
-| Variable | Default | Meaning |
-| -------- | ------- | ------- |
-| `NEKO_RANKS`, `PY_RANKS` | rugby ball 6 and 6; `low_Re` 8 and 48 | Ranks of Neko-TOP and of the driver. |
-| `RUN_NODES`, `NEKO_RANKS_PER_NODE`, `PY_RANKS_PER_NODE` | `SLURM_NNODES` (else 2), 8, 48 | Layout of `low_Re_2nodes`; with `srun` the two per-node counts must add to 56. |
-| `NEKO_BIN` | `./neko`, else `../neko` (rugby ball) | The Neko-TOP executable. |
-| `LOG_FILE` | `mpmd.log` or `mpmd_<case>.log` | The log of the launch: output of the Python driver and standard error of both programs, and the logs of Neko and of Neko-TOP too if `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE` are not set (see [Which log to read](@ref pod_logs)). |
-| `CASE_FILE`, `PYTHON_SCRIPT` | the example case, `scripts/python/pod_state_recover.py` | `low_Re*` only. |
-| `NEKO_GS_COMM` | `MPI` | `low_Re*` under `srun` only: Neko's gather-scatter communication, which the script sets for the Neko ranks. |
+| Variable                                                | Default                                                 | Meaning                                                                                                                                                                                                                           |
+| ------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEKO_RANKS`, `PY_RANKS`                                | rugby ball 6 and 6; `low_Re` 8 and 48                   | Ranks of Neko-TOP and of the driver.                                                                                                                                                                                              |
+| `RUN_NODES`, `NEKO_RANKS_PER_NODE`, `PY_RANKS_PER_NODE` | `SLURM_NNODES` (else 2), 8, 48                          | Layout of `low_Re_2nodes`; with `srun` the two per-node counts must add to 56.                                                                                                                                                    |
+| `NEKO_BIN`                                              | `./neko`, else `../neko` (rugby ball)                   | The Neko-TOP executable.                                                                                                                                                                                                          |
+| `LOG_FILE`                                              | `mpmd.log` or `mpmd_<case>.log`                         | The log of the launch: output of the Python driver and standard error of both programs, and the logs of Neko and of Neko-TOP too if `NEKO_LOG_FILE` and `NEKO_TOP_LOG_FILE` are not set (see [Which log to read](@ref pod_logs)). |
+| `CASE_FILE`, `PYTHON_SCRIPT`                            | the example case, `scripts/python/pod_state_recover.py` | `low_Re*` only.                                                                                                                                                                                                                   |
+| `NEKO_GS_COMM`                                          | `MPI`                                                   | `low_Re*` under `srun` only: Neko's gather-scatter communication, which the script sets for the Neko ranks.                                                                                                                       |
 
 The two programs read, set for them by the launch scripts:
 
-| Variable | Set to | Meaning |
-| -------- | ------ | ------- |
-| `NEKO_COMM_ID` | 0 for Neko-TOP, 1 for the driver | The driver splits its ranks off with this colour; it must be a positive integer, and the driver stops if it is unset or not positive. |
-| `NEKO_CTRL_PEER_ROOT` | the world rank of the other program's rank 0 | Where the control messages go. Both programs stop if it is unset or invalid. |
+| Variable              | Set to                                       | Meaning                                                                                                                               |
+| --------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEKO_COMM_ID`        | 0 for Neko-TOP, 1 for the driver             | The driver splits its ranks off with this colour; it must be a positive integer, and the driver stops if it is unset or not positive. |
+| `NEKO_CTRL_PEER_ROOT` | the world rank of the other program's rank 0 | Where the control messages go. Both programs stop if it is unset or invalid.                                                          |
 
 If you start the two programs yourself, for instance with your own
 `mpirun ... : ...` line, you have to set these two. The driver also honours

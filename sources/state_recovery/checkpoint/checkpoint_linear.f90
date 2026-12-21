@@ -54,10 +54,12 @@ contains
   !> Save the current state of the simulation in a linear fashion.
   !! We save every `n_saves_memory` time steps to disk and we always save
   !! any timestep leading up to the `first_valid_timestep` time steps to disk.
+  !! The states of the block the run is expected to end in are kept in RAM
+  !! as well, so that the adjoint finds the first states it restores there.
   module subroutine checkpoint_save_linear(this)
     class(state_recover_checkpoint_t), intent(inout) :: this
-    integer :: index, tstep, counter, n_total
-    real(kind=dp) :: time, end_time, dt
+    integer :: index, tstep, counter, n_estimate
+    real(kind=dp) :: time, end_time, dt, remaining
 
     time = this%neko_case%time%t
     dt = this%neko_case%time%dt
@@ -67,8 +69,6 @@ contains
     ! We save to disk only every n_saves_memory time steps
     index = modulo(tstep, this%n_saves_memory)
     if (index .eq. 0 .or. tstep .le. this%first_valid_timestep) then
-       this%loaded_checkpoint = tstep
-
        counter = determine_counter(tstep, this%n_saves_memory, &
             this%first_valid_timestep)
 
@@ -80,14 +80,17 @@ contains
     end if
 
     ! Only save to RAM from the last disk checkpoint to the end of the forward
-    ! simulation. With fixed timesteps, the total count and the last disc-save
-    ! timestep are known from the time object: the count is the timesteps
-    ! taken so far plus those left to the end time.
-    ! Note: floor rounds down to the nearest integer, as the division can be
-    ! slightly off the actual number of steps due to floating point errors.
-    n_total = tstep + floor((end_time - time) / dt)
-    if (tstep .ge. n_total - modulo(n_total, this%n_saves_memory)) then
-       call this%save_data(index + 1)
+    ! simulation. The last step is estimated from the time left at the
+    ! current time step, which is exact for a fixed time step. The slots are
+    ! tagged with their time step, so a wrong estimate under a variable time
+    ! step only costs a recompute when the state is restored.
+    remaining = (end_time - time) / dt
+    if (remaining .lt. real(this%n_saves_memory, dp)) then
+       n_estimate = tstep + max(0, nint(remaining))
+       if (n_estimate / this%n_saves_memory .eq. &
+            tstep / this%n_saves_memory) then
+          call this%save_data(index + 1, tstep)
+       end if
     end if
 
   end subroutine checkpoint_save_linear
@@ -96,6 +99,10 @@ contains
   !! If the requested time step is not in memory, we load the nearest
   !! checkpoint from disk and then we step forward in time to fill our cache.
   !! Finally, we copy the requested time step from our cache.
+  !! @details The steps forward replay the recorded time steps with the
+  !! default time-step controller, which keeps the time step it is given.
+  !! The checkpoint file restores the time and its history but not the time
+  !! step, which is set from the record as well.
   !! @param this The checkpoint object.
   !! @param tstep The time step to restore.
   module subroutine checkpoint_restore_linear(this, tstep)
@@ -117,8 +124,9 @@ contains
        previous_save = this%first_valid_timestep
     end if
 
-    ! Load a new batch of checkpoints if needed
-    if (this%loaded_checkpoint .ne. previous_save) then
+    ! Load a new batch of checkpoints unless the slot holds the state
+    local_idx = modulo(tstep, this%n_saves_memory) + 1
+    if (this%slot_tstep(local_idx) .ne. tstep) then
 
        ! Restart the simulation from the checkpoint file
        counter = determine_counter(previous_save, this%n_saves_memory, &
@@ -133,9 +141,9 @@ contains
        this%neko_case%time%tstep = previous_save
        call simulation_restart(this%neko_case, this%neko_case%chkp)
 
-       ! Initialize the time step controller
-       call dt_controller%init(this%neko_case%params)
-       this%loaded_checkpoint = this%neko_case%time%tstep
+       ! Continue from the recorded time step of the checkpoint
+       this%neko_case%time%dt = this%get_dt(previous_save)
+       call check_restart_time(this, previous_save)
 
        call profiler_start_region("Checkpoint recompute")
        ! Step through the simulation and store field states in memory
@@ -143,21 +151,48 @@ contains
 
           ! Do not run simulation step on the first iteration
           if (k .ne. previous_save) then
-             if (this%neko_case%time%is_done()) exit
+             this%neko_case%time%dt = this%get_dt(k)
              call simulation_step(this%neko_case, dt_controller)
           end if
 
           ! Save the restored state in memory
-          local_idx = modulo(k, this%n_saves_memory) + 1
-          call this%save_data(local_idx)
+          call this%save_data(modulo(k, this%n_saves_memory) + 1, k)
        end do
        call profiler_end_region("Checkpoint recompute")
+
+       if (this%slot_tstep(local_idx) .ne. tstep) then
+          call neko_error("Checkpoint recompute did not reach the " // &
+               "requested time step")
+       end if
     end if
 
     ! Restore the required time step from memory
-    local_idx = modulo(tstep, this%n_saves_memory) + 1
     call this%load_data(local_idx)
   end subroutine checkpoint_restore_linear
+
+  !> Stop with an error if the time state restored from the checkpoint file
+  !! of state `k` is not the recorded one, for instance a file left behind by
+  !! another run in the same directory.
+  !! @param this The checkpoint object, whose case holds the restored time.
+  !! @param k Index of the restored state.
+  subroutine check_restart_time(this, k)
+    class(state_recover_checkpoint_t), intent(in) :: this
+    integer, intent(in) :: k
+    real(kind=dp) :: tol
+    character(len=256) :: msg
+
+    tol = this%neko_case%time%tolerance()
+    if (abs(this%neko_case%time%t - this%get_summed_time(k)) .gt. tol .or. &
+         abs(this%neko_case%time%dtlag(1) - this%get_dt(k)) .gt. tol) then
+       write(msg, '(A,I0,A,3(ES24.16,A),ES24.16)') &
+            "Checkpoint file of step ", k, " has t = ", &
+            this%neko_case%time%t, ", recorded ", &
+            this%get_summed_time(k), &
+            ", and dt = ", this%neko_case%time%dtlag(1), ", recorded ", &
+            this%get_dt(k)
+       call neko_error(trim(msg))
+    end if
+  end subroutine check_restart_time
 
   pure function determine_counter(tstep, n_memory, first) result(counter)
     integer, intent(in) :: tstep, n_memory, first

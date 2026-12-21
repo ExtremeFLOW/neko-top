@@ -39,7 +39,6 @@ submodule (state_recover) state_recover_fctry
 #if HAVE_ADIOS2
   use simulation_POD_state_recover, only: POD_state_recover_t
 #endif
-  use utils, only: neko_error
   implicit none
 
 contains

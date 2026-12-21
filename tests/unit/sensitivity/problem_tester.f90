@@ -21,7 +21,7 @@ program problem_tester
   use matrix, only: matrix_t
   use math, only: abscmp
   use sensitivity, only: compute_sensitivity, fd_read_targets, &
-       fd_target_t, fd_settings_t
+       fd_target_t, fd_settings_t, freeze_time_grid, unfreeze_time_grid
   use logger, only: neko_log, LOG_SIZE
   use continuation_scheduler, only: nekotop_continuation
   implicit none
@@ -115,6 +115,8 @@ program problem_tester
   ! Compute the sensitivity with our method
 
   call prob%compute(des, sim)
+  ! Every perturbed run replays the time grid of this one
+  call freeze_time_grid(sim)
 
   ! Diagnostic only: print each individual objective's own value (the
   ! weighted-sum total the FD check gates on hides this). Cheap and
@@ -197,6 +199,8 @@ program problem_tester
           sim%fluid%gs_Xh, targets(it)%constraint_index, &
           trim(targets(it)%suffix))
   end do
+
+  call unfreeze_time_grid(sim)
 
   ! -------------------------------------------------------------------------- !
   ! Clean up the components

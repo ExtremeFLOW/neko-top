@@ -308,29 +308,39 @@ contains
   !> Accumulate the sensitivity of the function
   !!
   !! Normalised exactly as `accumulate_value`, so that the sensitivity stays
-  !! consistent with the value it differentiates.
+  !! consistent with the value it differentiates: the running mean is taken
+  !! over the time the value sampled, the step of each sample in the window.
+  !! A term of the sensitivity can enter the time integral with a weight of
+  !! its own, and a sample the value does not have adds no time.
   !! @param this The functional.
   !! @param design The design.
-  !! @param time The current time state.
-  !! @param count_time Whether the sample adds its time step to the time
-  !! sampled. Defaults to true. A sample that does not is added with the
-  !! weight of its time step in the time already sampled, which another
-  !! sample has already counted for it.
-  subroutine functional_accumulate_sensitivity(this, design, time, count_time)
+  !! @param time The time state of the sample, as the forward run had it.
+  !! Its time is tested against the window and its step is the time the
+  !! sample spans.
+  !! @param weight The weight of the sample in the time integral, `time%dt`
+  !! if absent.
+  !! @param span The time the sample adds to the normalisation, `time%dt` if
+  !! absent. A span of 0 is normalised by the time of the samples already
+  !! accumulated in the window. Without any, the value it differentiates was
+  !! never sampled and its gradient is 0, so the sample is skipped.
+  subroutine functional_accumulate_sensitivity(this, design, time, weight, &
+       span)
     class(base_functional_t), intent(inout) :: this
     class(design_t), intent(in) :: design
     type(time_state_t), intent(in) :: time
-    logical, intent(in), optional :: count_time
-    real(kind=xp) :: weight_new, weight_old, dt
+    real(kind=dp), intent(in), optional :: weight
+    real(kind=dp), intent(in), optional :: span
+    real(kind=xp) :: weight_new, weight_old, dt, sampled
     type(vector_t), pointer :: sensitivity_new, sensitivity_old
     integer :: n, idx(2)
-    logical :: count_dt
 
     if (.not. this%in_window(time)) return
 
-    count_dt = .true.
-    if (present(count_time)) count_dt = count_time
-    if (.not. count_dt .and. this%sensitivity_weight .le. 0.0_xp) return
+    ! A sample that adds no time cannot start the running mean; with no
+    ! time in the window the value is 0 and so is its gradient.
+    if (present(span)) then
+       if (this%sensitivity_weight + real(span, kind=xp) .le. 0.0_xp) return
+    end if
 
     n = this%sensitivity%size()
     call neko_scratch_registry%request(sensitivity_new, idx(1), n, .false.)
@@ -343,20 +353,18 @@ contains
 
     ! Compute the weights for the old and new sensitivities.
     dt = real(time%dt, kind=xp)
-    if (count_dt) then
-       weight_new = dt / (this%sensitivity_weight + dt)
-       weight_old = this%sensitivity_weight / (this%sensitivity_weight + dt)
-    else
-       weight_new = dt / this%sensitivity_weight
-       weight_old = 1.0_xp
-    end if
+    if (present(weight)) dt = real(weight, kind=xp)
+    sampled = real(time%dt, kind=xp)
+    if (present(span)) sampled = real(span, kind=xp)
+    weight_new = dt / (this%sensitivity_weight + sampled)
+    weight_old = this%sensitivity_weight / (this%sensitivity_weight + sampled)
 
     ! Rectangle rule; could potentially use higher order trapezoidal/Simpson
     ! etc, but this should suffice.
     call vector_add3s2(this%sensitivity, &
          sensitivity_new, sensitivity_old, real(weight_new, kind=rp), &
          real(weight_old, kind=rp))
-    if (count_dt) this%sensitivity_weight = this%sensitivity_weight + dt
+    this%sensitivity_weight = this%sensitivity_weight + sampled
 
     nullify(sensitivity_new)
     nullify(sensitivity_old)

@@ -71,25 +71,37 @@ Bounds and measurements
 -----------------------
 Bounds, from the deviations measured on this branch before the directions
 existed (1 rank, CPU, dp, this mesh and these parameters, s = 2.5; F along
-the local steps, dF/dx at the local node) and from round-off:
+the local steps, dF/dx at the local node), with the pressure solver then
+stopping at an absolute residual of 1e-12, and from round-off:
   F      measured 5.9e-15, about 30 epsilon after 20 steps. The solvers stop at
-         an absolute residual of 1e-12 (pressure) and 1e-16 (velocity) on
-         fields of order one, which bounds what a different rescaling of the
-         right-hand side can change: bound 1e-11.
+         an absolute residual (1e-15 for the pressure, 1e-16 for the velocity)
+         on fields of order one, which bounds what a different rescaling of
+         the right-hand side can change: bound 1e-11.
   dF/dx  measured 3.5e-12. The adjoint solves stop at their own tolerances,
          which act on a differently scaled residual in the scaled run; the
          measured few 1e-12 is attributed to that stopping error. Bound
          1e-10, about 30 times the measurement.
   N      the same bound as dF/dx: it is made of the same sensitivities.
-Measured with the directions of #649 (same build and machine, two runs
-bit-identical; the local rows reproduce the earlier sweep bit for bit):
-  scaled  F 9.5e-15 (void), 7.0e-15 (solid), 6.7e-15 (gradient),
-          5.9e-15 (local);
-          dF/dx 3.9e-11 (void), 3.2e-12 (solid), 2.1e-12 (gradient),
-          3.5e-12 (local);
-          N 1.5e-11 (void), and for the others the dF/dx values.
+The three cases set the absolute tolerance of the pressure solver to 1e-15.
+At 1e-12 the exact time transpose of the adjoint (the default of
+case.adjoint_fluid.time_transpose) misses the dF/dx and N bounds through
+the stopping error of the pressure solver, by up to 2.9e-10 (void). This is
+shown by measurement only; the mechanism has not been established. The
+reverse transpose stays under the bounds at 1e-12: dF/dx 3.9e-11 (void),
+3.2e-12 (solid), 2.1e-12 (gradient), 3.5e-12 (local).
+Measured at 1e-15 with the directions of #649 (same build and machine; the
+exact values reproduced to the printed digits by two runs), F the largest
+deviation over all rows:
+  exact   F 8.4e-16;
+          dF/dx 1.7e-13 (void), 6.6e-14 (solid), 6.8e-14 (gradient),
+          4.9e-14 (local);
+          N 2.9e-14 (void), and for the others the dF/dx values.
           Void, which also moves the fluid where the sensitivity is small,
-          has the smallest margin under the bound, a factor of about 2.6.
+          has the smallest margin under the bound, a factor of about 600.
+  reverse F 8.4e-16;
+          dF/dx 2.5e-14 (void), 3.2e-14 (solid), 2.7e-14 (gradient),
+          2.8e-14 (local);
+          N 1.7e-14 (void), and for the others the dF/dx values.
   control dF/dx 0.24 (void), 0.57 (solid, gradient and local); F 0.57.
   time    82 to 88 s for the whole test, against its ctest TIMEOUT of 300.
 A wrong rho factor is not a round-off effect: it changes the adjoint by a

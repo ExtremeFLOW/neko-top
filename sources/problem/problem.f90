@@ -53,14 +53,21 @@ module problem
   use json_module, only: json_file
   use json_utils, only: json_extract_item, json_get, json_get_or_default
   use simulation_m, only: simulation_t
-  use nekotop_logger, only: nekotop_log
+  use adjoint_fluid_pnpn, only: adjoint_fluid_pnpn_t
+  use field_math, only: field_glsc2
+  use nekotop_logger, only: nekotop_log, LOG_SIZE
   use math, only: copy
   use time_state, only: time_state_t
   use vector_math, only: vector_add2, vector_cfill
   use time_step_controller, only: time_step_controller_t
+  use case, only: case_t
+  use simcomp_executor, only: neko_simcomps
   use simulation_adjoint, only: simulation_adjoint_init, &
        simulation_adjoint_step, simulation_adjoint_finalize
   use simulation, only: simulation_init, simulation_step, simulation_finalize
+  use neko_ext, only: start_time_history
+  ! Exported for the unit test of the time of a sample
+  use state_recover, only: time_after_steps
   use mpi_f08, only: MPI_WTIME
   use profiler, only: profiler_start_region, profiler_end_region
   use utils, only: neko_error, NEKO_FNAME_LEN
@@ -78,21 +85,10 @@ module problem
      integer :: n_objectives = 0
      !> Number of constraints in the problem.
      integer :: n_constraints = 0
-     !> The time the last unsteady forward run started from: the start time
-     !! of the case, or the time of the checkpoint a restarted run read.
-     real(kind=dp) :: run_start_time = 0.0_dp
      !> Length of the last unsteady forward run. It is summed step by step
      !! as the functionals sum `value_weight`, so that it equals that of a
      !! functional without a time window bit for bit.
      real(kind=xp) :: run_time = 0.0_xp
-     !> The velocity the last unsteady forward run started from. Its first
-     !! step applies the design's Brinkman force to it, but the state
-     !! recovery holds only the states after each step.
-     type(field_t) :: u_initial
-     !> See `u_initial`.
-     type(field_t) :: v_initial
-     !> See `u_initial`.
-     type(field_t) :: w_initial
      !> During the unsteady adjoint run, the velocity of the primal step after
      !! the restored one. It advects the adjoint scalar.
      type(field_t) :: u_next
@@ -199,6 +195,10 @@ module problem
      !> Accumulate the constraint sensitivities.
      procedure, pass(this) :: accumulate_constraint_sensitivities => &
           problem_accumulate_constraint_sensitivities
+     !> Accumulate the objective sensitivities of a restored forward state of
+     !! an unsteady run.
+     procedure, pass(this) :: accumulate_sensitivity_sample => &
+          problem_accumulate_sensitivity_sample
 
      ! ----------------------------------------------------------------------- !
      ! Public Getters
@@ -264,11 +264,7 @@ contains
     this%n_design = 0
     this%n_objectives = 0
     this%n_constraints = 0
-    this%run_start_time = 0.0_dp
     this%run_time = 0.0_xp
-    call this%u_initial%free()
-    call this%v_initial%free()
-    call this%w_initial%free()
     call this%u_next%free()
     call this%v_next%free()
     call this%w_next%free()
@@ -548,59 +544,104 @@ contains
     call objective_sensitivity%free()
   end subroutine problem_compute_sensitivity
 
-  !> Run the forward backwards
+  !> Run the unsteady forward simulation and save its states for the adjoint.
+  !! @details A time grid frozen in the state recovery is replayed step by
+  !! step; otherwise the time-step controller of the case sets the steps.
+  !! Every objective is sampled after a step at the time the state recovery
+  !! records for the state, which the adjoint run samples it at too. At a
+  !! fixed time step that time is counted in steps, see `time_after_steps`;
+  !! with a variable time step it is the time the simulation sums.
+  !! @param this The problem, whose objectives are accumulated over the run.
+  !! @param simulation The simulation to run. Its state recovery is handed
+  !! the initial state and the state after every step.
+  !! @param design The design the objectives are evaluated for.
   subroutine problem_run_forward_unsteady(this, simulation, design)
     class(problem_t), intent(inout) :: this
     class(simulation_t), intent(inout) :: simulation
     class(design_t), intent(inout) :: design
-    type(time_step_controller_t) :: dt_controller
-    real(kind=dp) :: loop_start
+    type(time_step_controller_t) :: dt_controller, case_dt_controller
     type(time_state_t) :: sample_time
-
-    call dt_controller%init(simulation%neko_case%params)
-
-    call simulation%reset()
-    call simulation_init(simulation%neko_case, dt_controller)
-    call simulation%check_forward_density()
-
-    ! Keep the velocity the first step starts from, for the adjoint run
-    if (.not. allocated(this%u_initial%x)) then
-       call this%u_initial%init(simulation%fluid%dm_Xh, "u_initial")
-       call this%v_initial%init(simulation%fluid%dm_Xh, "v_initial")
-       call this%w_initial%init(simulation%fluid%dm_Xh, "w_initial")
-    end if
-    call field_copy(this%u_initial, simulation%fluid%u)
-    call field_copy(this%v_initial, simulation%fluid%v)
-    call field_copy(this%w_initial, simulation%fluid%w)
-
-    ! Reset the objective value to zero
-    call this%reset_objectives()
+    real(kind=dp) :: loop_start, dt_first
+    logical :: replay, seeded
+    character(len=LOG_SIZE) :: log_buf
 
     if (.not. allocated(simulation%state_recover)) then
        call neko_error("State recovery not initialized.")
     end if
 
+    ! A prescribed time grid is replayed with the default controller, which
+    ! keeps the time step, so that neither set_dt nor land changes the
+    ! prescribed step.
+    replay = simulation%state_recover%has_prescribed_grid()
+    call simulation%init_dt_controller(case_dt_controller)
+    if (.not. replay) dt_controller = case_dt_controller
+
+    call simulation%reset()
+    ! A replay of a grid recorded at a fixed time step has the same step
+    ! throughout, so it counts the time of its samples as that run did.
+    call simulation%state_recover%set_count_time( &
+         .not. case_dt_controller%is_variable_dt)
+    if (replay) then
+       simulation%neko_case%time%dt = &
+            simulation%state_recover%get_prescribed_dt(1)
+    end if
+    call simulation_init(simulation%neko_case, dt_controller)
+    call simulation%check_forward_density()
+
+    ! The reset starts the time scheme at full order, so the first step uses
+    ! the whole time-step history. Start it from equal steps of the first
+    ! step, the same in a replay as in the run that recorded the grid.
+    seeded = replay .or. dt_controller%is_variable_dt
+    if (seeded) then
+       call forward_first_dt(simulation%neko_case, dt_controller, dt_first)
+       call start_time_history(simulation%neko_case%time, dt_first)
+    end if
+
+    ! Reset the objective value to zero
+    call this%reset_objectives()
+
     call profiler_start_region("Forward simulation")
     loop_start = MPI_WTIME()
     simulation%n_timesteps = 0
     this%run_time = 0.0_xp
-    ! A restart from a checkpoint moves the time, but not the start time
-    this%run_start_time = simulation%neko_case%time%t
+    ! save the initial state
+    call simulation%state_recover%save()
     do while (.not. simulation%neko_case%time%is_done())
        simulation%n_timesteps = simulation%n_timesteps + 1
+       if (replay) then
+          simulation%neko_case%time%dt = &
+               simulation%state_recover%get_prescribed_dt( &
+               simulation%n_timesteps)
+       end if
        ! step forward
        call simulation_step(simulation%neko_case, dt_controller, loop_start)
        call simulation%check_forward_density()
+       ! The first step has to take the step its history was started from.
+       ! The prediction repeats the arithmetic of simulation_step on the same
+       ! state, so the two agree exactly unless they have drifted apart.
+       if (seeded .and. simulation%n_timesteps .eq. 1) then
+          if (.not. (abs(simulation%neko_case%time%dt - dt_first) .le. &
+               0.0_dp)) then
+             write (log_buf, '(A,ES24.16)') "First forward time step: ", &
+                  simulation%neko_case%time%dt
+             call nekotop_log%message(log_buf)
+             write (log_buf, '(A,ES24.16)') "Predicted time step:     ", &
+                  dt_first
+             call nekotop_log%message(log_buf)
+             call neko_error("The first forward step did not take the " // &
+                  "time step forward_first_dt predicted for it")
+          end if
+       end if
        this%run_time = this%run_time + &
             real(simulation%neko_case%time%dt, kind=xp)
-       ! accumulate objective value, at the time the adjoint run gives the
-       ! same sample, see `time_after_steps`
-       sample_time = simulation%neko_case%time
-       sample_time%t = time_after_steps(this%run_start_time, &
-            simulation%neko_case%time%dt, simulation%n_timesteps)
-       call this%accumulate_objectives(design, sample_time)
        ! save a checkpoint
        call simulation%state_recover%save()
+       ! accumulate objective value, at the time the state recovery records
+       ! for the adjoint run's sample of the same state
+       sample_time = simulation%neko_case%time
+       sample_time%t = simulation%state_recover%get_time( &
+            simulation%state_recover%get_n_timesteps())
+       call this%accumulate_objectives(design, sample_time)
     end do
     call profiler_end_region("Forward simulation")
 
@@ -609,6 +650,38 @@ contains
     call simulation_finalize(simulation%neko_case)
 
   end subroutine problem_run_forward_unsteady
+
+  !> The time step the first step of a forward run is going to take.
+  !! @details Computed on copies of the time-step controller and the time
+  !! state, the way `simulation_step` computes it: the step the controller
+  !! chooses, fitted to the next output time or to the end time with
+  !! `exact_output_time`. The case holds the fields and the time the first
+  !! step starts from, so the step then takes the same time step, which the
+  !! forward run checks. With the default controller, as in a replay, it is
+  !! the time step the time state holds.
+  !! @param neko_case The case, about to take its first step.
+  !! @param dt_controller The time-step controller of the run.
+  !! @param dt The time step of the first step.
+  subroutine forward_first_dt(neko_case, dt_controller, dt)
+    type(case_t), intent(in) :: neko_case
+    type(time_step_controller_t), intent(in) :: dt_controller
+    real(kind=dp), intent(out) :: dt
+    type(time_step_controller_t) :: controller
+    type(time_state_t) :: time
+    real(kind=dp) :: cfl
+
+    controller = dt_controller
+    time = neko_case%time
+    cfl = neko_case%fluid%compute_cfl(time%dt)
+    call controller%set_dt(time, cfl)
+    if (controller%exact_output_time) then
+       call controller%land(time, &
+            min(neko_case%output_controller%time_to_next(time), &
+            neko_simcomps%time_to_next(time)))
+    end if
+    dt = time%dt
+
+  end subroutine forward_first_dt
 
   !> Warn about objectives whose time window never overlapped the run.
   !!
@@ -631,24 +704,61 @@ contains
   end subroutine problem_check_objective_windows
 
   !> Run the adjoint backwards
+  !! @details The adjoint replays the time grid of the forward run in
+  !! reverse: it steps back over forward step \f$ i \f$ with that step's
+  !! \f$ \Delta t_i \f$, using the default time-step controller, which keeps
+  !! the time step it is given. Its time-step history starts saturated with
+  !! the last forward step, as the forward's starts with the first.
+  !!
+  !! The exact transpose of the time scheme, `simulation%exact_adjoint`,
+  !! sets the columns of the adjoint level of state \f$ i \f$ from the
+  !! coefficients the forward run recorded before every step, and the
+  !! adjoint fluid takes them instead of those of its own history. The
+  !! sensitivity of state \f$ i \f$ is sampled after the step, which forms
+  !! the combined adjoint the state is paired with. Otherwise it is sampled
+  !! before the step, with the adjoint's own coefficients, which is exact at
+  !! a fixed time step only.
+  !!
+  !! Either way, every objective gates and scales its adjoint forcing before
+  !! the step over forward step \f$ i \f$ by whether \f$ t_i \f$ lies in
+  !! its time window, the test its value applied to the sample of state
+  !! \f$ i \f$. The scale, the length of the run over that of the window,
+  !! is carried by the adjoint into every sample of the sensitivity, which
+  !! therefore takes no factor of its own.
+  !! @param this The problem.
+  !! @param simulation The simulation, whose state recovery holds the forward
+  !! run.
+  !! @param design The design.
   subroutine problem_run_backward_unsteady(this, simulation, design)
     class(problem_t), target, intent(inout) :: this
     class(simulation_t), intent(inout) :: simulation
     class(design_t), intent(inout) :: design
     type(time_step_controller_t) :: dt_controller
+    type(adjoint_fluid_pnpn_t), pointer :: fluid_adj
     real(kind=dp) :: loop_start
     real(kind=dp) :: cfl
-    integer :: i, j
-    type(time_state_t) :: accumulation_time
+    real(kind=rp) :: ext_col(4), bdf_col(4)
+    integer :: i, j, k, n
+    logical :: exact
+    type(time_state_t) :: sample
     logical :: have_scalar
 
-    if (.not. allocated(this%u_initial%x)) then
-       call neko_error("The unsteady adjoint needs the initial velocity " // &
-            "of a forward run of this problem.")
+    if (.not. allocated(simulation%state_recover)) then
+       call neko_error("State recovery not initialized.")
     end if
+    n = simulation%n_timesteps
 
-    call dt_controller%init(simulation%neko_case%params)
+    exact = simulation%exact_adjoint
+    nullify(fluid_adj)
+    if (exact) call exact_adjoint_fluid(simulation, fluid_adj)
 
+    ! The reset starts the adjoint's history from its initial time step,
+    ! before the forward run chose its steps. Start it from equal steps of
+    ! the last forward step instead, which the adjoint takes first, so that
+    ! the history is saturated with equal steps at both ends of the run.
+    simulation%adjoint_case%time%dt = simulation%state_recover%get_dt(n)
+    call start_time_history(simulation%adjoint_case%time, &
+         simulation%state_recover%get_dt(n))
     call simulation_adjoint_init(simulation%adjoint_case, dt_controller)
 
     ! Primal step i + 1 advects the scalar of step i with the new velocity of
@@ -673,13 +783,9 @@ contains
          simulation%adjoint_case%time%dt)
     loop_start = MPI_WTIME()
 
-    if (.not. allocated(simulation%state_recover)) then
-       call neko_error("State recovery not initialized.")
-    end if
-
     call profiler_start_region("Adjoint simulation")
 
-    do i = simulation%n_timesteps, 1, -1
+    do i = n, 1, -1
        ! Keep the velocity of the step after the one to restore. Before the
        ! first restore it is that of the last step, which advects only the
        ! zero terminal adjoint scalar.
@@ -690,52 +796,58 @@ contains
        end if
        ! restore primal field
        call simulation%state_recover%restore(i)
-       ! accumulate objective sensitivity
-       accumulation_time = simulation%adjoint_case%time
-       ! at the time the forward run sampled the restored state at, after i
-       ! of its steps, rather than one derived from the adjoint's own time
-       accumulation_time%t = time_after_steps(this%run_start_time, &
-            simulation%neko_case%time%dt, i)
-       call this%accumulate_objective_sensitivities(design, accumulation_time)
+       if (exact) then
+          call simulation%state_recover%get_adjoint_ext_column(i, ext_col)
+          call simulation%state_recover%get_adjoint_bdf_column(i, bdf_col)
+          call fluid_adj%set_exact_coeffs(ext_col, bdf_col)
+          call set_exact_scalar_coeffs(simulation, i, ext_col, bdf_col)
+       else
+          ! accumulate objective sensitivity
+          call this%accumulate_sensitivity_sample(design, simulation, i)
+       end if
        ! The step's forcings consume the same primal sample, so each
-       ! objective gates and scales its forcing by its own window there.
+       ! objective gates and scales its forcing by its own window there,
+       ! at the time and step the forward run recorded for the sample.
+       ! The exact transpose adds that forcing to the adjoint level of
+       ! state i alone, so the levels it reaches are exactly the samples
+       ! the value of the objective took, on any time grid.
+       call simulation%state_recover%get_time_state(i, sample)
        do j = 1, this%n_objectives
           call this%objective_list(j)%objective%update_forcing_scale( &
-               accumulation_time, this%run_time)
+               sample, this%run_time)
        end do
-       ! Step the adjoint backwards over forward step i, at the time that
-       ! step started from. Like the time of a sample, it is counted in
-       ! steps from the time the run started from, rather than taken off the
-       ! length of the run: the round-off of that difference can leave the
-       ! last step just before the start, outside the window of every source
-       ! term that starts there.
+       ! Step the adjoint backwards over forward step i, with the step and
+       ! at the time that step started from, as the forward run recorded
+       ! them, so that the time windows of the source terms see the time of
+       ! the forward step.
+       simulation%adjoint_case%time%dt = simulation%state_recover%get_dt(i)
        call simulation_adjoint_step(simulation%adjoint_case, dt_controller, &
-            cfl, loop_start, forward_time = time_after_steps( &
-            this%run_start_time, simulation%neko_case%time%dt, i - 1))
+            cfl, loop_start, &
+            forward_time = simulation%state_recover%get_time(i - 1))
+       if (exact) then
+          call this%accumulate_sensitivity_sample(design, simulation, i)
+       end if
     end do
 
-    ! Each sample above pairs the restored velocity of step i with the
-    ! adjoint velocity of the adjoint step before it: the design coupling
-    ! term of primal step i + 1, whose Brinkman force acts on the velocity of
-    ! step i. That leaves out primal step 1, whose force acts on the initial
-    ! velocity, so its term, the initial velocity against the adjoint
-    ! velocity of the last adjoint step, is added here, at the start time of
-    ! the run. It takes over the time step of the sample at the end of the
-    ! run, which pairs the last velocity with the zero terminal adjoint
-    ! velocity and adds nothing else. The copy overwrites the restored first
-    ! state, which nothing reads after this.
-    call field_copy(simulation%fluid%u, this%u_initial)
-    call field_copy(simulation%fluid%v, this%v_initial)
-    call field_copy(simulation%fluid%w, this%w_initial)
-    accumulation_time = simulation%adjoint_case%time
-    accumulation_time%t = this%run_start_time
-    do j = 1, this%n_objectives
-       select type (o => this%objective_list(j)%objective)
-       class is (augmented_lagrangian_objective_t)
-          call o%accumulate_sensitivity(design, accumulation_time, &
-               count_time = .false.)
-       end select
-    end do
+    ! The initial state, paired with the adjoint state the run ends at
+    call simulation%state_recover%restore(0)
+    if (exact) then
+       call simulation%state_recover%get_adjoint_ext_column(0, ext_col)
+       call fluid_adj%combine_adjoint(ext_col)
+    end if
+    call this%accumulate_sensitivity_sample(design, simulation, 0)
+    if (exact) then
+       call fluid_adj%clear_exact_coeffs()
+       nullify(fluid_adj)
+       if (allocated(simulation%adjoint_case%adjoint_scalars)) then
+          associate(fields => simulation%adjoint_case%adjoint_scalars% &
+               adjoint_scalar_fields)
+            do k = 1, size(fields)
+               call fields(k)%clear_exact_coeffs()
+            end do
+          end associate
+       end if
+    end if
 
     ! Point the adjoint scalars back at the primal velocity, so that they do
     ! not keep pointing at the velocity fields of this problem, which the
@@ -755,6 +867,208 @@ contains
     call simulation_adjoint_finalize(simulation%adjoint_case)
 
   end subroutine problem_run_backward_unsteady
+
+  !> Accumulate the objective sensitivities of a restored forward state of an
+  !! unsteady run.
+  !! @details This is the one place that decides how the sensitivity of an
+  !! unsteady run is integrated in time. With the forward state \f$ u_i \f$
+  !! restored, the explicit sensitivity of an objective at \f$ u_i \f$ is
+  !! weighted by \f$ \Delta t_i \f$, as its value was. The coupling term of
+  !! the augmented Lagrangian comes from the explicit terms of the forward
+  !! steps \f$ i + 1 \f$ to \f$ i + 3 \f$, which apply the design to
+  !! \f$ u_i \f$. Its pairing depends on the time transpose of the adjoint:
+  !! - The exact transpose samples after the adjoint step over forward step
+  !!   \f$ i \f$. That step combines the adjoint levels those explicit terms
+  !!   enter, with their EXT column, into \f$ u^\dagger_{e,i} \f$, and the
+  !!   term \f$ (u_i, u^\dagger_{e,i}) \f$ is weighted by \f$ \Delta t_i \f$
+  !!   at every time order. This pairing is exact.
+  !! - The reverse replay samples before that step, with the adjoint at
+  !!   \f$ \lambda_{i+1} \f$. The term \f$ (u_i, \lambda_{i+1}) \f$ is
+  !!   weighted by \f$ \Delta t_i \f$ at time order 2 and 3, and at time
+  !!   order 1 by the step the adjoint took to \f$ \lambda_{i+1} \f$,
+  !!   \f$ \Delta t_{i+1} \f$, or at \f$ i = N \f$, where
+  !!   \f$ \lambda_{N+1} \f$ is the terminal condition, by the step the
+  !!   adjoint starts from, \f$ \Delta t_N \f$. At time order 1 step
+  !!   \f$ i + 1 \f$ alone applies the design to \f$ u_i \f$, so that
+  !!   weight is exact. At time order 2 and 3 no single weight is exact
+  !!   under a variable time step; measured against the exact discrete
+  !!   gradient, \f$ \Delta t_i \f$ is the closer by a constant factor.
+  !!
+  !! The initial state, \f$ i = 0 \f$, has the coupling term only, weighted
+  !! by \f$ \Delta t_1 \f$ and paired with the adjoint the run ends at: the
+  !! combination of the first three levels with the EXT column of the
+  !! initial state in the exact transpose, \f$ \lambda_1 \f$ in the reverse
+  !! replay. The first forward step applies the design to \f$ u_0 \f$ in its
+  !! explicit terms, but the value has no sample there. The time \f$ t_i \f$
+  !! and the steps are those the forward run recorded. Every other sample
+  !! spans \f$ \Delta t_i \f$ of the normalisation, so that the sensitivity
+  !! is normalised by the same time as the value.
+  !! @param this The problem.
+  !! @param design The design.
+  !! @param simulation The simulation, whose state recovery holds the time
+  !! grid of the forward run.
+  !! @param i Index of the restored forward state, 0 for the initial state.
+  subroutine problem_accumulate_sensitivity_sample(this, design, simulation, &
+       i)
+    class(problem_t), intent(inout) :: this
+    class(design_t), intent(in) :: design
+    class(simulation_t), intent(in) :: simulation
+    integer, intent(in) :: i
+    type(time_state_t) :: sample
+    real(kind=dp) :: coupling_weight
+    integer :: j, n
+
+    n = simulation%state_recover%get_n_timesteps()
+    call simulation%state_recover%get_time_state(i, sample)
+    if (simulation%exact_adjoint .or. &
+         simulation%neko_case%fluid%ext_bdf%diffusion_time_order .ne. 1) then
+       coupling_weight = simulation%state_recover%get_dt(max(i, 1))
+    else
+       coupling_weight = simulation%state_recover%get_dt(min(i + 1, n))
+    end if
+
+    do j = 1, this%n_objectives
+       select type (objective => this%objective_list(j)%objective)
+       class is (augmented_lagrangian_objective_t)
+          if (i .eq. 0) then
+             call objective%accumulate_sensitivity(design, sample, &
+                  weight = coupling_weight, span = 0.0_dp)
+          else
+             call objective%accumulate_sensitivity(design, sample, &
+                  weight = coupling_weight)
+          end if
+       class default
+          if (i .gt. 0) call objective%accumulate_sensitivity(design, sample)
+       end select
+    end do
+
+  end subroutine problem_accumulate_sensitivity_sample
+
+  !> The adjoint fluid of the exact transpose of the time scheme, checked
+  !! against what the transpose assumes.
+  !! @details The exact transpose starts from a zero adjoint past the last
+  !! step, which is the terminal condition of a time integral, and every
+  !! step forms the combined adjoint, which a frozen adjoint fluid or
+  !! adjoint scalar does not. The adjoint scalars must start from zero too.
+  !! It takes every coefficient from the record of the forward run. Its
+  !! step combines the current adjoint and two lags, with up to four BDF
+  !! coefficients, so it represents forward steps of BDF and EXT orders 1
+  !! to 3. Lower orders would come from a start-up ramp, which Neko-TOP's
+  !! reset currently prevents by saturating the time scheme. The cap at the
+  !! adjoint fluid's own configured orders is a conservative guard, not a
+  !! requirement of the step: a recorded step outside it stops the run.
+  !! @param simulation The simulation.
+  !! @param fluid_adj The adjoint fluid.
+  subroutine exact_adjoint_fluid(simulation, fluid_adj)
+    class(simulation_t), intent(inout) :: simulation
+    type(adjoint_fluid_pnpn_t), pointer, intent(out) :: fluid_adj
+    character(len=256) :: msg
+    character(len=:), allocatable :: hint
+    real(kind=rp) :: terminal
+    integer :: i, ndiff, nadv, max_ndiff, max_nadv
+
+    nullify(fluid_adj)
+    select type (f => simulation%adjoint_fluid)
+    type is (adjoint_fluid_pnpn_t)
+       fluid_adj => f
+    class default
+       call neko_error("The exact time transpose needs adjoint_fluid_pnpn_t")
+    end select
+
+    if (fluid_adj%freeze) then
+       call neko_error("The exact time transpose of the unsteady adjoint " // &
+            "does not support a frozen adjoint fluid, " // &
+            "case.adjoint_fluid.freeze_flow")
+    end if
+
+    terminal = field_glsc2(fluid_adj%u_adj, fluid_adj%u_adj) + &
+         field_glsc2(fluid_adj%v_adj, fluid_adj%v_adj) + &
+         field_glsc2(fluid_adj%w_adj, fluid_adj%w_adj) + &
+         field_glsc2(fluid_adj%p_adj, fluid_adj%p_adj)
+    if (terminal .gt. 0.0_rp) then
+       call reverse_hint(simulation, hint)
+       call neko_error("The exact time transpose of the unsteady adjoint " // &
+            "needs a zero case.adjoint_fluid.initial_condition" // hint)
+    end if
+
+    if (allocated(simulation%adjoint_case%adjoint_scalars)) then
+       associate(fields => &
+            simulation%adjoint_case%adjoint_scalars%adjoint_scalar_fields)
+         do i = 1, size(fields)
+            if (fields(i)%freeze) then
+               call neko_error("The exact time transpose of the unsteady " // &
+                    "adjoint does not support a frozen adjoint scalar")
+            end if
+            if (field_glsc2(fields(i)%s_adj, fields(i)%s_adj) .gt. &
+                 0.0_rp) then
+               call reverse_hint(simulation, hint)
+               call neko_error("The exact time transpose of the unsteady " // &
+                    "adjoint needs a zero case.adjoint_scalar." // &
+                    "initial_condition" // hint)
+            end if
+         end do
+       end associate
+    end if
+
+    max_ndiff = min(3, fluid_adj%ext_bdf%diffusion_time_order)
+    max_nadv = min(3, fluid_adj%ext_bdf%advection_time_order)
+    do i = 1, simulation%state_recover%get_n_timesteps()
+       call simulation%state_recover%get_scheme_orders(i, ndiff, nadv)
+       if (ndiff .lt. 1 .or. ndiff .gt. max_ndiff .or. &
+            nadv .lt. 1 .or. nadv .gt. max_nadv) then
+          write(msg, '(A,I0,A,I0,A,I0,A,I0,A,I0)') "The exact time " // &
+               "transpose combines the adjoint and two lags, for forward " // &
+               "steps of BDF 1 to ", max_ndiff, " and EXT 1 to ", max_nadv, &
+               ", at most the orders of the adjoint fluid, but forward " // &
+               "step ", i, " took BDF ", ndiff, " and EXT ", nadv
+          call neko_error(trim(msg))
+       end if
+    end do
+  end subroutine exact_adjoint_fluid
+
+  !> The end of an error message of the exact time transpose that points to
+  !! the reverse replay, which a case may select at a fixed time step only.
+  !! @param simulation The simulation, whose case file is read.
+  !! @param hint The end of the message, empty with a variable time step.
+  subroutine reverse_hint(simulation, hint)
+    class(simulation_t), intent(inout) :: simulation
+    character(len=:), allocatable, intent(out) :: hint
+    logical :: variable_dt
+
+    call json_get_or_default(simulation%neko_case%params, &
+         'case.time.variable_timestep', variable_dt, .false.)
+    if (variable_dt) then
+       hint = ''
+    else
+       hint = ', or set case.adjoint_fluid.time_transpose to "reverse"'
+    end if
+  end subroutine reverse_hint
+
+  !> Make the next steps of the adjoint scalars the exact transpose of a
+  !! forward step.
+  !! @details The scalars share the time scheme of the fluid, so their EXT
+  !! and BDF columns are those of the adjoint fluid. Their coupling to the
+  !! adjoint fluid has a column of its own.
+  !! @param simulation The simulation.
+  !! @param i Index of the restored forward state.
+  !! @param ext_col The EXT column of the adjoint of state `i`.
+  !! @param bdf_col The BDF column of the adjoint of state `i`.
+  subroutine set_exact_scalar_coeffs(simulation, i, ext_col, bdf_col)
+    class(simulation_t), intent(inout) :: simulation
+    integer, intent(in) :: i
+    real(kind=rp), intent(in) :: ext_col(4), bdf_col(4)
+    real(kind=rp) :: coupling_col(4)
+    integer :: k
+
+    if (.not. allocated(simulation%adjoint_case%adjoint_scalars)) return
+    call simulation%state_recover%get_adjoint_scalar_column(i, coupling_col)
+    associate(fields => &
+         simulation%adjoint_case%adjoint_scalars%adjoint_scalar_fields)
+      do k = 1, size(fields)
+         call fields(k)%set_exact_coeffs(ext_col, bdf_col, coupling_col)
+      end do
+    end associate
+  end subroutine set_exact_scalar_coeffs
 
   !> Point the velocity that advects the adjoint scalars at the given fields.
   !! @param simulation The simulation.
@@ -1242,30 +1556,4 @@ contains
     end if
 
   end function problem_get_log_size
-
-  !> The time of an unsteady run after a number of its time steps.
-  !!
-  !! The time is counted in steps from the time the run starts from, rather
-  !! than summed step by step as the simulation's own time is. The round-off
-  !! of that sum grows with the number of steps, and after a few hundred
-  !! thousand of them it reaches the tolerance of `1e-6 * dt` that the time
-  !! windows of the functionals allow. A window boundary on a step could then
-  !! be decided differently by the forward run and by the adjoint run, which
-  !! sums a time of its own. Both therefore take the time of a sample from
-  !! here, and the adjoint run the time of each of its steps too.
-  !! @note All the steps are of the same length: `simulation_t` rejects a
-  !! variable time step for an unsteady problem. With a variable one the time
-  !! after each step would have to be recorded instead.
-  !! @param start_time The time the run starts from.
-  !! @param dt The time step.
-  !! @param n_steps The number of time steps taken.
-  !! @return The time after `n_steps` time steps.
-  pure function time_after_steps(start_time, dt, n_steps) result(t)
-    real(kind=dp), intent(in) :: start_time
-    real(kind=dp), intent(in) :: dt
-    integer, intent(in) :: n_steps
-    real(kind=dp) :: t
-
-    t = start_time + real(n_steps, kind=dp) * dt
-  end function time_after_steps
 end module problem

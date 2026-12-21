@@ -727,20 +727,82 @@ are read from the `local` block of the CSV file.
   start residual of the pressure is `0.22` and that of the x-velocity
   `1.4e-2`. The extrapolated errors are nonetheless at most `6.2e-4`, 0.06 of
   the tolerance, along every direction.
-- The guard against a variable timestep in an unsteady problem
-  (`unsteady_variable_timestep.case`), and the same guard with `timestep`
-  also missing (`unsteady_variable_timestep_without_timestep.case`), to
-  confirm it fires on `case.time.variable_timestep` alone and does not
-  depend on anything else being wrong with the case first. Unlike the case
-  above, this one is not about Neko's own validation: the unsteady adjoint's
-  checkpoint-based state recovery replays the forward run's states one step
-  at a time and assumes every step had the same `dt`, so `simulation.f90`
-  rejects `case.time.variable_timestep` for any unsteady problem outright,
-  regardless of what Neko itself would allow. Both cases run through `ctest`
-  — a separate loop from `test_list`, since a passing run here is a failing
-  test — with `PASS_REGULAR_EXPRESSION` set to the exact error message, so
-  the test is specifically that error and not any crash that happens to
-  return a non-zero exit code.
+- The rejection of a variable timestep with neither `timestep` nor
+  `max_timestep` in an unsteady problem
+  (`unsteady_variable_timestep_without_timestep.case`). The runs need one of
+  them for their first time step. The test is registered on its own and
+  passes only if the run stops with `case.time.variable_timestep needs
+  case.time.timestep or case.time.max_timestep`.
+- The rejection of the reverse time transpose with a variable timestep,
+  registered as `unsteady_variable_timestep_reverse_rejected`: a copy of
+  `unsteady_variable_timestep.case` with `case.adjoint_fluid.time_transpose`
+  set to `"reverse"`, which the configuration writes to a directory of its
+  own in the build tree. The reverse replay is exact at a fixed step only;
+  under a variable step its error in the gradient does not converge as the
+  step is refined. On `unsteady_brinkman_dissipation_window_reverse.case`,
+  then named `unsteady_variable_timestep_window_reverse.case`, with the
+  variable grid it had before it was made fixed, the error along `solid`
+  extrapolated to `5.50e-3` in magnitude; on the same case with the step
+  sizes halved, `1.38e-1`, and with the step changed at most every third
+  step, `7.43e-2` and, halved again, `5.10e-2`. The exact transpose stayed
+  below `2e-8` on all of them. The test passes only if the run stops before
+  the forward run with `case.adjoint_fluid.time_transpose "reverse"
+  requires a fixed time step (case.time.variable_timestep false); use
+  "exact" with a variable time step`.
+  The errors of the reverse replay quoted for the variable-timestep
+  cases below were measured before this rejection, with the variable time
+  grid those cases still have; they are the history of why the reverse
+  replay is rejected under a variable step, not something a test checks.
+- The other three rejections of a variable timestep in an unsteady problem.
+  None is in `test_list`, so a change that drops one still passes the suite;
+  each passes only if the run stops with its error. They are checked by
+  hand: copy the case into this directory of the build tree, where the mesh
+  is, and run the driver there, `./problem_tester_sensitivity_bin <case>`,
+  on:
+  - A copy of `unsteady_variable_timestep.case` with `exact_output_time` set
+    to `false`. It stops with `case.time.variable_timestep needs
+    case.time.exact_output_time`.
+  - A copy with a `projection_space_size` above 0 in
+    `case.fluid.velocity_solver` or `pressure_solver`, in
+    `case.adjoint_fluid.velocity_solver` or `pressure_solver`, or in the
+    `solver` of a scalar or an adjoint scalar. It stops with
+    `case.time.variable_timestep does not support projection_space_size`.
+    With `case.adjoint_fluid.velocity_solver.projection_space_size` at 4, a
+    run that does not stop gives an error of `-1.54e-2` at the smallest
+    perturbation, against `+2.17e-3` without it, both with the adjoint that
+    replays the steps in reverse.
+  - `unsteady_variable_timestep.case` in an MPMD run, two copies of the
+    driver launched together with `NEKO_COMM_ID` set to 0 and 1, e.g.
+    `mpirun -np 1 -x NEKO_COMM_ID=0 <driver> <case> : -np 1 -x
+    NEKO_COMM_ID=1 <driver> <case>`. It stops with `is not supported in an
+    MPMD run`.
+- The rejections of the time transpose. None is in `test_list` either; each
+  passes only if the run stops with its error, and is checked by hand the same
+  way, on a copy of `unsteady_brinkman_dissipation.case`:
+  - With `case.adjoint_fluid.time_transpose` set to anything but `"exact"` or
+    `"reverse"`, e.g. `"exactly"`, it stops before the forward run with
+    `case.adjoint_fluid.time_transpose must be 'exact' or 'reverse', not
+    'exactly'`.
+  - With `case.adjoint_fluid.freeze_flow` set to `true`, it stops before the
+    forward run with `The exact time transpose of the unsteady adjoint does
+    not support a frozen adjoint fluid, case.adjoint_fluid.freeze_flow`.
+  - With a nonzero `case.adjoint_fluid.initial_condition`, e.g. a uniform
+    `[ 1.0, 0.0, 0.0 ]`, it stops after the forward run with `The exact time
+    transpose of the unsteady adjoint needs a zero
+    case.adjoint_fluid.initial_condition, or set
+    case.adjoint_fluid.time_transpose to "reverse"`.
+  - On a copy of `unsteady_scalar_mixing_levels.case`, with a nonzero
+    `case.adjoint_scalar.initial_condition`, e.g. a uniform `1.0`, it stops
+    after the forward run with `The exact time transpose of the unsteady
+    adjoint needs a zero case.adjoint_scalar.initial_condition, or set
+    case.adjoint_fluid.time_transpose to "reverse"`.
+  - On a copy of `unsteady_variable_timestep.case`, with the nonzero
+    `case.adjoint_fluid.initial_condition` above, the message ends at
+    `initial_condition`: with a variable time step `"reverse"` is
+    rejected, so it is not offered.
+
+  With `"reverse"`, the two fixed-step cases with a nonzero initial
+  condition run to the end and fail the finite-difference check instead.
 - The guard against the `steady` simulation component in an unsteady problem
   (`unsteady_steady_component.case`). The component drives a steady problem
   to convergence and freezes the fluid there, so `simulation_t%init` rejects
@@ -769,6 +831,104 @@ are read from the `local` block of the CSV file.
   close to the boundary. Whenever the case or the selection of the `local`
   node changes, confirm again that the test fails with the mask removed from
   `update_sensitivity`.
+- `brinkman_dissipation_objective_t`, unsteady from a moving start
+  (`unsteady_brinkman_dissipation_moving_start.case`) — the unsteady case with
+  the flow starting at the inflow velocity instead of at rest, 10 time steps
+  and 4 states in RAM, so that the adjoint also recomputes states from disk.
+  The first forward step applies the Brinkman term to the initial velocity,
+  which gives the sensitivity a sample at the initial state, paired with the
+  adjoint state the adjoint run ends at. Without that sample the error at the
+  smallest perturbation was `-4.34e-2`; with it, it is `-1.72e-5`, which is
+  first-order truncation (`-1.71e-4` at `1e-3`). The tolerance of `1e-4` lies
+  between the two. From rest the sample is zero, so no other case sees it.
+- `brinkman_dissipation_objective_t`, unsteady from a moving start with the
+  reverse time transpose
+  (`unsteady_brinkman_dissipation_moving_start_reverse.case`) — the
+  moving-start case with `case.adjoint_fluid.time_transpose` set to
+  `"reverse"`: the adjoint replays the forward steps in reverse with the
+  coefficients of its own history, which is exact at a fixed step. It is the
+  only registered case on that path of the fluid. Its CSV is that of the
+  moving-start case bit for bit: the finite differences come from the same
+  forward runs, and at time order 1 and a fixed step the two transposes
+  compute the same terms and differ only in the order they are summed, which
+  the probed sensitivity does not see. The case therefore guards the reverse
+  path, not the selection of it, which
+  `unsteady_variable_timestep_reverse_rejected` shows. With the reverse
+  replay sampling the sensitivity after the adjoint step instead of before,
+  the error at the smallest perturbation was `+3.62e-2`, and without the
+  adjoint convection in the reverse replay `-4.13e-3`; the moving-start case
+  stayed at `-1.72e-5` with both.
+- `brinkman_dissipation_objective_t`, unsteady with a variable timestep
+  (`unsteady_variable_timestep.case`) — time order 3, starting at rest, with
+  `exact_output_time`. The step ramps from `timestep` towards `max_timestep`
+  and is fitted to the end time on the way, so the frozen grid holds 15 steps
+  of 10 different sizes, from `1e-3` to `3.69e-3`. The driver checks only
+  that the grid holds at least two different steps and that its first step
+  is not Neko's placeholder of 1. The adjoint is the exact transpose of the
+  time scheme of the forward run: the error at the smallest perturbation is
+  `+3.02e-6`, which is first-order truncation (`+3.02e-5` at `1e-3`), and
+  the tolerance is `1e-4`. The adjoint that replays the steps in reverse
+  with the coefficients of its own history, `time_transpose` set to
+  `"reverse"`, gives `+2.17e-3`, and the exact transpose with the implicit
+  solve of that history, its `b_1` instead of the forward step's own,
+  `-6.88e-2`. With the reverse replay, an adjoint that takes the mean step
+  instead of replaying the grid gave `+7.39e-2`, and one that weights the
+  coupling term by `dt_(i+1)` at this time order, as at time order 1,
+  `-1.46e-2`. The same case at a fixed step of `2.5e-3` gave `+3.5e-6`
+  with the reverse replay, which is exact at a fixed step.
+- `brinkman_dissipation_objective_t`, unsteady with a variable timestep that
+  the CFL number limits (`unsteady_variable_timestep_cfl_limited.case`) — the
+  same case starting at the inflow velocity, with a `target_cfl` of `0.02` and
+  an end time of `0.02`. The CFL number limits the first step below
+  `timestep`, and the landing on the end time fits it to `6.90e-4`; the
+  frozen grid holds 39 steps of 3 sizes, from `6.90e-4` down to `4.56e-4`.
+  Every run starts its time-step history from equal steps of the step its
+  first step takes, which the forward run checks. The error at the smallest
+  perturbation is `+9.87e-6`, which is first-order truncation (`+9.87e-5` at
+  `1e-3`), and the tolerance is `1e-4`. The reverse replay gives
+  `-5.14e-4`, and the exact transpose with the `b_1` of the reverse history
+  `+2.24e-2`. With the reverse replay, a history started from `timestep`
+  instead gave `-2.55e-3`.
+- `brinkman_dissipation_objective_t`, unsteady with a variable timestep and a
+  time window (`unsteady_variable_timestep_window.case`) — the variable
+  timestep case with the objective averaged over `0.012 <= t <= 0.03` only.
+  The adjoint forcing is gated at the recorded time of every forward state it
+  consumes and scaled by the run length over the window length. The exact
+  transpose adds the forcing of each state to that state's adjoint level
+  alone, so the gate reaches exactly the states the value sampled. The error
+  at the smallest perturbation is `+3.56e-6`, which is first-order truncation
+  (`+3.57e-5` at `1e-3`), and the tolerance is `1e-4`. With the gate taken one
+  step late, at the time of the next forward state, the error was `+9.41e-3`.
+- `brinkman_dissipation_objective_t`, unsteady with a time window and the
+  reverse time transpose
+  (`unsteady_brinkman_dissipation_window_reverse.case`)
+  — the windowed case with `case.adjoint_fluid.time_transpose` set to
+  `"reverse"`, at a fixed step of `1e-3`, 40 steps at time order 3: the
+  reverse replay is rejected with a variable step (see
+  `unsteady_variable_timestep_reverse_rejected`). It guards the gating and
+  the scaling of the window's forcing on the reverse path. The extrapolated
+  errors are at most `4.32e-9` (`solid`; `void` `3.82e-9`, `gradient`
+  `3.48e-9`, `local` `1.29e-9`), and the errors at the smallest
+  perturbation, first-order truncation, at most `+2.58e-4` (`solid`,
+  `+2.58e-3` at `1e-3`). The tolerance is `1e-4`, as for the windowed
+  exact case and `unsteady_brinkman_dissipation_moving_start_reverse.case`,
+  over 2e4 times the largest extrapolated error. With the forcing scaled
+  but not gated the extrapolated error along `solid` was `+8.79e-1`, and
+  along `void` `-3.34e-2`; with the forcing neither gated nor scaled,
+  `-1.03` and `+1.04e-2`.
+- `brinkman_dissipation_objective_t`, unsteady with a variable timestep and a
+  strong convection (`unsteady_variable_timestep_convection.case`) — the
+  variable-timestep case with an inflow of `2.0`, `mu` of `5e-4` and `rho` of
+  `1.7`, on the same grid of 15 steps of 10 sizes. It gates how the exact
+  transpose applies the adjoint convection, which depends on the forward state
+  of the level: once, to the combined adjoint velocity at the restored forward
+  state, scaled by `rho`. The error at the smallest perturbation is
+  `+3.05e-6`, which is first-order truncation (`+3.04e-5` at `1e-3`), and the
+  tolerance is `1e-4`. With the convection left in the extrapolation of the
+  other explicit terms, as the reverse replay has it, the error was
+  `+1.12e-3`, against `-1.80e-4` for `unsteady_variable_timestep.case`; with
+  the convection added without `rho`, which no case with a `rho` of 1 sees,
+  `+5.17e-4`. The reverse replay gives `+1.89e-3`.
 - `scalar_mixing_objective_t`, unsteady and unmasked, with `numerics.dealias`
   set to `false` (`unsteady_scalar_mixing_no_dealias.case`) — 80 time steps of
   `2.5e-4` at time order 1 and polynomial order 3, the flow starting at
@@ -803,18 +963,79 @@ are read from the `local` block of the CSV file.
   state leaves it stale, it was `-1.85e-1`. Keep its checkpoint `path` short:
   one of over about 49 characters stops the run in the initialisation of the
   state recovery.
-- `scalar_mixing_objective_t`, unsteady from rest
+- `scalar_mixing_objective_t`, unsteady at a fixed step
   (`unsteady_scalar_mixing_levels.case`) — 20 steps of `1e-3` at time order 1
   and polynomial order 3, without over-integration, the flow starting at rest
-  and the same block of scalar, with 4 states in RAM, so that the adjoint also
-  recomputes states from disk. The initial velocity is zero, so its sample adds
-  nothing, and the case isolates the time levels of the adjoint scalar: the
-  coupling term reads the scalar of state `m - 1` and the adjoint scalar is
-  advected with the velocity of state `m + 1`. The error at the smallest
-  perturbation is `-3.85e-5`, first-order truncation (`-3.83e-4` at `1e-3`),
-  and the tolerance is `1e-4`. With the coupling term on the restored scalar of
-  state `m` the error was `-1.71e-2`, and with the adjoint scalar advected with
-  the restored velocity of state `m` `-4.06e-3`.
+  and a block of scalar starting mostly inside the Brinkman design, with 4
+  states in RAM, so that the adjoint also recomputes states from disk. The
+  objective sees the design only through the scalar, so its sensitivity is
+  carried entirely by the term the adjoint scalar adds to the adjoint
+  momentum equation. Forward step `n` advects the scalar of state `n - 1`
+  with the new velocity of state `n`, and the exact transpose takes both at
+  those levels: the adjoint scalar of state `m` is advected with the velocity
+  of state `m + 1`, and its coupling term reads the scalar of state `m - 1`,
+  which the state recovery keeps as the first lag of the scalar. The error at
+  the smallest perturbation is `-3.85e-5`, which is first-order truncation
+  (`-3.83e-4` at `1e-3`), and the tolerance is `1e-4`. The reverse replay
+  takes both at the same levels. With the exact transpose otherwise, the
+  coupling term on the scalar of state `m` gave `-1.71e-2`, the adjoint
+  scalar advected with the velocity of state `m` `-4.06e-3`, and the
+  coupling term combined with the EXT column of the adjoint fluid instead of
+  its own `+5.62e-3`.
+- `scalar_mixing_objective_t`, unsteady with a variable timestep
+  (`unsteady_variable_timestep_scalar.case`) — the scalar case on the time
+  grid of `unsteady_variable_timestep_convection.case`: time order 3, an
+  inflow of `2.0`, `mu` of `5e-4`, `rho` of `1.7`, a Peclet number of `1000`,
+  over-integration, and 15 steps of 10 sizes. The coupling term combines the
+  adjoint scalar of its own level and the next two with a column of its own,
+  `a_(j+1)^(m+j) dt_(m+j) / dt_m` for `j = 0, 1, 2`, one level below the EXT
+  column, and is added without extrapolation. The error at the smallest
+  perturbation is `-1.83e-5`, which is first-order truncation (`-1.83e-4` at
+  `1e-3`), and the tolerance is `1e-4`. The reverse replay gave `-3.81e-1`
+  before the adjoint scalar took the problem's velocity and coupling scalar,
+  and `-6.52e-3` after it, still on the variable grid this case has and so
+  far from the exact transpose, which is why it is rejected there (see
+  above). With the exact transpose otherwise, the coupling term combined
+  with the EXT column gave `-5.76e-2`, the adjoint scalar advected with the
+  velocity of state `m` `-2.28e-1`, and the coupling term on the scalar of
+  state `m` `-2.96e-1`.
+- `scalar_mixing_objective_t`, unsteady with a variable timestep and a time
+  window (`unsteady_variable_timestep_scalar_window.case`) — the variable
+  timestep scalar case with the objective averaged over `0.012 <= t <= 0.03`
+  only. The scalar forcing is gated at the recorded time of every forward
+  state it consumes and added to that state's adjoint level alone, while the
+  coupling term runs over every level. The error at the smallest
+  perturbation is `-2.76e-5`, which is first-order truncation (`-2.80e-4` at
+  `1e-3`), and the tolerance is `1e-4`. The reverse replay
+  gave `-4.17e-1` before that change and `+2.62e-1` after it, again on a
+  variable grid, where it is rejected.
+- `scalar_mixing_objective_t`, a single step from a moving start
+  (`unsteady_scalar_mixing_single_step.case`) — the variable timestep scalar
+  case reduced to one step of `1e-3` at time order 3, the flow starting at
+  the velocity `[1, 0, 0]`. Every column of the exact transpose is cut off
+  past the last step: the coupling column is `(a_1, 0, 0)` and the EXT
+  column 0, so the coupling term is all the adjoint fluid sees, and the
+  adjoint scalar of the only level is advected by nothing. The moving start
+  makes the sensitivity depend on the design through the advection of the
+  first scalar step; from rest the case would not see the design at all. The
+  sensitivity is about `2e-7`, so the smallest perturbation is near the
+  floor of the finite differences. The errors at the smallest perturbation
+  are first-order truncation, at most `+5.02e-5` (`gradient`, `+5.25e-4` at
+  `1e-3`), and the extrapolated errors at most `-1.96e-5` (`local`); the
+  tolerance is `1e-4`. The pressure solver's `absolute_tolerance` is
+  `1e-15`, which the adjoint pressure solve reads too. At `1e-12` the
+  adjoint pressure stopped at a relative accuracy of only `2.3e-6`, since
+  the exact transpose carries the adjoint at a third of the scale of the
+  reverse replay, and the extrapolated error along `void` stopped falling
+  with the perturbation at `+1.15e-4`, above the tolerance; at `1e-15` it is
+  `6.6e-7`. At `1e-16` the solve stagnates near `1.9e-16` and the run stops
+  under `strict_convergence`. The reverse replay gave `-3.15e-1` before the
+  adjoint scalar took the problem's velocity and coupling scalar. Since then,
+  both transposes are the discrete adjoint of this step, and their
+  sensitivities differ only through the solver tolerances: by `1.97e-5`
+  relative with a pressure tolerance of `1e-12`, `6.8e-9` with `1e-15` and
+  `2.1e-9` with `3e-16`, where what is left is presumably the velocity and
+  scalar solver tolerances, which were not varied, so it is not attributed.
 - `unsteady_brinkman_dissipation_window_after_run.case`, registered as
   `unsteady_brinkman_dissipation_window_after_run_rejected` — the window case
   with its objective window starting at `0.03`, after the run has ended at
