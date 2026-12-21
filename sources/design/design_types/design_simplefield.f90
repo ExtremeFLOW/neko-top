@@ -53,7 +53,6 @@ module simplefield_design
   use simulation_m, only: simulation_t
   use json_module, only: json_file
   use json_utils, only: json_get
-  use simple_brinkman_source_term, only: simple_brinkman_source_term_t
   use vector, only: vector_t
   use math, only: copy
   use utils, only: neko_error

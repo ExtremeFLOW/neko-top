@@ -47,7 +47,8 @@ module brinkman_design
   use neko_config, only: NEKO_BCKND_DEVICE
   use design, only: design_t
   use simulation_m, only: simulation_t
-  use simple_brinkman_source_term, only: simple_brinkman_source_term_t
+  use brinkman_source_term, only: brinkman_source_term_t
+  use field_list, only: field_list_t
   use vector, only: vector_t
   use matrix, only: matrix_t
   use vector_math, only: vector_cmult
@@ -384,7 +385,10 @@ contains
     type(simulation_t), intent(inout) :: simulation
     logical, intent(in) :: dealias
     integer :: n, n_zone, ierr
-    type(simple_brinkman_source_term_t) :: forward_brinkman, adjoint_brinkman
+    type(brinkman_source_term_t) :: forward_brinkman, adjoint_brinkman
+    type(field_list_t) :: forward_fields, adjoint_fields
+    ! The time after which the Brinkman terms are no longer added
+    real(kind=rp), parameter :: brinkman_end_time = 1.0e8_rp
 
     associate(dof => simulation%neko_case%fluid%dm_Xh)
 
@@ -465,36 +469,53 @@ contains
        call simulation%adjoint_fluid%require_gauss_stack()
     end if
 
-    ! init the simple brinkman term for the forward problem
-    call forward_brinkman%init_from_components( &
-         simulation%fluid%f_x, &
-         simulation%fluid%f_y, &
-         simulation%fluid%f_z, &
-         this%brinkman_amplitude, &
-         simulation%fluid%u, &
-         simulation%fluid%v, &
-         simulation%fluid%w, &
-         simulation%fluid%c_Xh, &
-         simulation%adjoint_fluid%c_Xh_GL, &
-         simulation%adjoint_fluid%GLL_to_GL, &
-         dealias, simulation%adjoint_fluid%scratch_GL)
-    ! append brinkman source term to the forward problem
-    call simulation%fluid%source_term%add(forward_brinkman)
+    ! The Brinkman terms act on the right-hand sides of the forward and
+    ! adjoint momentum equations. They read the Brinkman amplitude on every
+    ! call, so its in-place updates by the design are seen by the copies the
+    ! source term handlers keep.
+    call forward_fields%init(3)
+    call forward_fields%assign(1, simulation%fluid%f_x)
+    call forward_fields%assign(2, simulation%fluid%f_y)
+    call forward_fields%assign(3, simulation%fluid%f_z)
 
-    ! init the simple brinkman term for the adjoint
-    call adjoint_brinkman%init_from_components( &
-         simulation%adjoint_fluid%f_adj_x, &
-         simulation%adjoint_fluid%f_adj_y, &
-         simulation%adjoint_fluid%f_adj_z, &
-         this%brinkman_amplitude, &
-         simulation%adjoint_fluid%u_adj, &
-         simulation%adjoint_fluid%v_adj, &
-         simulation%adjoint_fluid%w_adj, &
-         simulation%adjoint_fluid%c_Xh, &
-         simulation%adjoint_fluid%c_Xh_GL, &
-         simulation%adjoint_fluid%GLL_to_GL, &
-         dealias, simulation%adjoint_fluid%scratch_GL)
-    ! append brinkman source term based on design
+    call adjoint_fields%init(3)
+    call adjoint_fields%assign(1, simulation%adjoint_fluid%f_adj_x)
+    call adjoint_fields%assign(2, simulation%adjoint_fluid%f_adj_y)
+    call adjoint_fields%assign(3, simulation%adjoint_fluid%f_adj_z)
+
+    ! The Gauss-Legendre space is only initialised if the terms dealias
+    if (dealias) then
+       call forward_brinkman%init_from_components(forward_fields, &
+            simulation%fluid%c_Xh, this%brinkman_amplitude, &
+            simulation%fluid%u, simulation%fluid%v, simulation%fluid%w, &
+            end_time = brinkman_end_time, &
+            coef_GL = simulation%adjoint_fluid%c_Xh_GL, &
+            GLL_to_GL = simulation%adjoint_fluid%GLL_to_GL, &
+            scratch_GL = simulation%adjoint_fluid%scratch_GL)
+       call adjoint_brinkman%init_from_components(adjoint_fields, &
+            simulation%adjoint_fluid%c_Xh, this%brinkman_amplitude, &
+            simulation%adjoint_fluid%u_adj, simulation%adjoint_fluid%v_adj, &
+            simulation%adjoint_fluid%w_adj, &
+            end_time = brinkman_end_time, &
+            coef_GL = simulation%adjoint_fluid%c_Xh_GL, &
+            GLL_to_GL = simulation%adjoint_fluid%GLL_to_GL, &
+            scratch_GL = simulation%adjoint_fluid%scratch_GL)
+    else
+       call forward_brinkman%init_from_components(forward_fields, &
+            simulation%fluid%c_Xh, this%brinkman_amplitude, &
+            simulation%fluid%u, simulation%fluid%v, simulation%fluid%w, &
+            end_time = brinkman_end_time)
+       call adjoint_brinkman%init_from_components(adjoint_fields, &
+            simulation%adjoint_fluid%c_Xh, this%brinkman_amplitude, &
+            simulation%adjoint_fluid%u_adj, simulation%adjoint_fluid%v_adj, &
+            simulation%adjoint_fluid%w_adj, &
+            end_time = brinkman_end_time)
+    end if
+    call forward_fields%free()
+    call adjoint_fields%free()
+
+    ! The handlers keep copies of the terms
+    call simulation%fluid%source_term%add(forward_brinkman)
 
     select type (f => simulation%adjoint_fluid)
     type is (adjoint_fluid_pnpn_t)

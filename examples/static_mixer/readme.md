@@ -57,13 +57,15 @@ The indicator is mapped to a local penalization coefficient \f$ k(\chi) \f$
 using the RAMP (Rational Approximation of Material Properties) scheme:
 
 \f[
-  k(\chi) = k_0 + (k_1 - k_0)\, \chi\, \frac{q + 1}{q + \chi}
+  k(\chi) = k_0 + (k_1 - k_0)\, \frac{\chi}{1 + q\, (1 - \chi)}
 \f]
 
 where \f$ k_0 \f$ = `limits[0]` (minimum, fluid region), \f$ k_1 \f$ =
-`limits[1]` (maximum, solid region), and \f$ q \f$ = `penalty` is the RAMP
-convexity parameter. The Brinkman source term then adds a volumetric resistance
-force to the Navier-Stokes momentum equation:
+`limits[1]` (maximum, solid region), and \f$ q \ge 0 \f$ = `penalty` is the
+RAMP convexity parameter: the map is linear in \f$ \chi \f$ for \f$ q = 0 \f$,
+and a larger \f$ q \f$ keeps \f$ k \f$ closer to \f$ k_0 \f$ for intermediate
+values of \f$ \chi \f$. The Brinkman source term then adds a volumetric
+resistance force to the Navier-Stokes momentum equation:
 
 \f[
   \mathbf{f} = -k(\chi)\, \mathbf{u}
@@ -111,7 +113,7 @@ Key parameters:
 | Parameter                  | Description                                                                                              |
 | -------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `limits`                   | `[k_0, k_1]` - RAMP penalization range; `k_1 = 1e6 / Re`                                                 |
-| `penalty`                  | RAMP convexity parameter \f$ q \f$ controlling the sharpness of the solid-fluid transition (default 3.0) |
+| `penalty`                  | RAMP convexity parameter \f$ q \ge 0 \f$ setting the sharpness of the solid-fluid transition (required)  |
 | `filter.radius`            | PDE filter length scale; set to `4.0 / Nx` so it spans one mesh element in the x direction               |
 | `distance_transform.value` | Half-width of the smooth-step interface layer                                                            |
 
